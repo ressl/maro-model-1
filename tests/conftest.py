@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import base64
-from datetime import date
 import json
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.maro_model_1.const import (
@@ -119,7 +119,7 @@ def build_sample_shot(
 
 def build_sample_shot_stats() -> dict[str, Any]:
     """Build realistic /api/v1/shotStat payload with today's date included."""
-    today = date.today().isoformat()
+    today = dt_util.now().date().isoformat()
     return {
         "daily": [
             {"date": "2026-11-17", "recordCount": 4, "totalDose": 72.0, "totalOutput": 144.0},

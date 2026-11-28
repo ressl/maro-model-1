@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import Any
@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .analytics import (
     ShotAnalytics,
@@ -285,9 +286,14 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
                 self._fire_new_shot_event(latest_shot, latest_analytics)
             self._last_seen_shot_id = current_shot_id
 
-        # Medium tier: 30-day shotStat (refresh on interval, force, or when a new shot arrives)
+        # Medium tier: 30-day shotStat (refresh on initial load, interval, force, or new shot)
         shot_stats = prev.shot_stats
-        if force or new_shot_detected or (now - self._last_medium_update) >= self._stats_interval_s:
+        if (
+            not self._initialized
+            or force
+            or new_shot_detected
+            or (now - self._last_medium_update) >= self._stats_interval_s
+        ):
             try:
                 shot_stats = await self.api.async_get_shot_stats(force_refresh=force or new_shot_detected)
                 self._last_medium_update = now
@@ -426,7 +432,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         """Extract today's (shots, dose_g, yield_ml) from shotStat.daily."""
         if not self.data or not self.data.shot_stats:
             return 0, 0.0, 0.0
-        today_str = date.today().isoformat()
+        today_str = dt_util.now().date().isoformat()
         for row in self.data.shot_stats.get("daily") or []:
             if isinstance(row, dict) and str(row.get("date", "")).startswith(today_str):
                 return (
