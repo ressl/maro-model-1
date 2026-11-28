@@ -85,6 +85,21 @@ async def test_setup_entities_values_and_energy_water_classes(
     assert upd.state == STATE_OFF
     assert upd.attributes["installed_version"] == "2.1.37"
 
+    # Verify every entity ID referenced in dashboards/maro_model_1_dashboard.yaml actually exists!
+    import pathlib
+    import re
+
+    dash_path = pathlib.Path("dashboards/maro_model_1_dashboard.yaml")
+    dash_yaml = await hass.async_add_executor_job(dash_path.read_text, "utf-8")
+    referenced = set(
+        re.findall(
+            r"(?:sensor|binary_sensor|switch|button|text|number|select|update)\.maro_model_1_[a-z0-9_]+",
+            dash_yaml,
+        )
+    )
+    missing = [eid for eid in sorted(referenced) if hass.states.get(eid) is None]
+    assert missing == [], f"Dashboard references unknown entity IDs: {missing}"
+
     # Unload cleanly
     assert await hass.config_entries.async_unload(entry.entry_id)
 

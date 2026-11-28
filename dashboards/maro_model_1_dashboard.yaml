@@ -1,8 +1,12 @@
 # =============================================================================
 # MARO Model 1 — Geniales Home Assistant Barista Dashboard (Sections Layout)
 # =============================================================================
-# Importieren in Home Assistant:
-#   Einstellungen -> Dashboards -> Dashboard hinzufügen -> (YAML-Editor)
+# Installation in Home Assistant:
+#   1. Einstellungen -> Dashboards -> "+ Dashboard hinzufügen" -> "Neue Ansicht
+#      von Grund auf neu erstellen" -> Titel: "MARO Model 1" (Seitenleiste: an)
+#   2. Das neue Dashboard öffnen -> oben rechts Stift-Symbol (Bearbeiten) ->
+#      oben rechts Drei-Punkte-Menü (⋮) -> "Raw-Konfigurationseditor"
+#   3. Den kompletten Inhalt dieser Datei einfügen -> Speichern!
 #
 # Alle 4 custom:maro-* Karten werden automatisch von der Integration registriert
 # (keine zusätzlichen HACS-Frontend-Karten erforderlich!).
@@ -27,7 +31,7 @@ views:
         entity: sensor.maro_model_1_shots_today
         name: Heute
       - type: entity
-        entity: sensor.maro_model_1_coffee_dose_today
+        entity: sensor.maro_model_1_coffee_used_today
         name: Kaffee heute
       - type: entity
         entity: binary_sensor.maro_model_1_backflush_due
@@ -68,7 +72,7 @@ views:
             name: Letzten Bezug teilen
             color: purple
           - type: tile
-            entity: switch.maro_model_1_mark_latest_shot_recipe
+            entity: switch.maro_model_1_mark_latest_shot_as_recipe
             name: Als Rezept markieren
             color: amber
           - type: tile
@@ -106,15 +110,15 @@ views:
             heading: Favoriten (30 Tage)
             icon: mdi:trophy-outline
           - type: tile
-            entity: sensor.maro_model_1_favorite_roaster_30d
+            entity: sensor.maro_model_1_favorite_roaster_30_days
             name: Lieblingsröster
             color: purple
           - type: tile
-            entity: sensor.maro_model_1_favorite_coffee_30d
+            entity: sensor.maro_model_1_favorite_coffee_30_days
             name: Lieblingskaffee
             color: amber
           - type: tile
-            entity: sensor.maro_model_1_favorite_profile_30d
+            entity: sensor.maro_model_1_favorite_profile_30_days
             name: Lieblingsprofil
             color: teal
 
@@ -124,7 +128,7 @@ views:
           - type: statistics-graph
             title: Energieverbrauch (kWh)
             entities:
-              - sensor.maro_model_1_energy_used_total
+              - sensor.maro_model_1_total_energy_used
             stat_types:
               - change
             period: day
@@ -133,7 +137,7 @@ views:
           - type: statistics-graph
             title: Wasserverbrauch (L)
             entities:
-              - sensor.maro_model_1_water_used_total
+              - sensor.maro_model_1_total_water_used
             stat_types:
               - change
             period: day
@@ -168,17 +172,17 @@ views:
           - type: entities
             title: MARO Einstellungen
             entities:
-              - entity: text.maro_model_1_display_name
+              - entity: text.maro_model_1_account_display_name
                 name: MARO Anzeigename
-              - entity: number.maro_model_1_backflush_interval
+              - entity: number.maro_model_1_backflush_reminder_interval
                 name: Rückspül-Intervall (Bezüge)
-              - entity: number.maro_model_1_descale_interval
+              - entity: number.maro_model_1_descale_reminder_interval
                 name: Entkalkungs-Intervall (Bezüge)
               - entity: select.maro_model_1_inspected_shot
                 name: Ausgewählter Bezug
-              - entity: button.maro_model_1_full_sync
+              - entity: button.maro_model_1_full_catalog_sync
                 name: Katalog & Changelog neu laden
-              - entity: button.maro_model_1_refresh_claims
+              - entity: button.maro_model_1_refresh_account_claims
                 name: Kontodaten / Claims aktualisieren
 
           - type: heading
@@ -186,9 +190,9 @@ views:
             icon: mdi:youtube
           - type: entities
             entities:
-              - entity: sensor.maro_model_1_latest_video
+              - entity: sensor.maro_model_1_latest_maro_video
                 name: Aktuelles YouTube-Video
-              - entity: sensor.maro_model_1_latest_changelog
+              - entity: sensor.maro_model_1_latest_maro_changelog
                 name: Letztes Changelog
-              - entity: sensor.maro_model_1_shots_library_total
+              - entity: sensor.maro_model_1_shot_library_count
                 name: Bezüge in Cloud-Datenbank
