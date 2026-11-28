@@ -1,0 +1,79 @@
+blueprint:
+  name: "MARO Model 1 – Barista-Coach nach jedem Bezug"
+  description: >
+    Sendet nach jedem neuen Espresso-Bezug auf deiner MARO Model 1 eine Push-Benachrichtigung
+    mit Kaffee, Röster, Verhältnis (Ratio), Dauer, Mahlgrad-Empfehlung und optionaler Channeling-Warnung.
+  domain: automation
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/barista_coach_notification.yaml
+  input:
+    notify_service:
+      name: Benachrichtigungs-Dienst
+      description: z. B. notify.mobile_app_iphone
+      selector:
+        text:
+    only_on_issues:
+      name: Nur bei Abweichungen benachrichtigen
+      description: Nur senden, wenn der Mahlgrad nicht „perfekt" ist oder Channeling erkannt wurde.
+      default: false
+      selector:
+        boolean:
+    language:
+      name: Sprache der Auswertung
+      default: de
+      selector:
+        select:
+          options:
+            - label: Deutsch
+              value: de
+            - label: English
+              value: en
+    dashboard_url:
+      name: Dashboard-Pfad beim Antippen
+      description: Home Assistant Pfad, der beim Tippen auf die Benachrichtigung geöffnet wird.
+      default: /lovelace-maro/cockpit
+      selector:
+        text:
+
+mode: queued
+max: 5
+
+variables:
+  only_issues: !input only_on_issues
+  lang: !input language
+
+trigger:
+  - platform: event
+    event_type: maro_model_1_new_shot
+
+condition:
+  - condition: template
+    value_template: >
+      {% if not only_issues %}
+        true
+      {% else %}
+        {{ trigger.event.data.channeling_suspected or (trigger.event.data.grind_feedback not in ['perfect', none, '']) }}
+      {% endif %}
+
+action:
+  - variables:
+      d: "{{ trigger.event.data }}"
+      roaster: "{{ d.roaster | default('MARO', true) }}"
+      coffee: "{{ d.coffee | default('Espresso', true) }}"
+      profile: "{{ d.profile | default('', true) }}"
+      summary: "{{ d.summary_de if lang == 'de' else d.summary_en }}"
+      title_txt: >
+        ☕ {{ roaster }} – {{ coffee }}{% if profile %} ({{ profile }}){% endif %}
+      body_txt: >
+        {{ d.dose_g | default('?') }}g → {{ d.yield_g | default('?') }}g
+        (1:{{ d.brew_ratio | default('?') }}) · {{ d.duration_s | default('?') }}s
+        {% if summary %}
+        {{ summary }}
+        {% endif %}
+  - service: !input notify_service
+    data:
+      title: "{{ title_txt }}"
+      message: "{{ body_txt }}"
+      data:
+        url: !input dashboard_url
+        clickAction: !input dashboard_url
+        tag: "maro_model_1_last_shot"

@@ -1,0 +1,18 @@
+# =============================================================================
+# MARO Model 1 — Kompaktes Mobile- / Wandtablet-Dashboard
+# =============================================================================
+title: MARO Mobile
+views:
+  - title: Espresso
+    path: mobile
+    icon: mdi:coffee
+    type: sections
+    max_columns: 1
+    sections:
+      - type: grid
+        cards:
+          - type: custom:maro-maintenance-card
+            title: MARO Model 1
+          - type: custom:maro-shot-card
+          - type: custom:maro-stats-card
+          - type: custom:maro-explore-card

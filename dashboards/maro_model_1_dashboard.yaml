@@ -1,0 +1,194 @@
+# =============================================================================
+# MARO Model 1 — Geniales Home Assistant Barista Dashboard (Sections Layout)
+# =============================================================================
+# Importieren in Home Assistant:
+#   Einstellungen -> Dashboards -> Dashboard hinzufügen -> (YAML-Editor)
+#
+# Alle 4 custom:maro-* Karten werden automatisch von der Integration registriert
+# (keine zusätzlichen HACS-Frontend-Karten erforderlich!).
+#
+# Optional: Smart Plug für Ein/Aus & Live-Wattzahl entweder in den
+# Integrations-Optionen (Geräte & Dienste -> MARO Model 1 -> Konfigurieren)
+# hinterlegen ODER direkt in der maro-maintenance-card unter power_switch/power_sensor.
+# =============================================================================
+
+title: MARO Model 1
+views:
+  # ---------------------------------------------------------------------------
+  # VIEW 1: BARISTA-COCKPIT (Live Shotviewer, Maschine, Heute-KPIs, Aktionen)
+  # ---------------------------------------------------------------------------
+  - title: Barista-Cockpit
+    path: cockpit
+    icon: mdi:coffee-maker
+    type: sections
+    max_columns: 3
+    badges:
+      - type: entity
+        entity: sensor.maro_model_1_shots_today
+        name: Heute
+      - type: entity
+        entity: sensor.maro_model_1_coffee_dose_today
+        name: Kaffee heute
+      - type: entity
+        entity: binary_sensor.maro_model_1_backflush_due
+        name: Rückspülen
+      - type: entity
+        entity: binary_sensor.maro_model_1_descale_due
+        name: Entkalken
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Letzter Bezug & 10-Hz-Analyse
+            icon: mdi:chart-bell-curve-cumulative
+          - type: custom:maro-shot-card
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Maschine & Wartung
+            icon: mdi:coffee-maker-check
+          - type: custom:maro-maintenance-card
+            title: Mein MARO Model 1
+            # Optional direkt überschreibbar (sonst automatisch aus Integrations-Optionen):
+            # power_switch: switch.maro_smart_plug
+            # power_sensor: sensor.maro_smart_plug_power
+            grid_options:
+              columns: full
+
+          - type: heading
+            heading: Schnellaktionen (Schreiben)
+            icon: mdi:gesture-tap-button
+          - type: tile
+            entity: switch.maro_model_1_share_latest_shot
+            name: Letzten Bezug teilen
+            color: purple
+          - type: tile
+            entity: switch.maro_model_1_mark_latest_shot_recipe
+            name: Als Rezept markieren
+            color: amber
+          - type: tile
+            entity: button.maro_model_1_force_refresh
+            name: Sofort synchronisieren
+            color: teal
+          - type: tile
+            entity: update.maro_model_1_firmware
+            name: Firmware
+            color: blue
+
+  # ---------------------------------------------------------------------------
+  # VIEW 2: STATISTIKEN, ENERGIE & WASSER
+  # ---------------------------------------------------------------------------
+  - title: Statistiken & Verbrauch
+    path: statistics
+    icon: mdi:chart-bar
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Bezugs- & Bohnen-Statistiken
+            icon: mdi:chart-areaspline
+          - type: custom:maro-stats-card
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Favoriten (30 Tage)
+            icon: mdi:trophy-outline
+          - type: tile
+            entity: sensor.maro_model_1_favorite_roaster_30d
+            name: Lieblingsröster
+            color: purple
+          - type: tile
+            entity: sensor.maro_model_1_favorite_coffee_30d
+            name: Lieblingskaffee
+            color: amber
+          - type: tile
+            entity: sensor.maro_model_1_favorite_profile_30d
+            name: Lieblingsprofil
+            color: teal
+
+          - type: heading
+            heading: Energie & Wasser (Verlauf)
+            icon: mdi:lightning-bolt
+          - type: statistics-graph
+            title: Energieverbrauch (kWh)
+            entities:
+              - sensor.maro_model_1_energy_used_total
+            stat_types:
+              - change
+            period: day
+            days_to_show: 14
+            chart_type: bar
+          - type: statistics-graph
+            title: Wasserverbrauch (L)
+            entities:
+              - sensor.maro_model_1_water_used_total
+            stat_types:
+              - change
+            period: day
+            days_to_show: 14
+            chart_type: bar
+
+  # ---------------------------------------------------------------------------
+  # VIEW 3: BIBLIOTHEK, PROFILE, RÖSTER & KONTO
+  # ---------------------------------------------------------------------------
+  - title: Bibliothek & Konto
+    path: library
+    icon: mdi:book-open-variant
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Bezugsdatenbank, Profile & Röster
+            icon: mdi:database-search
+          - type: custom:maro-explore-card
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Konto & Wartungsgrenzen
+            icon: mdi:account-cog
+          - type: entities
+            title: MARO Einstellungen
+            entities:
+              - entity: text.maro_model_1_display_name
+                name: MARO Anzeigename
+              - entity: number.maro_model_1_backflush_interval
+                name: Rückspül-Intervall (Bezüge)
+              - entity: number.maro_model_1_descale_interval
+                name: Entkalkungs-Intervall (Bezüge)
+              - entity: select.maro_model_1_inspected_shot
+                name: Ausgewählter Bezug
+              - entity: button.maro_model_1_full_sync
+                name: Katalog & Changelog neu laden
+              - entity: button.maro_model_1_refresh_claims
+                name: Kontodaten / Claims aktualisieren
+
+          - type: heading
+            heading: MARO Community & Updates
+            icon: mdi:youtube
+          - type: entities
+            entities:
+              - entity: sensor.maro_model_1_latest_video
+                name: Aktuelles YouTube-Video
+              - entity: sensor.maro_model_1_latest_changelog
+                name: Letztes Changelog
+              - entity: sensor.maro_model_1_shots_library_total
+                name: Bezüge in Cloud-Datenbank

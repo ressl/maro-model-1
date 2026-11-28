@@ -1,0 +1,272 @@
+share_shot:
+  fields:
+    shot_id:
+      required: true
+      example: "geiwacu"
+      selector:
+        text:
+    shared:
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+mark_as_recipe:
+  fields:
+    shot_id:
+      required: true
+      example: "geiwacu"
+      selector:
+        text:
+    mark_as_recipe:
+      default: true
+      selector:
+        boolean:
+    auto_share:
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+delete_shot:
+  fields:
+    shot_id:
+      required: true
+      example: "geiwacu"
+      selector:
+        text:
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+create_coffee:
+  fields:
+    name:
+      required: true
+      example: "Ethiopia Worka"
+      selector:
+        text:
+    roaster:
+      example: "MARO"
+      selector:
+        text:
+    origin:
+      example: "Ethiopia, Yirgacheffe"
+      selector:
+        text:
+    description:
+      example: "Floral, bergamot, juicy peach"
+      selector:
+        text:
+          multiline: true
+    url:
+      example: "https://maro.coffee"
+      selector:
+        text:
+          type: url
+    extra_fields:
+      advanced: true
+      selector:
+        object:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+change_display_name:
+  fields:
+    new_name:
+      required: true
+      example: "Barista Max"
+      selector:
+        text:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+register_machine:
+  fields:
+    serial_number:
+      required: true
+      example: "12345678"
+      selector:
+        text:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+remove_machine:
+  fields:
+    machine_id:
+      required: true
+      example: "12345678"
+      selector:
+        text:
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+get_shot_detail:
+  fields:
+    shot_id:
+      required: true
+      example: "geiwacu"
+      selector:
+        text:
+    shared:
+      default: false
+      selector:
+        boolean:
+    include_curves:
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+list_shots:
+  fields:
+    page:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 500
+    page_size:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 100
+    search:
+      default: ""
+      selector:
+        text:
+    sort_field:
+      default: "date"
+      selector:
+        select:
+          options:
+            - "date"
+            - "dose"
+            - "yield"
+            - "duration"
+            - "brew_temp"
+    sort_order:
+      default: "desc"
+      selector:
+        select:
+          options:
+            - "desc"
+            - "asc"
+    force_refresh:
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+get_shot_stats:
+  fields:
+    days:
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 100
+    start_date:
+      example: "2026-11-01"
+      selector:
+        date:
+    end_date:
+      example: "2026-11-28"
+      selector:
+        date:
+    force_refresh:
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+get_profile_template:
+  fields:
+    shot_id:
+      required: true
+      example: "geiwacu"
+      selector:
+        text:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+search_profiles:
+  fields:
+    query:
+      required: true
+      example: "Blooming"
+      selector:
+        text:
+    recipes_only:
+      default: false
+      selector:
+        boolean:
+    curated:
+      default: false
+      selector:
+        boolean:
+    page:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+    page_size:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+search_coffees:
+  fields:
+    query:
+      default: ""
+      example: "MIX MIX"
+      selector:
+        text:
+    entry_id:
+      advanced: true
+      selector:
+        text:

@@ -1,0 +1,77 @@
+blueprint:
+  name: "MARO Model 1 – Rückspül- & Entkalkungs-Erinnerung"
+  description: >
+    Benachrichtigt dich zuverlässig, sobald deine MARO Model 1 den konfigurierten Schwellwert
+    für Rückspülen oder Entkalken erreicht hat.
+  domain: automation
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/maintenance_reminder.yaml
+  input:
+    backflush_sensor:
+      name: Rückspülen-fällig Binary Sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          integration: maro_model_1
+    descale_sensor:
+      name: Entkalken-fällig Binary Sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          integration: maro_model_1
+    notify_service:
+      name: Benachrichtigungs-Dienst
+      description: z. B. notify.mobile_app_iphone
+      selector:
+        text:
+    reminder_time:
+      name: Tägliche Erinnerungszeit (solange fällig)
+      default: "08:30:00"
+      selector:
+        time:
+
+mode: single
+
+trigger:
+  - platform: state
+    entity_id: !input backflush_sensor
+    to: "on"
+    id: backflush
+  - platform: state
+    entity_id: !input descale_sensor
+    to: "on"
+    id: descale
+  - platform: time
+    at: !input reminder_time
+    id: daily_check
+
+condition:
+  - condition: or
+    conditions:
+      - condition: state
+        entity_id: !input backflush_sensor
+        state: "on"
+      - condition: state
+        entity_id: !input descale_sensor
+        state: "on"
+
+action:
+  - variables:
+      bf_entity: !input backflush_sensor
+      ds_entity: !input descale_sensor
+      bf_due: "{{ is_state(bf_entity, 'on') }}"
+      ds_due: "{{ is_state(ds_entity, 'on') }}"
+      bf_shots: "{{ state_attr(bf_entity, 'shots_since_backflush') | default('?') }}"
+      ds_shots: "{{ state_attr(ds_entity, 'shots_since_descale') | default('?') }}"
+  - service: !input notify_service
+    data:
+      title: "🧼 MARO Model 1 Wartung fällig"
+      message: >
+        {% if bf_due and ds_due %}
+        Rückspülen ({{ bf_shots }} Bezüge) und Entkalken ({{ ds_shots }} Bezüge) sind fällig!
+        {% elif bf_due %}
+        Zeit zum Rückspülen ({{ bf_shots }} Bezüge seit dem letzten Rückspülen).
+        {% else %}
+        Zeit zum Entkalken ({{ ds_shots }} Bezüge seit der letzten Entkalkung).
+        {% endif %}
+      data:
+        tag: "maro_model_1_maintenance"

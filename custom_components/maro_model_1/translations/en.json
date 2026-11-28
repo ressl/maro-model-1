@@ -1,0 +1,225 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect MARO Model 1 (MARO Home)",
+        "description": "Sign in to your MARO Home account using OAuth 2.0 (PKCE):\n\n1. Open the login link: [Sign in to MARO Home]({auth_url})\n2. After signing in, your browser redirects to `http://localhost:4200/?code=...` (showing \"Unable to connect\" — this is expected!).\n3. Copy the **full URL from your browser address bar** and paste it below.",
+        "data": {
+          "callback_url": "Redirect URL (or authorization code)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate MARO Model 1",
+        "description": "Your MARO Home session has expired. Please sign in again:\n\n1. Open: [Sign in to MARO Home]({auth_url})\n2. Paste the resulting `http://localhost:4200/?code=...` URL below.",
+        "data": {
+          "callback_url": "Redirect URL (or authorization code)"
+        }
+      }
+    },
+    "error": {
+      "invalid_callback": "Could not extract a valid authorization code from the pasted URL. Please copy the full http://localhost:4200/?code=... URL.",
+      "invalid_auth": "Authentication failed or the code expired. Please open the newly generated login link and try again.",
+      "unknown": "Unexpected error occurred during setup."
+    },
+    "abort": {
+      "already_configured": "This MARO Home account is already configured.",
+      "reauth_successful": "Re-authentication with MARO Home succeeded."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MARO Model 1 Options",
+        "description": "Configure polling intervals, maintenance reminder intervals, and an optional smart plug for your dashboard.",
+        "data": {
+          "scan_interval": "Shot & machine stats polling interval",
+          "stats_scan_interval": "30-day statistics polling interval",
+          "backflush_threshold": "Backflush reminder interval",
+          "descale_threshold": "Descale reminder interval",
+          "smart_plug_switch": "Optional Smart Plug switch (Power On/Off)",
+          "smart_plug_power": "Optional Smart Plug power sensor (Watts)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "shots_total": { "name": "Total shots" },
+      "shots_since_backflush": { "name": "Shots since backflush" },
+      "shots_since_descale": { "name": "Shots since descale" },
+      "water_used_total": { "name": "Total water used" },
+      "water_used_since_descale": { "name": "Water used since descale" },
+      "shots_water_volume": { "name": "Shots water volume" },
+      "hotwater_volume": { "name": "Hot water volume" },
+      "energy_used_total": { "name": "Total energy used" },
+      "on_time_total": { "name": "Total on-time" },
+      "steam_time_total": { "name": "Total steam time" },
+      "firmware_version": { "name": "Firmware version" },
+      "last_shot": { "name": "Last shot" },
+      "last_shot_roaster": { "name": "Last shot roaster" },
+      "last_shot_coffee": { "name": "Last shot coffee" },
+      "last_shot_profile": { "name": "Last shot profile" },
+      "last_shot_timestamp": { "name": "Last shot timestamp" },
+      "last_shot_dose": { "name": "Last shot dose" },
+      "last_shot_yield": { "name": "Last shot yield" },
+      "last_shot_ratio": { "name": "Last shot brew ratio" },
+      "last_shot_ratio_category": {
+        "name": "Last shot style",
+        "state": {
+          "ristretto": "Ristretto",
+          "normale": "Normale",
+          "lungo": "Lungo",
+          "allonge": "Allongé"
+        }
+      },
+      "last_shot_duration": { "name": "Last shot duration" },
+      "last_shot_brew_temp": { "name": "Last shot brew temperature" },
+      "last_shot_grind_size": { "name": "Last shot grind size" },
+      "last_shot_grind_feedback": {
+        "name": "Last shot grind feedback",
+        "state": {
+          "coarser": "Coarser",
+          "ok_coarser": "OK – slightly coarser",
+          "perfect": "Perfect",
+          "ok_finer": "OK – slightly finer",
+          "finer": "Finer"
+        }
+      },
+      "last_shot_ui_mode": {
+        "name": "Last shot mode",
+        "state": {
+          "explorer": "Explorer",
+          "expert": "Expert",
+          "extreme": "Extreme"
+        }
+      },
+      "last_shot_peak_pressure": { "name": "Last shot peak pressure" },
+      "last_shot_peak_flow": { "name": "Last shot peak flow" },
+      "last_shot_flow_category": {
+        "name": "Last shot flow category",
+        "state": {
+          "restricted": "Restricted",
+          "typical": "Typical",
+          "strong": "Strong",
+          "turbo": "Turbo"
+        }
+      },
+      "last_shot_first_drip": { "name": "Last shot first drip" },
+      "last_shot_puck_resistance": { "name": "Last shot puck resistance" },
+      "last_shot_channeling_score": { "name": "Last shot channeling score" },
+      "last_shot_channeling_level": {
+        "name": "Last shot channeling level",
+        "state": {
+          "low": "Low",
+          "moderate": "Moderate",
+          "high": "High",
+          "severe": "Severe"
+        }
+      },
+      "last_shot_target_match": {
+        "name": "Last shot profile adherence",
+        "state": {
+          "close": "Close",
+          "slightly_off": "Slightly off",
+          "far_off": "Far off"
+        }
+      },
+      "last_shot_share_url": { "name": "Last shot share URL" },
+      "shots_today": { "name": "Shots today" },
+      "coffee_dose_today": { "name": "Coffee used today" },
+      "espresso_yield_today": { "name": "Espresso yield today" },
+      "shots_30d": { "name": "Shots (30 days)" },
+      "coffee_dose_30d": { "name": "Coffee used (30 days)" },
+      "espresso_yield_30d": { "name": "Espresso yield (30 days)" },
+      "favorite_roaster_30d": { "name": "Favorite roaster (30 days)" },
+      "favorite_coffee_30d": { "name": "Favorite coffee (30 days)" },
+      "favorite_profile_30d": { "name": "Favorite profile (30 days)" },
+      "shots_library_total": { "name": "Shot library count" },
+      "latest_video": { "name": "Latest MARO video" },
+      "latest_changelog": { "name": "Latest MARO changelog" }
+    },
+    "binary_sensor": {
+      "backflush_due": { "name": "Backflush due" },
+      "descale_due": { "name": "Descale due" },
+      "last_shot_channeling": { "name": "Last shot channeling suspected" },
+      "last_shot_shared": { "name": "Last shot shared" },
+      "last_shot_recipe": { "name": "Last shot marked as recipe" }
+    },
+    "switch": {
+      "share_latest_shot": { "name": "Share latest shot" },
+      "mark_latest_shot_recipe": { "name": "Mark latest shot as recipe" }
+    },
+    "button": {
+      "force_refresh": { "name": "Force refresh" },
+      "full_sync": { "name": "Full catalog sync" },
+      "refresh_claims": { "name": "Refresh account claims" }
+    },
+    "text": {
+      "display_name": { "name": "Account display name" }
+    },
+    "number": {
+      "backflush_interval": { "name": "Backflush reminder interval" },
+      "descale_interval": { "name": "Descale reminder interval" }
+    },
+    "select": {
+      "inspected_shot": { "name": "Inspected shot" }
+    },
+    "update": {
+      "firmware": { "name": "Firmware" }
+    }
+  },
+  "services": {
+    "share_shot": {
+      "name": "Share or unshare shot",
+      "description": "Enable or revoke public sharing on share.maro.coffee for a specific shot."
+    },
+    "mark_as_recipe": {
+      "name": "Mark shot as recipe",
+      "description": "Mark or unmark a shot as a recommended profile/recipe in MARO Home."
+    },
+    "delete_shot": {
+      "name": "Delete shot",
+      "description": "Permanently delete a shot from MARO Home (requires confirm: true)."
+    },
+    "create_coffee": {
+      "name": "Create coffee entry",
+      "description": "Add a new coffee entry to the MARO Home catalog."
+    },
+    "change_display_name": {
+      "name": "Change display name",
+      "description": "Update your MARO Home and Community display name."
+    },
+    "register_machine": {
+      "name": "Register MARO Model 1",
+      "description": "Link a MARO Model 1 espresso machine (8-digit serial number) to your account."
+    },
+    "remove_machine": {
+      "name": "Remove MARO Model 1",
+      "description": "Unlink a MARO Model 1 from your MARO Home account (requires confirm: true)."
+    },
+    "get_shot_detail": {
+      "name": "Get shot details",
+      "description": "Fetch telemetry, analytics, and optional 10 Hz curves for a shot ID."
+    },
+    "list_shots": {
+      "name": "List shots",
+      "description": "Search, sort, and paginate your MARO Home shot library."
+    },
+    "get_shot_stats": {
+      "name": "Get shot statistics",
+      "description": "Fetch daily usage and top bean/roaster/profile rankings for up to 100 days."
+    },
+    "get_profile_template": {
+      "name": "Get profile template",
+      "description": "Fetch full stage definitions and brew parameters for a shot template."
+    },
+    "search_profiles": {
+      "name": "Search community profiles",
+      "description": "Search shared community, roaster, and MARO curated profiles."
+    },
+    "search_coffees": {
+      "name": "Search coffees",
+      "description": "Query the MARO Home coffee database."
+    }
+  }
+}
