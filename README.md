@@ -50,6 +50,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 Ready-to-import dashboard YAMLs are included in [`dashboards/`](dashboards/):
 - [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 3-view Home Assistant Sections Dashboard (Desktop & Tablet)
 - [`dashboards/maro_model_1_mobile.yaml`](dashboards/maro_model_1_mobile.yaml) — Compact Mobile / Wall-Tablet View
+- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — **4-view Combined Espresso Bar Dashboard** pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws) (including Closed-Loop Grind-by-Sync!)
 
 ---
 
