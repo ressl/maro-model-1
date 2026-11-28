@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "1.0.1";
+  const VERSION = "1.0.2";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------

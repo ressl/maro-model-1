@@ -76,11 +76,13 @@ Included in [`blueprints/automation/maro_model_1/`](blueprints/automation/maro_m
 
 ## Setup (OAuth 2.0 PKCE)
 
+> **Why `http://localhost:4200`?** MARO's Microsoft Entra login server only whitelists `home.maro.coffee` (which immediately erases `?code=...`) and `http://localhost:4200` as redirect URLs — it blocks custom Home Assistant domains and `my.home-assistant.io`. **Nothing is supposed to run on `localhost:4200`** — it simply holds the one-time authorization code in your browser's address bar so you can paste it into your Home Assistant instance (regardless of which IP or domain your Home Assistant runs on).
+
 1. Go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
-2. Click the **Sign in to MARO Home** link and authenticate with your MARO account.
-3. Your browser will redirect to `http://localhost:4200/?code=...` (showing an expected "Unable to connect" page).
-4. Copy the **full URL from your browser address bar** and paste it into Home Assistant.
-5. Done! Home Assistant exchanges the PKCE code for tokens and refreshes them automatically.
+2. Open the **Sign in to MARO Home** link in a **new browser tab** (keep the Home Assistant dialog open!).
+3. After signing in (or immediately if already logged in), the new tab shows an expected **"This site can't be reached"** page at `http://localhost:4200/?code=...&state=...`.
+4. Copy the **full URL from that tab's address bar**, switch back to Home Assistant, paste it into the field, and click **Submit**.
+5. Done! Home Assistant exchanges the one-time code for tokens and refreshes them automatically in the background from then on.
 6. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, or link a Smart Plug switch & wattage sensor.
 
 ---

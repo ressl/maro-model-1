@@ -3,16 +3,16 @@
     "step": {
       "user": {
         "title": "Connect MARO Model 1 (MARO Home)",
-        "description": "Sign in to your MARO Home account using OAuth 2.0 (PKCE):\n\n1. Open the login link in a **new browser tab** (keep this Home Assistant dialog open!): [Sign in to MARO Home]({auth_url})\n2. After signing in (or immediately if you are already logged in), the new tab redirects to `http://localhost:4200/?code=...` and shows \"This site can't be reached\" — **this is completely normal!**\n3. Copy the **entire `http://localhost:4200/?code=...` URL from the browser address bar**, paste it into the field below, and click **Submit**.",
+        "description": "MARO's login server only allows redirects back to `http://localhost:4200` — **nothing is supposed to run on localhost** (even when your Home Assistant runs on a different IP or domain). We use that page purely to grab the one-time login code from your browser address bar:\n\n1. Open the login link in a **new browser tab** (keep this Home Assistant window open!): [Sign in to MARO Home]({auth_url})\n2. After signing in (or immediately if you are already signed in), the new tab will show an error page at `http://localhost:4200/?code=...` (\"This site can't be reached\"). **This means login succeeded!**\n3. Copy the **entire `http://localhost:4200/?code=...` URL from the address bar**, switch back to this Home Assistant tab, paste it below, and click **Submit**.\n\n*(You only do this once — Home Assistant automatically refreshes tokens in the background afterwards.)*",
         "data": {
-          "callback_url": "Pasted http://localhost:4200/?code=... URL (or raw code)"
+          "callback_url": "Paste the full http://localhost:4200/?code=... URL from the new tab"
         }
       },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Home session has expired. Please sign in again:\n\n1. Open in a **new browser tab** (keep this dialog open): [Sign in to MARO Home]({auth_url})\n2. Copy the resulting `http://localhost:4200/?code=...` URL from the address bar and paste it below.",
+        "description": "Your MARO Home session has expired. Open the login link in a **new browser tab** (keep this window open) — the new tab will intentionally stop on an error page at `http://localhost:4200/?code=...`:\n\n1. [Sign in to MARO Home]({auth_url})\n2. Copy the **full `http://localhost:4200/?code=...` URL** from the address bar, paste it below, and click **Submit**.",
         "data": {
-          "callback_url": "Pasted http://localhost:4200/?code=... URL (or raw code)"
+          "callback_url": "Paste the full http://localhost:4200/?code=... URL from the new tab"
         }
       }
     },

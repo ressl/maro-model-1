@@ -3,16 +3,16 @@
     "step": {
       "user": {
         "title": "MARO Model 1 verbinden (MARO Home)",
-        "description": "Melde dich per OAuth 2.0 (PKCE) mit deinem MARO-Home-Konto an:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (lasse dieses Home-Assistant-Fenster dabei unbedingt offen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung (oder sofort, wenn du im Browser bereits eingeloggt bist) landet der neue Tab auf `http://localhost:4200/?code=...` und zeigt „Website nicht erreichbar“ — **das ist völlig normal und gewollt!**\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL aus der Browser-Adresszeile**, füge sie unten ein und klicke auf **Absenden**.",
+        "description": "MAROs Login-Server erlaubt als Rücksprung-Adresse nur `http://localhost:4200` — **auf localhost soll gar nichts laufen** (auch wenn dein Home Assistant unter einer eigenen Domain/IP läuft). Wir nutzen diese Fehlerseite nur, um den Einmal-Code aus der Adresszeile zu kopieren:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (lasse dieses Home-Assistant-Fenster unbedingt offen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung (oder sofort, wenn du im Browser bereits eingeloggt bist) zeigt der neue Tab eine Fehlerseite unter `http://localhost:4200/?code=...` („Website nicht erreichbar“). **Das bedeutet: Der Login war erfolgreich!**\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL aus der Adresszeile**, wechsle zurück zu diesem Home-Assistant-Tab, füge sie unten ein und klicke auf **Absenden**.\n\n*(Das ist nur einmalig nötig — danach aktualisiert Home Assistant das Token dauerhaft automatisch im Hintergrund.)*",
         "data": {
-          "callback_url": "Eingefügte http://localhost:4200/?code=... URL (oder Code)"
+          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
         }
       },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen. Bitte melde dich erneut an:\n\n1. Öffne den Link in einem **neuen Tab** (dieses Fenster offen lassen): [Bei MARO Home anmelden]({auth_url})\n2. Kopiere die resultierende `http://localhost:4200/?code=...`-URL aus der Adresszeile und füge sie unten ein.",
+        "description": "Deine MARO-Home-Sitzung ist abgelaufen. Öffne den Login-Link in einem **neuen Browser-Tab** (dieses Fenster offen lassen) — der neue Tab stoppt absichtlich auf einer Fehlerseite unter `http://localhost:4200/?code=...`:\n\n1. [Bei MARO Home anmelden]({auth_url})\n2. Kopiere die **komplette `http://localhost:4200/?code=...`-URL** aus der Adresszeile, füge sie unten ein und klicke auf **Absenden**.",
         "data": {
-          "callback_url": "Eingefügte http://localhost:4200/?code=... URL (oder Code)"
+          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
         }
       }
     },
