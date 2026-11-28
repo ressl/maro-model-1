@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "1.0.3";
+  const VERSION = "1.0.4";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -743,6 +743,10 @@
       return 8;
     }
 
+    getGridOptions() {
+      return { columns: "full", min_columns: 6 };
+    }
+
     async _onStateLoaded() {
       if (!this._shot && this._state?.latest_shot) {
         this._shot = this._state.latest_shot;
@@ -1406,6 +1410,10 @@
       return 7;
     }
 
+    getGridOptions() {
+      return { columns: "full", min_columns: 6 };
+    }
+
     async _onStateLoaded() {
       if (this._days === 30 && this._state?.shot_stats) {
         this._stats = this._state.shot_stats;
@@ -1618,6 +1626,10 @@
       return 5;
     }
 
+    getGridOptions() {
+      return { columns: "full", min_columns: 6 };
+    }
+
     _onHassUpdate() {
       if (this._state) this._render();
     }
@@ -1753,6 +1765,10 @@
 
     getCardSize() {
       return 8;
+    }
+
+    getGridOptions() {
+      return { columns: "full", min_columns: 6 };
     }
 
     async _onStateLoaded() {

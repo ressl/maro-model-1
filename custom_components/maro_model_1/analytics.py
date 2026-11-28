@@ -80,13 +80,33 @@ class ShotAnalytics:
 
 
 def parse_maro_timestamp(raw: Any, diary_id: Any = None) -> datetime | None:
-    """Parse MARO shot timestamps (ISO-8601, 'DD.MM.YY HH:MM', or epoch diaryId)."""
+    """Parse MARO shot timestamps (ISO-8601 with tz, exact UTC epoch diaryId, or 'DD.MM.YY HH:MM')."""
     if isinstance(raw, datetime):
         return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
 
+    # 1. Prefer ISO-8601 when an explicit timezone/offset is included
     if isinstance(raw, str) and raw.strip():
         text = raw.strip()
-        # 1. Legacy MARO format: "27.11.26 09:53"
+        if "T" in text and (text.endswith("Z") or "+" in text[10:] or "-" in text[10:]):
+            try:
+                dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+            except ValueError:
+                pass
+
+    # 2. Prefer numeric diaryId (exact UTC Unix epoch from MARO) over naive local-time 'DD.MM.YY HH:MM'
+    if isinstance(diary_id, (int, float)) and diary_id > 1_000_000_000:
+        ts = float(diary_id)
+        if ts > 1_000_000_000_000:
+            ts /= 1000.0
+        try:
+            return datetime.fromtimestamp(ts, tz=UTC)
+        except (ValueError, OSError):
+            pass
+
+    if isinstance(raw, str) and raw.strip():
+        text = raw.strip()
+        # 3. Legacy MARO format: "27.11.26 09:53"
         m = _LEGACY_DATE_RE.match(text)
         if m:
             day, month, year_s, hour, minute, sec_s = m.groups()
@@ -99,22 +119,11 @@ def parse_maro_timestamp(raw: Any, diary_id: Any = None) -> datetime | None:
             except ValueError:
                 pass
 
-        # 2. ISO-8601
+        # 4. Naive ISO-8601 fallback
         try:
-            iso = text.replace("Z", "+00:00")
-            dt = datetime.fromisoformat(iso)
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
             return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
         except ValueError:
-            pass
-
-    # 3. Fallback to numeric diaryId (unix timestamp in seconds or ms)
-    if isinstance(diary_id, (int, float)) and diary_id > 1_000_000_000:
-        ts = float(diary_id)
-        if ts > 1_000_000_000_000:
-            ts /= 1000.0
-        try:
-            return datetime.fromtimestamp(ts, tz=UTC)
-        except (ValueError, OSError):
             pass
 
     return None

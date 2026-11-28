@@ -24,7 +24,11 @@ def test_parse_maro_timestamp_formats() -> None:
     assert dt2 == datetime(2026, 11, 27, 9, 53, 10, tzinfo=UTC)
 
     dt3 = parse_maro_timestamp("", diary_id=1795769604)
-    assert dt3 is not None and dt3.year == 2026
+    assert dt3 == datetime(2026, 11, 27, 8, 53, 24, tzinfo=UTC)
+
+    # Prefer exact UTC diaryId over naive local 'DD.MM.YY HH:MM' string
+    dt4 = parse_maro_timestamp("27.11.26 09:53", diary_id=1795769604)
+    assert dt4 == datetime(2026, 11, 27, 8, 53, 24, tzinfo=UTC)
 
 
 def test_classify_grind_feedback_zones() -> None:

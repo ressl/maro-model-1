@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "1.0.3"
+INTEGRATION_VERSION = "1.0.4"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 

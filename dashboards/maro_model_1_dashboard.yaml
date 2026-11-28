@@ -9,7 +9,13 @@
 #   3. Den kompletten Inhalt dieser Datei einfügen -> Speichern!
 #
 # Alle 4 custom:maro-* Karten werden automatisch von der Integration registriert
-# (keine zusätzlichen HACS-Frontend-Karten erforderlich!).
+# (keine zusätzlichen HACS-Frontend-Karten erforderlich!) und funktionieren
+# unabhängig vom zugewiesenen Bereich (Area).
+#
+# Hinweis zu Bereichen (HA 2026+): Falls du dein MARO Model 1 einem Bereich
+# (z. B. "Kitchen") zugewiesen hast, stellt Home Assistant den Bereichsnamen
+# den Entity-IDs voran (z. B. sensor.kitchen_maro_model_1_shots_today).
+# Ersetze dann vor dem Einfügen einfach ".maro_model_1_" durch ".<bereich>_maro_model_1_".
 #
 # Optional: Smart Plug für Ein/Aus & Live-Wattzahl entweder in den
 # Integrations-Optionen (Geräte & Dienste -> MARO Model 1 -> Konfigurieren)
