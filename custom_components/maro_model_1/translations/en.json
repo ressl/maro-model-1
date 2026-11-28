@@ -3,23 +3,24 @@
     "step": {
       "user": {
         "title": "Connect MARO Model 1 (MARO Home)",
-        "description": "Sign in to your MARO Home account using OAuth 2.0 (PKCE):\n\n1. Open the login link: [Sign in to MARO Home]({auth_url})\n2. After signing in, your browser redirects to `http://localhost:4200/?code=...` (showing \"Unable to connect\" — this is expected!).\n3. Copy the **full URL from your browser address bar** and paste it below.",
+        "description": "Sign in to your MARO Home account using OAuth 2.0 (PKCE):\n\n1. Open the login link in a **new browser tab** (keep this Home Assistant dialog open!): [Sign in to MARO Home]({auth_url})\n2. After signing in (or immediately if you are already logged in), the new tab redirects to `http://localhost:4200/?code=...` and shows \"This site can't be reached\" — **this is completely normal!**\n3. Copy the **entire `http://localhost:4200/?code=...` URL from the browser address bar**, paste it into the field below, and click **Submit**.",
         "data": {
-          "callback_url": "Redirect URL (or authorization code)"
+          "callback_url": "Pasted http://localhost:4200/?code=... URL (or raw code)"
         }
       },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Home session has expired. Please sign in again:\n\n1. Open: [Sign in to MARO Home]({auth_url})\n2. Paste the resulting `http://localhost:4200/?code=...` URL below.",
+        "description": "Your MARO Home session has expired. Please sign in again:\n\n1. Open in a **new browser tab** (keep this dialog open): [Sign in to MARO Home]({auth_url})\n2. Copy the resulting `http://localhost:4200/?code=...` URL from the address bar and paste it below.",
         "data": {
-          "callback_url": "Redirect URL (or authorization code)"
+          "callback_url": "Pasted http://localhost:4200/?code=... URL (or raw code)"
         }
       }
     },
     "error": {
-      "invalid_callback": "Could not extract a valid authorization code from the pasted URL. Please copy the full http://localhost:4200/?code=... URL.",
-      "invalid_auth": "Authentication failed or the code expired. Please open the newly generated login link and try again.",
-      "unknown": "Unexpected error occurred during setup."
+      "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full http://localhost:4200/?code=... URL from your browser address bar.",
+      "state_mismatch": "The pasted URL belongs to a previous login attempt. Keep this Home Assistant dialog open, open the login link above in a new tab, and paste the newly generated http://localhost:4200/?code=... URL.",
+      "invalid_auth": "Token exchange failed or the one-time code expired. Open the refreshed login link above in a new tab and paste the new URL right away.",
+      "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
     },
     "abort": {
       "already_configured": "This MARO Home account is already configured.",

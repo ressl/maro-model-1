@@ -3,23 +3,24 @@
     "step": {
       "user": {
         "title": "MARO Model 1 verbinden (MARO Home)",
-        "description": "Melde dich per OAuth 2.0 (PKCE) mit deinem MARO-Home-Konto an:\n\n1. Öffne den Login-Link: [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung leitet dein Browser auf `http://localhost:4200/?code=...` weiter (die Seite zeigt „Nicht erreichbar“ — das ist normal!).\n3. Kopiere die **vollständige URL aus der Adresszeile** und füge sie unten ein.",
+        "description": "Melde dich per OAuth 2.0 (PKCE) mit deinem MARO-Home-Konto an:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (lasse dieses Home-Assistant-Fenster dabei unbedingt offen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung (oder sofort, wenn du im Browser bereits eingeloggt bist) landet der neue Tab auf `http://localhost:4200/?code=...` und zeigt „Website nicht erreichbar“ — **das ist völlig normal und gewollt!**\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL aus der Browser-Adresszeile**, füge sie unten ein und klicke auf **Absenden**.",
         "data": {
-          "callback_url": "Weiterleitungs-URL (oder Authorization-Code)"
+          "callback_url": "Eingefügte http://localhost:4200/?code=... URL (oder Code)"
         }
       },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen. Bitte melde dich erneut an:\n\n1. Öffne: [Bei MARO Home anmelden]({auth_url})\n2. Füge die resultierende `http://localhost:4200/?code=...`-URL unten ein.",
+        "description": "Deine MARO-Home-Sitzung ist abgelaufen. Bitte melde dich erneut an:\n\n1. Öffne den Link in einem **neuen Tab** (dieses Fenster offen lassen): [Bei MARO Home anmelden]({auth_url})\n2. Kopiere die resultierende `http://localhost:4200/?code=...`-URL aus der Adresszeile und füge sie unten ein.",
         "data": {
-          "callback_url": "Weiterleitungs-URL (oder Authorization-Code)"
+          "callback_url": "Eingefügte http://localhost:4200/?code=... URL (oder Code)"
         }
       }
     },
     "error": {
-      "invalid_callback": "Aus der eingefügten URL konnte kein gültiger Authorization-Code gelesen werden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL.",
-      "invalid_auth": "Anmeldung fehlgeschlagen oder Code abgelaufen. Bitte öffne den neu erzeugten Login-Link und versuche es erneut.",
-      "unknown": "Unerwarteter Fehler bei der Einrichtung."
+      "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL aus der Adresszeile.",
+      "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue http://localhost:4200/?code=... URL ein.",
+      "invalid_auth": "Der Token-Tausch ist fehlgeschlagen oder der Einmal-Code ist abgelaufen. Öffne den neu erzeugten Link oben in einem neuen Tab und füge die neue URL direkt ein.",
+      "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
     },
     "abort": {
       "already_configured": "Dieses MARO-Home-Konto ist bereits eingerichtet.",

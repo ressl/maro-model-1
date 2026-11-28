@@ -31,6 +31,7 @@ from .auth import (
     MaroAuthClient,
     MaroAuthError,
     MaroAuthInvalidCallbackError,
+    MaroAuthStateMismatchError,
     PkceAuthRequest,
     create_pkce_auth_request,
     extract_account_claims,
@@ -160,8 +161,11 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=entry_data,
                 )
 
+            except MaroAuthStateMismatchError as err:
+                _LOGGER.warning("MARO OAuth state mismatch: %s", err)
+                errors["base"] = "state_mismatch"
             except MaroAuthInvalidCallbackError as err:
-                _LOGGER.debug("Invalid OAuth callback pasted: %s", err)
+                _LOGGER.warning("Invalid MARO OAuth callback pasted: %s", err)
                 errors["base"] = "invalid_callback"
             except MaroAuthError as err:
                 _LOGGER.warning("MARO OAuth token exchange error: %s", err)
@@ -175,7 +179,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_CALLBACK_URL): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.URL)
+                    TextSelectorConfig(type=TextSelectorType.TEXT, multiline=True)
                 )
             }
         )

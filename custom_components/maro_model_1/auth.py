@@ -42,6 +42,10 @@ class MaroAuthInvalidCallbackError(MaroAuthError):
     """Raised when the user-provided callback URL or code is invalid."""
 
 
+class MaroAuthStateMismatchError(MaroAuthInvalidCallbackError):
+    """Raised when the OAuth state in the pasted URL does not match the open flow."""
+
+
 @dataclass(slots=True)
 class PkceAuthRequest:
     """PKCE challenge parameters & authorization URL for Entra SPA login."""
@@ -151,11 +155,13 @@ def extract_code_from_callback(
     expected_state: str | None = None,
 ) -> str:
     """Extract the OAuth authorization code from a pasted callback URL or raw code string."""
-    raw = user_input.strip()
+    raw = "".join(user_input.split()).strip("<>\"'`").rstrip(".")
     if not raw:
         raise MaroAuthInvalidCallbackError("Empty callback URL or authorization code")
 
-    if "://" in raw or "?" in raw or "#" in raw:
+    if "://" in raw or "?" in raw or "#" in raw or raw.startswith("code="):
+        if raw.startswith("code="):
+            raw = f"http://localhost:4200/?{raw}"
         parsed = urlparse(raw)
         query_params = parse_qs(parsed.query)
         if not query_params and parsed.fragment:
@@ -169,7 +175,9 @@ def extract_code_from_callback(
         if expected_state and "state" in query_params:
             received_state = query_params["state"][0]
             if received_state != expected_state:
-                raise MaroAuthInvalidCallbackError("OAuth state mismatch; please restart sign-in")
+                raise MaroAuthStateMismatchError(
+                    "OAuth state mismatch; keep the Home Assistant dialog open and open the login link in a new tab"
+                )
 
         codes = query_params.get("code")
         if not codes or not codes[0].strip():
@@ -177,7 +185,7 @@ def extract_code_from_callback(
         return codes[0].strip()
 
     # Allow pasting the raw authorization code directly
-    if len(raw) < 10 or " " in raw:
+    if len(raw) < 10:
         raise MaroAuthInvalidCallbackError("Invalid callback URL or authorization code")
     return raw
 

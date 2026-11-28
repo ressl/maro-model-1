@@ -86,6 +86,14 @@ async def test_user_config_flow_invalid_callback_and_auth_error(hass: HomeAssist
     assert bad_res["type"] is FlowResultType.FORM
     assert bad_res["errors"] == {"base": "invalid_callback"}
 
+    # Stale login tab -> state_mismatch
+    stale_res = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_CALLBACK_URL: "http://localhost:4200/?code=0.AbMA_stale&state=wrong_state"},
+    )
+    assert stale_res["type"] is FlowResultType.FORM
+    assert stale_res["errors"] == {"base": "state_mismatch"}
+
     # Token exchange fails
     with patch(
         "custom_components.maro_model_1.config_flow.MaroAuthClient.async_exchange_code",
