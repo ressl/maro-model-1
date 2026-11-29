@@ -1,25 +1,48 @@
 {
   "config": {
     "step": {
+      "user": {
+        "title": "MARO Model 1 verbinden (MARO Home)",
+        "description": "Wähle deine Anmeldemethode für MARO Home. **E-Mail & Passwort** wird empfohlen, da Microsoft-Entra-SPA-Tokens hart nach 24 Stunden ablaufen — mit gespeicherten Zugangsdaten erneuert Home Assistant die Sitzung vollautomatisch im Hintergrund.",
+        "menu_options": {
+          "credentials": "E-Mail & Passwort (empfohlen — automatische 24h-Erneuerung)",
+          "pkce": "Manueller Browser-Login (PKCE — bei 2FA / Social Login)"
+        }
+      },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen (ältere SPA-Logins laufen nach 24 Stunden ab). Klicke auf **Absenden**, um dich per **Device Code Flow** anzumelden — damit bleibt die Verbindung dauerhaft über langlebige Refresh-Tokens aktiv."
+        "description": "Deine MARO-Home-Sitzung ist abgelaufen (Microsoft-Entra-SPA-Tokens gelten maximal 24 Stunden). Melde dich mit **E-Mail & Passwort** an, damit Home Assistant künftig vollautomatisch verlängert, oder nutze den manuellen Browser-Login.",
+        "menu_options": {
+          "credentials": "E-Mail & Passwort (empfohlen — automatische 24h-Erneuerung)",
+          "pkce": "Manueller Browser-Login (PKCE — bei 2FA / Social Login)"
+        }
       },
-      "device_auth": {
-        "title": "Bei MARO Home anmelden"
+      "credentials": {
+        "title": "MARO Home — E-Mail & Passwort",
+        "description": "Gib deine MARO-Home-Zugangsdaten (`home.maro.coffee`) ein. Home Assistant meldet sich direkt per HTTPS + PKCE an und erneuert die 24-Stunden-SPA-Sitzung automatisch im Hintergrund.\n\n{error_detail}",
+        "data": {
+          "email": "MARO-Home E-Mail",
+          "password": "MARO-Home Passwort"
+        }
+      },
+      "pkce": {
+        "title": "MARO Home — Manueller Browser-Login (PKCE)",
+        "description": "MAROs Login-Server erlaubt als Rücksprung-Adresse nur `http://localhost:4200` — **auf localhost soll gar nichts laufen**. Wir nutzen diese Seite nur, um den Einmal-Code zu kopieren:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (dieses Fenster offen lassen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung stoppt der neue Tab absichtlich auf `http://localhost:4200/?code=...` („Website nicht erreichbar“).\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL** aus der Adresszeile, füge sie unten ein und klicke auf **Absenden**.\n\n*(Hinweis: Ohne gespeicherte Zugangsdaten laufen Microsoft-Entra-SPA-Tokens nach 24 Stunden ab.)*",
+        "data": {
+          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
+        }
       }
     },
-    "progress": {
-      "wait_for_device_auth": "Öffne [{verification_uri}]({verification_uri}) im Browser, gib den Code **`{user_code}`** ein und melde dich mit deinem MARO-Home-Konto an.\n\nHome Assistant macht automatisch weiter, sobald die Anmeldung abgeschlossen ist — kein URL-Kopieren mehr nötig und kein 24-Stunden-Ablauf."
+    "error": {
+      "invalid_credentials": "Ungültige E-Mail oder falsches Passwort (oder Anmeldung von MARO Home abgelehnt). Details siehe oben.",
+      "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL aus der Adresszeile.",
+      "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue URL ein.",
+      "invalid_auth": "Anmeldung fehlgeschlagen. Details siehe oben oder versuche den manuellen Browser-Login (PKCE).",
+      "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
     },
     "abort": {
       "already_configured": "Dieses MARO-Home-Konto ist bereits eingerichtet.",
-      "reauth_successful": "Erneute Anmeldung bei MARO Home erfolgreich.",
-      "cannot_connect": "Der MARO-Home-Anmeldeserver konnte nicht erreicht werden. Bitte prüfe deine Internetverbindung und versuche es erneut.",
-      "device_code_expired": "Der Anmeldecode ist abgelaufen, bevor die Anmeldung abgeschlossen wurde. Bitte starte die Einrichtung erneut.",
-      "access_denied": "Die Anmeldung bei MARO Home wurde abgebrochen oder abgelehnt.",
-      "invalid_auth": "Die Anmeldung bei MARO Home ist fehlgeschlagen. Bitte versuche es erneut.",
-      "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
+      "reauth_successful": "Erneute Anmeldung bei MARO Home erfolgreich."
     }
   },
   "options": {

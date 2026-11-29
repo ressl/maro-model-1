@@ -25,6 +25,7 @@ from .const import (
     CONF_EXPIRES_AT,
     CONF_ID_TOKEN,
     CONF_MACHINE_IDS,
+    CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
     DOMAIN,
     FRONTEND_CARD_URL,
@@ -122,6 +123,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
         session=session,
         token_data=initial_tokens,
         on_token_update=_async_persist_tokens,
+        email=entry.data.get(CONF_EMAIL),
+        password=entry.data.get(CONF_PASSWORD),
     )
     api = MaroApiClient(session=session, auth=auth)
     coordinator = MaroDataUpdateCoordinator(hass, entry, auth, api)

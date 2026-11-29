@@ -13,7 +13,7 @@ Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom 
 ## Features
 
 ### Complete MARO Home Read & Write Support
-- **OAuth 2.0 Device Code Login** against MARO's Microsoft Entra External ID — no passwords stored, no cookie scraping, no URL copy-pasting, long-lived sliding refresh tokens (no 24-hour SPA expiry!), and native HA Reauth Flow.
+- **Automatic OAuth 2.0 PKCE Login (Email & Password)** against MARO's Microsoft Entra External ID — transparently renews past Entra's 24-hour SPA refresh-token limit in the background (with Manual Browser PKCE fallback for 2FA/social accounts).
 - **Machine Lifetime, Maintenance & Energy Dashboard Sensors**:
   - Total shots, shots since backflush, shots since descale (with configurable thresholds & `problem` binary sensors).
   - Total water (`L`), water since descale (`L`) — **natively compatible with Home Assistant's Water/Energy Dashboard**.
@@ -75,13 +75,13 @@ Included in [`blueprints/automation/maro_model_1/`](blueprints/automation/maro_m
 
 ---
 
-## Setup (OAuth 2.0 Device Code Flow)
+## Setup (Email & Password or Manual Browser PKCE)
 
 1. Go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
-2. Home Assistant displays a short login code and a link to **`https://maroverse.ciamlogin.com/device`**.
-3. Open that link in any browser (phone or desktop), enter the code, and sign in with your MARO Home account.
-4. Home Assistant detects completion automatically — no URL copy-pasting needed! Because Device Code Flow authenticates as a public client (not a browser SPA), Entra issues long-lived sliding refresh tokens that renew automatically in the background without 24-hour expiration.
-5. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, or link a Smart Plug switch & wattage sensor.
+2. Choose **Email & Password (recommended)** and enter your `home.maro.coffee` email and password.
+   - Home Assistant runs the official Entra CIAM OAuth 2.0 PKCE login over HTTPS and **automatically renews the session** whenever Microsoft Entra's fixed 24-hour SPA refresh token (`AADSTS700084`) expires — zero daily re-authentication needed!
+3. *(Alternative)* If your account uses 2FA or social sign-in, choose **Manual Browser Login (PKCE)** to sign in via browser and paste the `http://localhost:4200/?code=...` callback URL.
+4. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, or link a Smart Plug switch & wattage sensor.
 
 ---
 

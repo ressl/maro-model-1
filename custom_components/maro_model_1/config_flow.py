@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 import logging
 from typing import Any
@@ -21,26 +20,34 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 import voluptuous as vol
 
 from .api import MaroApiClient, MaroApiError
 from .auth import (
-    DeviceCodeResponse,
     MaroAuthClient,
-    MaroAuthDeniedError,
-    MaroAuthDeviceExpiredError,
     MaroAuthError,
+    MaroAuthInvalidCallbackError,
+    MaroAuthInvalidCredentialsError,
+    MaroAuthStateMismatchError,
+    PkceAuthRequest,
     TokenData,
+    create_pkce_auth_request,
     extract_account_claims,
+    extract_code_from_callback,
 )
 from .const import (
     CONF_ACCOUNT_SUB,
     CONF_BACKFLUSH_THRESHOLD,
+    CONF_CALLBACK_URL,
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_EMAIL,
     CONF_MACHINE_IDS,
+    CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
     CONF_SMART_PLUG_POWER,
     CONF_SMART_PLUG_SWITCH,
@@ -56,17 +63,14 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for MARO Model 1 using OAuth 2.0 Device Code Flow."""
+    """Handle config & reauth flows (Email+Password auto-renew or Manual Browser PKCE)."""
 
     VERSION = 1
 
     def __init__(self) -> None:
         """Initialize flow state."""
+        self._pkce: PkceAuthRequest | None = None
         self._reauth_entry: ConfigEntry | None = None
-        self._device_code: DeviceCodeResponse | None = None
-        self._device_task: asyncio.Task[None] | None = None
-        self._device_token: TokenData | None = None
-        self._device_error: str | None = None
 
     @staticmethod
     @callback
@@ -77,8 +81,11 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Start initial setup via OAuth 2.0 Device Code Flow."""
-        return await self.async_step_device_auth()
+        """Choose between permanent Email+Password sign-in and Manual Browser PKCE."""
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=["credentials", "pkce"],
+        )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -87,89 +94,136 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reauth_entry = self.hass.config_entries.async_get_entry(
             self.context["entry_id"]
         )
+        self._pkce = None
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm starting Device Code re-authentication."""
-        if user_input is None:
-            return self.async_show_form(step_id="reauth_confirm")
-        return await self.async_step_device_auth()
+        """Choose re-authentication method (Email+Password recommended to avoid 24h expiry)."""
+        return self.async_show_menu(
+            step_id="reauth_confirm",
+            menu_options=["credentials", "pkce"],
+        )
 
-    async def _async_poll_device_login(self) -> None:
-        """Background task that polls Entra until the user finishes Device Code login."""
-        assert self._device_code is not None
-        session = async_get_clientsession(self.hass)
-        auth_client = MaroAuthClient(session)
-        try:
-            self._device_token = await auth_client.async_poll_device_code(
-                self._device_code.device_code,
-                interval=self._device_code.interval,
-                expires_in=self._device_code.expires_in,
-            )
-        except MaroAuthDeviceExpiredError as err:
-            _LOGGER.warning("MARO Device Code login expired: %s", err)
-            self._device_error = "device_code_expired"
-        except MaroAuthDeniedError as err:
-            _LOGGER.warning("MARO Device Code login denied: %s", err)
-            self._device_error = "access_denied"
-        except MaroAuthError as err:
-            _LOGGER.warning("MARO Device Code login failed: %s", err)
-            self._device_error = "invalid_auth"
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Unexpected error during MARO Device Code login")
-            self._device_error = "unknown"
-
-    async def async_step_device_auth(
+    async def async_step_credentials(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Display the verification URL & code while polling Entra in the background."""
-        if self._device_code is None:
+        """Sign in with MARO Home email & password (auto-renews past 24h Entra SPA cap)."""
+        errors: dict[str, str] = {}
+        error_detail = ""
+        default_email = (
+            str(self._reauth_entry.data.get(CONF_EMAIL, ""))
+            if self._reauth_entry is not None
+            else ""
+        )
+
+        if user_input is not None:
+            email = str(user_input.get(CONF_EMAIL, "")).strip()
+            password = str(user_input.get(CONF_PASSWORD, ""))
+            default_email = email
             session = async_get_clientsession(self.hass)
             auth_client = MaroAuthClient(session)
             try:
-                self._device_code = await auth_client.async_request_device_code()
+                token_data = await auth_client.async_login_with_credentials(email, password)
+                return await self._async_finalize_login(
+                    auth_client=auth_client,
+                    token_data=token_data,
+                    extra_data={CONF_EMAIL: email, CONF_PASSWORD: password},
+                )
+            except MaroAuthInvalidCredentialsError as err:
+                _LOGGER.warning("MARO credential login rejected: %s", err)
+                errors["base"] = "invalid_credentials"
+                error_detail = str(err)[:220]
             except MaroAuthError as err:
-                _LOGGER.warning("Failed to request MARO device code: %s", err)
-                return self.async_abort(reason="cannot_connect")
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected error requesting MARO device code")
-                return self.async_abort(reason="unknown")
+                _LOGGER.warning("MARO credential login error: %s", err)
+                errors["base"] = "invalid_auth"
+                error_detail = str(err)[:220]
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error during MARO credential login")
+                errors["base"] = "unknown"
+                error_detail = str(err)[:220]
 
-        if self._device_task is None:
-            self._device_task = self.hass.async_create_task(
-                self._async_poll_device_login(),
-                name="maro_model_1_device_auth",
-            )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_EMAIL, default=default_email): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.EMAIL)
+                ),
+                vol.Required(CONF_PASSWORD): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="credentials",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"error_detail": error_detail},
+        )
 
-        if not self._device_task.done():
-            return self.async_show_progress(
-                step_id="device_auth",
-                progress_action="wait_for_device_auth",
-                progress_task=self._device_task,
-                description_placeholders={
-                    "verification_uri": self._device_code.verification_uri,
-                    "user_code": self._device_code.user_code,
-                },
-            )
-
-        return self.async_show_progress_done(next_step_id="device_finish")
-
-    async def async_step_device_finish(
+    async def async_step_pkce(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Complete setup or re-authentication once Device Code polling finishes."""
-        self._device_task = None
-        if self._device_error:
-            return self.async_abort(reason=self._device_error)
+        """Fallback manual browser OAuth 2.0 PKCE login (for MFA / social logins)."""
+        errors: dict[str, str] = {}
 
-        token_data = self._device_token
-        if token_data is None:
-            return self.async_abort(reason="invalid_auth")
+        if self._pkce is None:
+            self._pkce = create_pkce_auth_request()
 
+        if user_input is not None:
+            raw_callback = str(user_input.get(CONF_CALLBACK_URL, ""))
+            try:
+                code = extract_code_from_callback(raw_callback, expected_state=self._pkce.state)
+                session = async_get_clientsession(self.hass)
+                auth_client = MaroAuthClient(session)
+                token_data = await auth_client.async_exchange_code(
+                    code=code,
+                    code_verifier=self._pkce.code_verifier,
+                    redirect_uri=self._pkce.redirect_uri,
+                )
+                return await self._async_finalize_login(
+                    auth_client=auth_client,
+                    token_data=token_data,
+                    clear_password=True,
+                )
+            except MaroAuthStateMismatchError as err:
+                _LOGGER.warning("MARO OAuth state mismatch: %s", err)
+                errors["base"] = "state_mismatch"
+            except MaroAuthInvalidCallbackError as err:
+                _LOGGER.warning("Invalid MARO OAuth callback pasted: %s", err)
+                errors["base"] = "invalid_callback"
+            except MaroAuthError as err:
+                _LOGGER.warning("MARO OAuth token exchange error: %s", err)
+                errors["base"] = "invalid_auth"
+                self._pkce = create_pkce_auth_request()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error during MARO PKCE config flow")
+                errors["base"] = "unknown"
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_CALLBACK_URL): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.TEXT, multiline=True)
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="pkce",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"auth_url": self._pkce.authorize_url},
+        )
+
+    async def _async_finalize_login(
+        self,
+        *,
+        auth_client: MaroAuthClient,
+        token_data: TokenData,
+        extra_data: dict[str, Any] | None = None,
+        clear_password: bool = False,
+    ) -> ConfigFlowResult:
+        """Discover machine IDs and create or update the MARO config entry."""
         session = async_get_clientsession(self.hass)
-        auth_client = MaroAuthClient(session, token_data=token_data)
         claims = extract_account_claims(token_data.id_token, token_data.access_token)
 
         api = MaroApiClient(session, auth_client)
@@ -186,18 +240,23 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         unique_id = claims.sub or claims.email or (
             machine_ids[0] if machine_ids else "maro_home"
         )
-        entry_data = {
+        entry_data: dict[str, Any] = {
             **token_data.to_dict(),
             CONF_ACCOUNT_SUB: claims.sub,
             CONF_EMAIL: claims.email,
             CONF_DISPLAY_NAME: claims.display_name,
             CONF_MACHINE_IDS: machine_ids,
         }
+        if extra_data:
+            entry_data.update({k: v for k, v in extra_data.items() if v})
 
         if self._reauth_entry is not None:
+            merged = {**self._reauth_entry.data, **entry_data}
+            if clear_password:
+                merged.pop(CONF_PASSWORD, None)
             self.hass.config_entries.async_update_entry(
                 self._reauth_entry,
-                data={**self._reauth_entry.data, **entry_data},
+                data=merged,
             )
             await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
             return self.async_abort(reason="reauth_successful")
@@ -212,12 +271,6 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             title=f"MARO Model 1 ({title_suffix})",
             data=entry_data,
         )
-
-    @callback
-    def async_remove(self) -> None:
-        """Cancel background Device Code polling if the user closes the flow."""
-        if self._device_task is not None and not self._device_task.done():
-            self._device_task.cancel()
 
 
 class MaroModel1OptionsFlow(OptionsFlow):

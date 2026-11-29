@@ -1,25 +1,48 @@
 {
   "config": {
     "step": {
+      "user": {
+        "title": "Connect MARO Model 1 (MARO Home)",
+        "description": "Choose how to sign in to MARO Home. **Email & Password** is recommended because MARO's Microsoft Entra SPA refresh tokens expire after 24 hours — with stored credentials Home Assistant renews the session automatically in the background.",
+        "menu_options": {
+          "credentials": "Email & Password (recommended — automatic 24h renewal)",
+          "pkce": "Manual Browser Login (PKCE — for 2FA / social login)"
+        }
+      },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Home session has expired (older SPA logins expire after 24 hours). Click **Submit** to sign in via MARO's **Device Code Flow** — this issues a long-lived sliding refresh token that stays signed in automatically."
+        "description": "Your MARO Home session expired (Microsoft Entra SPA tokens have a fixed 24-hour limit). Sign in with **Email & Password** so Home Assistant renews automatically from now on, or use Manual Browser Login.",
+        "menu_options": {
+          "credentials": "Email & Password (recommended — automatic 24h renewal)",
+          "pkce": "Manual Browser Login (PKCE — for 2FA / social login)"
+        }
       },
-      "device_auth": {
-        "title": "Sign in to MARO Home"
+      "credentials": {
+        "title": "MARO Home — Email & Password",
+        "description": "Enter your MARO Home (`home.maro.coffee`) email address and password. Home Assistant signs in over HTTPS using PKCE and automatically renews the 24-hour SPA session in the background.\n\n{error_detail}",
+        "data": {
+          "email": "MARO Home email",
+          "password": "MARO Home password"
+        }
+      },
+      "pkce": {
+        "title": "MARO Home — Manual Browser Login (PKCE)",
+        "description": "MARO's login server only allows redirects back to `http://localhost:4200` — **nothing is supposed to run on localhost**. Use this page purely to copy the one-time login code:\n\n1. Open the login link in a **new browser tab** (keep this window open!): [Sign in to MARO Home]({auth_url})\n2. After signing in, the new tab will intentionally stop on `http://localhost:4200/?code=...` (\"This site can't be reached\").\n3. Copy the **full `http://localhost:4200/?code=...` URL** from the address bar, paste it below, and click **Submit**.\n\n*(Note: Microsoft Entra SPA tokens expire after 24 hours without stored credentials.)*",
+        "data": {
+          "callback_url": "Paste the full http://localhost:4200/?code=... URL from the new tab"
+        }
       }
     },
-    "progress": {
-      "wait_for_device_auth": "Open [{verification_uri}]({verification_uri}) in a browser, enter the code **`{user_code}`**, and sign in with your MARO Home account.\n\nHome Assistant will continue automatically once you finish signing in — no URL copy-pasting needed, and the session stays active permanently."
+    "error": {
+      "invalid_credentials": "Invalid email or password (or account rejected by MARO Home). See details above.",
+      "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full http://localhost:4200/?code=... URL from your browser address bar.",
+      "state_mismatch": "The pasted URL belongs to a previous login attempt. Keep this Home Assistant dialog open, open the login link above in a new tab, and paste the newly generated URL.",
+      "invalid_auth": "Authentication failed. See details above or try Manual Browser Login (PKCE).",
+      "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
     },
     "abort": {
       "already_configured": "This MARO Home account is already configured.",
-      "reauth_successful": "Re-authentication with MARO Home succeeded.",
-      "cannot_connect": "Could not reach MARO Home's sign-in server. Check your internet connection and try again.",
-      "device_code_expired": "The login code expired before sign-in was completed. Please start setup again.",
-      "access_denied": "MARO Home sign-in was cancelled or denied.",
-      "invalid_auth": "Authentication with MARO Home failed. Please try again.",
-      "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
+      "reauth_successful": "Re-authentication with MARO Home succeeded."
     }
   },
   "options": {

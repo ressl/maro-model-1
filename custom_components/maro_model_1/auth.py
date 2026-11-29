@@ -1,4 +1,4 @@
-"""OAuth 2.0 Authorization Code + PKCE authentication & token manager for MARO Home."""
+"""OAuth 2.0 Authorization Code + PKCE & automatic credential sign-in for MARO Home."""
 
 from __future__ import annotations
 
@@ -9,20 +9,20 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import aiohttp
 
 from .const import (
-    AUTH_METHOD_DEVICE_CODE,
+    AUTH_METHOD_CREDENTIALS,
     AUTH_METHOD_PKCE_SPA,
     CONF_AUTH_METHOD,
     ENTRA_AUTHORIZE_URL,
     ENTRA_CLIENT_ID,
-    ENTRA_DEVICE_CODE_URL,
     ENTRA_REDIRECT_URI,
     ENTRA_SCOPES,
     ENTRA_SPA_ORIGIN,
@@ -33,6 +33,13 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_CIAM_ORIGIN = "https://maroverse.ciamlogin.com"
+_BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_CONFIG_MARKER_RE = re.compile(r"\$Config\s*=\s*")
+
 
 class MaroAuthError(Exception):
     """Base authentication error for MARO Home."""
@@ -42,12 +49,8 @@ class MaroAuthExpiredError(MaroAuthError):
     """Raised when tokens cannot be refreshed and re-authentication is required."""
 
 
-class MaroAuthDeviceExpiredError(MaroAuthError):
-    """Raised when a Device Code login expires before the user completes sign-in."""
-
-
-class MaroAuthDeniedError(MaroAuthError):
-    """Raised when the user cancels or denies the Device Code login."""
+class MaroAuthInvalidCredentialsError(MaroAuthError):
+    """Raised when MARO email/password sign-in is rejected by Entra CIAM."""
 
 
 class MaroAuthInvalidCallbackError(MaroAuthError):
@@ -56,18 +59,6 @@ class MaroAuthInvalidCallbackError(MaroAuthError):
 
 class MaroAuthStateMismatchError(MaroAuthInvalidCallbackError):
     """Raised when the OAuth state in the pasted URL does not match the open flow."""
-
-
-@dataclass(slots=True)
-class DeviceCodeResponse:
-    """OAuth 2.0 Device Authorization Grant response from MARO Entra CIAM."""
-
-    device_code: str
-    user_code: str
-    verification_uri: str
-    expires_in: int = 900
-    interval: int = 5
-    message: str = ""
 
 
 @dataclass(slots=True)
@@ -143,6 +134,19 @@ class AccountClaims:
 def _b64url(raw: bytes) -> str:
     """Encode bytes using URL-safe base64 without padding."""
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def extract_entra_config(html: str) -> dict[str, Any]:
+    """Extract the JSON object assigned to `$Config = {...};` in an Entra CIAM page."""
+    match = _CONFIG_MARKER_RE.search(html)
+    if not match:
+        return {}
+    decoder = json.JSONDecoder()
+    try:
+        obj, _ = decoder.raw_decode(html, match.end())
+    except json.JSONDecodeError:
+        return {}
+    return obj if isinstance(obj, dict) else {}
 
 
 def create_pkce_auth_request(
@@ -297,24 +301,34 @@ def extract_account_claims(
 
 
 class MaroAuthClient:
-    """Handles OAuth 2.0 PKCE code exchange & automatic refresh against MARO Entra CIAM."""
+    """Handles OAuth 2.0 PKCE code exchange, credential sign-in & automatic 24h renewal."""
 
     def __init__(
         self,
         session: aiohttp.ClientSession,
         token_data: TokenData | None = None,
         on_token_update: Callable[[TokenData], Awaitable[None]] | None = None,
+        *,
+        email: str | None = None,
+        password: str | None = None,
     ) -> None:
         """Initialize the auth client."""
         self._session = session
         self._token_data = token_data
         self._on_token_update = on_token_update
+        self._email = (email or "").strip() or None
+        self._password = password or None
         self._lock = asyncio.Lock()
 
     @property
     def token_data(self) -> TokenData | None:
         """Return current token bundle."""
         return self._token_data
+
+    @property
+    def has_credentials(self) -> bool:
+        """Return True when MARO email + password are available for silent 24h renewal."""
+        return bool(self._email and self._password)
 
     @property
     def claims(self) -> AccountClaims:
@@ -326,117 +340,203 @@ class MaroAuthClient:
             self._token_data.access_token,
         )
 
-    async def async_request_device_code(self) -> DeviceCodeResponse:
-        """Start an OAuth 2.0 Device Authorization Grant against MARO Entra CIAM.
-
-        Uses the public-client device flow (no SPA Origin header), which issues
-        long-lived sliding refresh tokens instead of 24-hour fixed SPA tokens.
-        """
-        data = {
-            "client_id": ENTRA_CLIENT_ID,
-            "scope": ENTRA_SCOPES,
-        }
-        headers = {"Accept": "application/json"}
-        timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
-        try:
-            async with self._session.post(
-                ENTRA_DEVICE_CODE_URL,
-                data=data,
-                headers=headers,
-                timeout=timeout,
-            ) as resp:
-                payload = await resp.json(content_type=None)
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise MaroAuthError(f"Network error requesting device code: {err}") from err
-
-        if (
-            resp.status == 200
-            and isinstance(payload, dict)
-            and payload.get("device_code")
-            and payload.get("user_code")
-        ):
-            return DeviceCodeResponse(
-                device_code=str(payload["device_code"]),
-                user_code=str(payload["user_code"]),
-                verification_uri=str(
-                    payload.get("verification_uri")
-                    or "https://maroverse.ciamlogin.com/device"
-                ),
-                expires_in=int(payload.get("expires_in", 900)),
-                interval=max(1, int(payload.get("interval", 5))),
-                message=str(payload.get("message", "")),
-            )
-
-        desc = (
-            payload.get("error_description") or payload.get("error")
-            if isinstance(payload, dict)
-            else f"HTTP {resp.status}"
-        )
-        raise MaroAuthError(f"Device code request failed: {desc}")
-
-    async def async_poll_device_code(
+    async def async_login_with_credentials(
         self,
-        device_code: str,
-        *,
-        interval: int = 5,
-        expires_in: int = 900,
+        email: str,
+        password: str,
     ) -> TokenData:
-        """Poll Entra /oauth2/v2.0/token until the user completes device login."""
-        deadline = time.monotonic() + max(10, int(expires_in))
-        poll_interval = max(1, int(interval))
-        data = {
-            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            "client_id": ENTRA_CLIENT_ID,
-            "device_code": device_code,
-        }
-        headers = {"Accept": "application/json"}
+        """Perform headless Entra CIAM PKCE sign-in with MARO email & password.
+
+        MARO's Entra app registration is SPA-only, so refresh tokens expire after
+        a hard 24-hour Microsoft Entra ceiling (AADSTS700084). This flow completes
+        the standard Entra CIAM authorization-code + PKCE handshake over HTTPS in
+        an isolated cookie jar and automatically re-establishes a fresh session
+        whenever the 24-hour SPA refresh token expires.
+        """
+        clean_email = email.strip()
+        if not clean_email or not password:
+            raise MaroAuthInvalidCredentialsError("Email and password are required")
+
+        pkce = create_pkce_auth_request()
         timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
+        browser_headers = {
+            "User-Agent": _BROWSER_UA,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9,de;q=0.8",
+        }
 
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise MaroAuthDeviceExpiredError("Device login code expired")
-
-            await asyncio.sleep(min(poll_interval, remaining))
-
-            try:
-                async with self._session.post(
-                    ENTRA_TOKEN_URL,
-                    data=data,
-                    headers=headers,
-                    timeout=timeout,
+        code: str | None = None
+        jar = aiohttp.CookieJar(unsafe=True)
+        try:
+            async with aiohttp.ClientSession(cookie_jar=jar, timeout=timeout) as auth_session:
+                # 1. Fetch Entra CIAM /authorize page to obtain flowToken, canary, ctx & cookies
+                async with auth_session.get(
+                    pkce.authorize_url,
+                    headers=browser_headers,
+                    allow_redirects=True,
                 ) as resp:
-                    payload = await resp.json(content_type=None)
-            except (aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.debug("Transient error polling device token: %s", err)
-                continue
+                    auth_page_url = str(resp.url)
+                    html = await resp.text()
 
-            if resp.status == 200 and isinstance(payload, dict) and "access_token" in payload:
-                token = TokenData.from_token_response(
-                    payload,
-                    auth_method=AUTH_METHOD_DEVICE_CODE,
-                )
-                self._token_data = token
-                if self._on_token_update:
-                    await self._on_token_update(token)
-                return token
+                cfg = extract_entra_config(html)
+                flow_token = str(cfg.get("sFT") or "")
+                ctx = str(cfg.get("sCtx") or "")
+                canary = str(cfg.get("canary") or "")
+                api_canary = str(cfg.get("apiCanary") or "")
+                session_id = str(cfg.get("sessionId") or "")
+                url_post = str(cfg.get("urlPost") or "")
+                url_gct = str(cfg.get("urlGetCredentialType") or "")
 
-            error = payload.get("error", "") if isinstance(payload, dict) else ""
-            desc = (
-                payload.get("error_description") or error or f"HTTP {resp.status}"
-                if isinstance(payload, dict)
-                else f"HTTP {resp.status}"
-            )
-            if error == "authorization_pending":
-                continue
-            if error == "slow_down":
-                poll_interval += 5
-                continue
-            if error == "expired_token":
-                raise MaroAuthDeviceExpiredError(f"Device login code expired: {desc}")
-            if error in ("authorization_declined", "access_denied"):
-                raise MaroAuthDeniedError(f"Device login declined: {desc}")
-            raise MaroAuthError(f"Device token polling failed: {desc}")
+                if not flow_token or not url_post:
+                    raise MaroAuthError(
+                        "MARO login page format changed (missing Entra flowToken/urlPost); "
+                        "please use Manual Browser PKCE"
+                    )
+
+                # 2. Query GetCredentialType (mirrors browser flow and rotates flowToken)
+                if url_gct:
+                    gct_payload = {
+                        "username": clean_email,
+                        "isOtherIdpSupported": True,
+                        "checkPhones": False,
+                        "isRemoteNGCSupported": True,
+                        "isCookieBannerShown": False,
+                        "isFidoSupported": False,
+                        "originalRequest": ctx,
+                        "flowToken": flow_token,
+                    }
+                    gct_headers = {
+                        "User-Agent": _BROWSER_UA,
+                        "Accept": "application/json",
+                        "Content-Type": "application/json; charset=UTF-8",
+                        "Origin": _CIAM_ORIGIN,
+                        "Referer": auth_page_url,
+                    }
+                    if api_canary:
+                        gct_headers["canary"] = api_canary
+                    async with auth_session.post(
+                        url_gct,
+                        json=gct_payload,
+                        headers=gct_headers,
+                    ) as gct_resp:
+                        if gct_resp.status == 200:
+                            gct = await gct_resp.json(content_type=None)
+                            if isinstance(gct, dict):
+                                if gct.get("FlowToken"):
+                                    flow_token = str(gct["FlowToken"])
+                                if gct.get("IfExistsResult") == 1:
+                                    raise MaroAuthInvalidCredentialsError(
+                                        "No MARO Home account found for this email address"
+                                    )
+                                creds = gct.get("Credentials")
+                                if isinstance(creds, dict) and creds.get("HasPassword") is False:
+                                    raise MaroAuthError(
+                                        "This MARO account does not use password login "
+                                        "(e.g. email code / social login); use Manual Browser PKCE"
+                                    )
+
+                # 3. Submit email + password to Entra CIAM /login and handle optional KMSI
+                post_url = urljoin(_CIAM_ORIGIN, url_post)
+                form_data: dict[str, str] = {
+                    "i13": "0",
+                    "login": clean_email,
+                    "loginfmt": clean_email,
+                    "type": "11",
+                    "LoginOptions": "3",
+                    "passwd": password,
+                    "ps": "2",
+                    "canary": canary,
+                    "ctx": ctx,
+                    "hpgrequestid": session_id,
+                    "flowToken": flow_token,
+                    "NewUser": "1",
+                    "fspost": "0",
+                    "i21": "0",
+                    "CookieDisclosure": "0",
+                    "IsFidoSupported": "0",
+                    "isSignupPost": "0",
+                }
+                post_headers = {
+                    **browser_headers,
+                    "Origin": _CIAM_ORIGIN,
+                    "Referer": auth_page_url,
+                }
+
+                current_url = post_url
+                current_form: dict[str, str] | None = form_data
+                for _ in range(5):
+                    if current_form is not None:
+                        req_ctx = auth_session.post(
+                            current_url,
+                            data=current_form,
+                            headers=post_headers,
+                            allow_redirects=False,
+                        )
+                    else:
+                        req_ctx = auth_session.get(
+                            current_url,
+                            headers=browser_headers,
+                            allow_redirects=False,
+                        )
+
+                    async with req_ctx as step_resp:
+                        location = step_resp.headers.get("Location", "")
+                        if step_resp.status in (301, 302, 303, 307, 308) and location:
+                            if location.startswith(ENTRA_REDIRECT_URI):
+                                code = extract_code_from_callback(
+                                    location, expected_state=pkce.state
+                                )
+                                break
+                            current_url = urljoin(current_url, location)
+                            current_form = None
+                            continue
+
+                        step_html = await step_resp.text()
+
+                    step_cfg = extract_entra_config(step_html)
+                    err_txt = (
+                        step_cfg.get("sErrTxt")
+                        or step_cfg.get("strMainMessage")
+                        or step_cfg.get("strServiceExceptionMessage")
+                    )
+                    if err_txt:
+                        raise MaroAuthInvalidCredentialsError(str(err_txt))
+
+                    next_post = str(step_cfg.get("urlPost") or "")
+                    if next_post and "kmsi" in next_post.lower():
+                        current_url = urljoin(_CIAM_ORIGIN, next_post)
+                        current_form = {
+                            "LoginOptions": "1",
+                            "type": "28",
+                            "ctx": str(step_cfg.get("sCtx") or ""),
+                            "hpgrequestid": str(step_cfg.get("sessionId") or ""),
+                            "flowToken": str(step_cfg.get("sFT") or ""),
+                            "canary": str(step_cfg.get("canary") or ""),
+                            "DontShowAgain": "true",
+                        }
+                        continue
+
+                    pgid = step_cfg.get("pgid") or step_cfg.get("hpgid") or "unknown"
+                    raise MaroAuthError(
+                        f"MARO sign-in required additional interaction (Entra page: {pgid}); "
+                        "please use Manual Browser PKCE"
+                    )
+        except MaroAuthError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise MaroAuthError(f"Network error signing into MARO Home: {err}") from err
+
+        if not code:
+            raise MaroAuthError("MARO sign-in did not yield an authorization code")
+
+        self._email = clean_email
+        self._password = password
+        return await self.async_exchange_code(
+            code=code,
+            code_verifier=pkce.code_verifier,
+            redirect_uri=pkce.redirect_uri,
+            auth_method=AUTH_METHOD_CREDENTIALS,
+        )
 
     async def async_exchange_code(
         self,
@@ -444,8 +544,9 @@ class MaroAuthClient:
         code_verifier: str,
         *,
         redirect_uri: str = ENTRA_REDIRECT_URI,
+        auth_method: str = AUTH_METHOD_PKCE_SPA,
     ) -> TokenData:
-        """Exchange an OAuth 2.0 authorization code + PKCE verifier for tokens (legacy SPA flow)."""
+        """Exchange an OAuth 2.0 authorization code + PKCE verifier for tokens."""
         data = {
             "grant_type": "authorization_code",
             "client_id": ENTRA_CLIENT_ID,
@@ -473,7 +574,7 @@ class MaroAuthClient:
         if resp.status == 200 and isinstance(payload, dict) and "access_token" in payload:
             token = TokenData.from_token_response(
                 payload,
-                auth_method=AUTH_METHOD_PKCE_SPA,
+                auth_method=auth_method,
             )
             self._token_data = token
             if self._on_token_update:
@@ -488,8 +589,10 @@ class MaroAuthClient:
         raise MaroAuthError(f"Token exchange failed: {desc}")
 
     async def async_refresh_tokens(self) -> TokenData:
-        """Refresh access & ID tokens using the stored refresh token."""
+        """Refresh access & ID tokens, falling back to silent credential login past 24h."""
         if not self._token_data or not self._token_data.refresh_token:
+            if self._email and self._password:
+                return await self.async_login_with_credentials(self._email, self._password)
             raise MaroAuthExpiredError("No refresh token available; re-authentication required")
 
         auth_method = self._token_data.auth_method or AUTH_METHOD_PKCE_SPA
@@ -499,12 +602,10 @@ class MaroAuthClient:
             "refresh_token": self._token_data.refresh_token,
             "scope": ENTRA_SCOPES,
         }
-        # Only send Origin for legacy SPA tokens. Public-client Device Code tokens
-        # must NOT include Origin so Entra preserves their long-lived sliding lifetime.
-        headers = {"Accept": "application/json"}
-        if auth_method == AUTH_METHOD_PKCE_SPA:
-            headers["Origin"] = ENTRA_SPA_ORIGIN
-
+        headers = {
+            "Accept": "application/json",
+            "Origin": ENTRA_SPA_ORIGIN,
+        }
         timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
         try:
             async with self._session.post(
@@ -541,6 +642,17 @@ class MaroAuthClient:
             "invalid_client",
             "unauthorized_client",
         } or resp.status in (400, 401):
+            if self._email and self._password:
+                _LOGGER.info(
+                    "MARO SPA refresh token expired (%s); silently re-authenticating with stored credentials",
+                    error or f"HTTP {resp.status}",
+                )
+                try:
+                    return await self.async_login_with_credentials(self._email, self._password)
+                except MaroAuthError as relogin_err:
+                    raise MaroAuthExpiredError(
+                        f"Automatic credential re-login failed after token expiry: {relogin_err}"
+                    ) from relogin_err
             raise MaroAuthExpiredError(f"Refresh token invalid or expired: {desc}")
         raise MaroAuthError(f"Token refresh failed: {desc}")
 
@@ -548,7 +660,11 @@ class MaroAuthClient:
         """Return a valid Bearer access token, refreshing automatically when needed."""
         async with self._lock:
             if not self._token_data:
-                raise MaroAuthExpiredError("Not authenticated")
+                if self._email and self._password:
+                    await self.async_login_with_credentials(self._email, self._password)
+                else:
+                    raise MaroAuthExpiredError("Not authenticated")
+            assert self._token_data is not None
             if force_refresh or self._token_data.is_expired:
                 _LOGGER.debug("Refreshing MARO access token (force=%s)", force_refresh)
                 await self.async_refresh_tokens()
