@@ -124,7 +124,7 @@ MACHINE_SENSORS: tuple[MaroMachineSensorDescription, ...] = (
         icon="mdi:water-check",
         device_class=SensorDeviceClass.VOLUME,
         native_unit_of_measurement=UnitOfVolume.LITERS,
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         suggested_display_precision=2,
         optional_field="water_used_since_descale",
         value_fn=lambda s: round(float(s["water_used_since_descale"]) / 1000.0, 3)
@@ -607,7 +607,7 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:beaker-outline",
         device_class=SensorDeviceClass.VOLUME,
         native_unit_of_measurement=UnitOfVolume.MILLILITERS,
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         suggested_display_precision=0,
         value_fn=lambda c: c.get_30d_totals()[2],
     ),

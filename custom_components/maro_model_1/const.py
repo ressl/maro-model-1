@@ -5,15 +5,16 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "1.0.4"
+INTEGRATION_VERSION = "1.1.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
-# MARO Cloud & Auth endpoints (Microsoft Entra External ID / CIAM SPA)
+# MARO Cloud & Auth endpoints (Microsoft Entra External ID / CIAM)
 ENTRA_TENANT_ID = "32828e10-8c3c-45ed-af58-2f28ae89214d"
 ENTRA_AUTHORITY = f"https://maroverse.ciamlogin.com/{ENTRA_TENANT_ID}"
 ENTRA_CLIENT_ID = "1b1e71d6-adb5-428d-95c4-31eb8aa32cf8"
 ENTRA_AUTHORIZE_URL = f"{ENTRA_AUTHORITY}/oauth2/v2.0/authorize"
+ENTRA_DEVICE_CODE_URL = f"{ENTRA_AUTHORITY}/oauth2/v2.0/devicecode"
 ENTRA_TOKEN_URL = f"{ENTRA_AUTHORITY}/oauth2/v2.0/token"
 ENTRA_REDIRECT_URI = "http://localhost:4200"
 ENTRA_SPA_ORIGIN = "http://localhost:4200"
@@ -30,11 +31,16 @@ CONF_ACCESS_TOKEN = "access_token"
 CONF_REFRESH_TOKEN = "refresh_token"
 CONF_ID_TOKEN = "id_token"
 CONF_EXPIRES_AT = "expires_at"
+CONF_AUTH_METHOD = "auth_method"
 CONF_ACCOUNT_SUB = "account_sub"
 CONF_EMAIL = "email"
 CONF_DISPLAY_NAME = "display_name"
 CONF_MACHINE_IDS = "machine_ids"
 CONF_CALLBACK_URL = "callback_url"
+
+# Auth methods (device_code uses public-client 90d sliding refresh tokens; pkce_spa is legacy 24h)
+AUTH_METHOD_DEVICE_CODE = "device_code"
+AUTH_METHOD_PKCE_SPA = "pkce_spa"
 
 # Options keys
 CONF_SCAN_INTERVAL = "scan_interval"

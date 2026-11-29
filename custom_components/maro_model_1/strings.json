@@ -1,30 +1,25 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "Connect MARO Model 1 (MARO Home)",
-        "description": "MARO's login server only allows redirects back to `http://localhost:4200` — **nothing is supposed to run on localhost** (even when your Home Assistant runs on a different IP or domain). We use that page purely to grab the one-time login code from your browser address bar:\n\n1. Open the login link in a **new browser tab** (keep this Home Assistant window open!): [Sign in to MARO Home]({auth_url})\n2. After signing in (or immediately if you are already signed in), the new tab will show an error page at `http://localhost:4200/?code=...` (\"This site can't be reached\"). **This means login succeeded!**\n3. Copy the **entire `http://localhost:4200/?code=...` URL from the address bar**, switch back to this Home Assistant tab, paste it below, and click **Submit**.\n\n*(You only do this once — Home Assistant automatically refreshes tokens in the background afterwards.)*",
-        "data": {
-          "callback_url": "Paste the full http://localhost:4200/?code=... URL from the new tab"
-        }
-      },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Home session has expired. Open the login link in a **new browser tab** (keep this window open) — the new tab will intentionally stop on an error page at `http://localhost:4200/?code=...`:\n\n1. [Sign in to MARO Home]({auth_url})\n2. Copy the **full `http://localhost:4200/?code=...` URL** from the address bar, paste it below, and click **Submit**.",
-        "data": {
-          "callback_url": "Paste the full http://localhost:4200/?code=... URL from the new tab"
-        }
+        "description": "Your MARO Home session has expired (older SPA logins expire after 24 hours). Click **Submit** to sign in via MARO's **Device Code Flow** — this issues a long-lived sliding refresh token that stays signed in automatically."
+      },
+      "device_auth": {
+        "title": "Sign in to MARO Home"
       }
     },
-    "error": {
-      "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full http://localhost:4200/?code=... URL from your browser address bar.",
-      "state_mismatch": "The pasted URL belongs to a previous login attempt. Keep this Home Assistant dialog open, open the login link above in a new tab, and paste the newly generated http://localhost:4200/?code=... URL.",
-      "invalid_auth": "Token exchange failed or the one-time code expired. Open the refreshed login link above in a new tab and paste the new URL right away.",
-      "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
+    "progress": {
+      "wait_for_device_auth": "Open [{verification_uri}]({verification_uri}) in a browser, enter the code **`{user_code}`**, and sign in with your MARO Home account.\n\nHome Assistant will continue automatically once you finish signing in — no URL copy-pasting needed, and the session stays active permanently."
     },
     "abort": {
       "already_configured": "This MARO Home account is already configured.",
-      "reauth_successful": "Re-authentication with MARO Home succeeded."
+      "reauth_successful": "Re-authentication with MARO Home succeeded.",
+      "cannot_connect": "Could not reach MARO Home's sign-in server. Check your internet connection and try again.",
+      "device_code_expired": "The login code expired before sign-in was completed. Please start setup again.",
+      "access_denied": "MARO Home sign-in was cancelled or denied.",
+      "invalid_auth": "Authentication with MARO Home failed. Please try again.",
+      "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
     }
   },
   "options": {

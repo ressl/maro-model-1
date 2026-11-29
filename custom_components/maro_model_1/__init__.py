@@ -17,7 +17,9 @@ from homeassistant.helpers.typing import ConfigType
 from .api import MaroApiClient
 from .auth import MaroAuthClient, TokenData, extract_account_claims
 from .const import (
+    AUTH_METHOD_PKCE_SPA,
     CONF_ACCESS_TOKEN,
+    CONF_AUTH_METHOD,
     CONF_DISPLAY_NAME,
     CONF_EMAIL,
     CONF_EXPIRES_AT,
@@ -98,6 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
         refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
         id_token=entry.data.get(CONF_ID_TOKEN),
         expires_at=float(entry.data.get(CONF_EXPIRES_AT, 0.0)),
+        auth_method=str(entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_PKCE_SPA)),
     )
 
     async def _async_persist_tokens(new_tokens: TokenData) -> None:

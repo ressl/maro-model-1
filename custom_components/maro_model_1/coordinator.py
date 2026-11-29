@@ -153,10 +153,16 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             self.data.display_name = new_name
             self.async_update_listeners()
 
-    async def async_force_refresh(self, *, include_slow: bool = False) -> None:
+    async def async_force_refresh(
+        self,
+        *,
+        include_medium: bool = True,
+        include_slow: bool = False,
+    ) -> None:
         """Force an immediate non-debounced refresh with x-force-refresh: true."""
         self._force_next_refresh = True
-        self._last_medium_update = 0.0
+        if include_medium:
+            self._last_medium_update = 0.0
         if include_slow:
             self._last_slow_update = 0.0
         await self.async_refresh()
@@ -392,6 +398,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         profile = (shot.get("profile") or {}).get("name") if isinstance(shot.get("profile"), dict) else ""
         ui_mode = UI_MODE_LABELS.get(int(shot.get("ui_mode", 0)), "explorer")
 
+        raw_dose = shot.get("dose")
+        raw_yield = shot.get("yield")
+        raw_duration = shot.get("duration")
         payload: dict[str, Any] = {
             "entry_id": self.config_entry.entry_id,
             "shot_id": shot_id,
@@ -400,9 +409,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             "coffee": coffee or "",
             "profile": profile or "",
             "ui_mode": ui_mode,
-            "dose_g": shot.get("dose"),
-            "yield_g": shot.get("yield"),
-            "duration_s": shot.get("duration"),
+            "dose_g": raw_dose if raw_dose is not None else (analytics.dose_g if analytics else None),
+            "yield_g": raw_yield if raw_yield is not None else (analytics.yield_g if analytics else None),
+            "duration_s": raw_duration if raw_duration is not None else (analytics.duration_s if analytics else None),
             "brew_temp_c": shot.get("brew_temp"),
             "grind_size": shot.get("grind_size"),
             "share_url": self.api.build_share_url(shot_id) if shot.get("shared") and shot_id else None,

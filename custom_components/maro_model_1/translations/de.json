@@ -1,30 +1,25 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "MARO Model 1 verbinden (MARO Home)",
-        "description": "MAROs Login-Server erlaubt als Rücksprung-Adresse nur `http://localhost:4200` — **auf localhost soll gar nichts laufen** (auch wenn dein Home Assistant unter einer eigenen Domain/IP läuft). Wir nutzen diese Fehlerseite nur, um den Einmal-Code aus der Adresszeile zu kopieren:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (lasse dieses Home-Assistant-Fenster unbedingt offen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung (oder sofort, wenn du im Browser bereits eingeloggt bist) zeigt der neue Tab eine Fehlerseite unter `http://localhost:4200/?code=...` („Website nicht erreichbar“). **Das bedeutet: Der Login war erfolgreich!**\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL aus der Adresszeile**, wechsle zurück zu diesem Home-Assistant-Tab, füge sie unten ein und klicke auf **Absenden**.\n\n*(Das ist nur einmalig nötig — danach aktualisiert Home Assistant das Token dauerhaft automatisch im Hintergrund.)*",
-        "data": {
-          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
-        }
-      },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen. Öffne den Login-Link in einem **neuen Browser-Tab** (dieses Fenster offen lassen) — der neue Tab stoppt absichtlich auf einer Fehlerseite unter `http://localhost:4200/?code=...`:\n\n1. [Bei MARO Home anmelden]({auth_url})\n2. Kopiere die **komplette `http://localhost:4200/?code=...`-URL** aus der Adresszeile, füge sie unten ein und klicke auf **Absenden**.",
-        "data": {
-          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
-        }
+        "description": "Deine MARO-Home-Sitzung ist abgelaufen (ältere SPA-Logins laufen nach 24 Stunden ab). Klicke auf **Absenden**, um dich per **Device Code Flow** anzumelden — damit bleibt die Verbindung dauerhaft über langlebige Refresh-Tokens aktiv."
+      },
+      "device_auth": {
+        "title": "Bei MARO Home anmelden"
       }
     },
-    "error": {
-      "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL aus der Adresszeile.",
-      "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue http://localhost:4200/?code=... URL ein.",
-      "invalid_auth": "Der Token-Tausch ist fehlgeschlagen oder der Einmal-Code ist abgelaufen. Öffne den neu erzeugten Link oben in einem neuen Tab und füge die neue URL direkt ein.",
-      "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
+    "progress": {
+      "wait_for_device_auth": "Öffne [{verification_uri}]({verification_uri}) im Browser, gib den Code **`{user_code}`** ein und melde dich mit deinem MARO-Home-Konto an.\n\nHome Assistant macht automatisch weiter, sobald die Anmeldung abgeschlossen ist — kein URL-Kopieren mehr nötig und kein 24-Stunden-Ablauf."
     },
     "abort": {
       "already_configured": "Dieses MARO-Home-Konto ist bereits eingerichtet.",
-      "reauth_successful": "Erneute Anmeldung bei MARO Home erfolgreich."
+      "reauth_successful": "Erneute Anmeldung bei MARO Home erfolgreich.",
+      "cannot_connect": "Der MARO-Home-Anmeldeserver konnte nicht erreicht werden. Bitte prüfe deine Internetverbindung und versuche es erneut.",
+      "device_code_expired": "Der Anmeldecode ist abgelaufen, bevor die Anmeldung abgeschlossen wurde. Bitte starte die Einrichtung erneut.",
+      "access_denied": "Die Anmeldung bei MARO Home wurde abgebrochen oder abgelehnt.",
+      "invalid_auth": "Die Anmeldung bei MARO Home ist fehlgeschlagen. Bitte versuche es erneut.",
+      "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
     }
   },
   "options": {

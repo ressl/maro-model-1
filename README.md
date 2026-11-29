@@ -13,7 +13,7 @@ Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom 
 ## Features
 
 ### Complete MARO Home Read & Write Support
-- **OAuth 2.0 PKCE Login** against MARO's Microsoft Entra External ID — no passwords stored, no cookie scraping, automatic refresh-token rotation & native HA Reauth Flow.
+- **OAuth 2.0 Device Code Login** against MARO's Microsoft Entra External ID — no passwords stored, no cookie scraping, no URL copy-pasting, long-lived sliding refresh tokens (no 24-hour SPA expiry!), and native HA Reauth Flow.
 - **Machine Lifetime, Maintenance & Energy Dashboard Sensors**:
   - Total shots, shots since backflush, shots since descale (with configurable thresholds & `problem` binary sensors).
   - Total water (`L`), water since descale (`L`) — **natively compatible with Home Assistant's Water/Energy Dashboard**.
@@ -75,16 +75,13 @@ Included in [`blueprints/automation/maro_model_1/`](blueprints/automation/maro_m
 
 ---
 
-## Setup (OAuth 2.0 PKCE)
-
-> **Why `http://localhost:4200`?** MARO's Microsoft Entra login server only whitelists `home.maro.coffee` (which immediately erases `?code=...`) and `http://localhost:4200` as redirect URLs — it blocks custom Home Assistant domains and `my.home-assistant.io`. **Nothing is supposed to run on `localhost:4200`** — it simply holds the one-time authorization code in your browser's address bar so you can paste it into your Home Assistant instance (regardless of which IP or domain your Home Assistant runs on).
+## Setup (OAuth 2.0 Device Code Flow)
 
 1. Go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
-2. Open the **Sign in to MARO Home** link in a **new browser tab** (keep the Home Assistant dialog open!).
-3. After signing in (or immediately if already logged in), the new tab shows an expected **"This site can't be reached"** page at `http://localhost:4200/?code=...&state=...`.
-4. Copy the **full URL from that tab's address bar**, switch back to Home Assistant, paste it into the field, and click **Submit**.
-5. Done! Home Assistant exchanges the one-time code for tokens and refreshes them automatically in the background from then on.
-6. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, or link a Smart Plug switch & wattage sensor.
+2. Home Assistant displays a short login code and a link to **`https://maroverse.ciamlogin.com/device`**.
+3. Open that link in any browser (phone or desktop), enter the code, and sign in with your MARO Home account.
+4. Home Assistant detects completion automatically — no URL copy-pasting needed! Because Device Code Flow authenticates as a public client (not a browser SPA), Entra issues long-lived sliding refresh tokens that renew automatically in the background without 24-hour expiration.
+5. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, or link a Smart Plug switch & wattage sensor.
 
 ---
 
