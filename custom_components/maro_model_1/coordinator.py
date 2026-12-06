@@ -111,11 +111,11 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             MIN_STATS_SCAN_INTERVAL,
             int(config_entry.options.get(CONF_STATS_SCAN_INTERVAL, DEFAULT_STATS_SCAN_INTERVAL)),
         )
-        self._last_poll_mono: float = 0.0
-        self._last_medium_update: float = 0.0
-        self._last_slow_update: float = 0.0
-        self._last_catalog_update: float = 0.0
-        self._last_manual_force_mono: float = 0.0
+        self._last_poll_mono: float = float("-inf")
+        self._last_medium_update: float = float("-inf")
+        self._last_slow_update: float = float("-inf")
+        self._last_catalog_update: float = float("-inf")
+        self._last_manual_force_mono: float = float("-inf")
         self._smart_plug_off_since: float | None = None
         self._last_seen_shot_id: str | None = None
         self._initialized: bool = False
@@ -191,9 +191,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             _LOGGER.debug("Manual force-refresh cooldown active; performing cached refresh instead")
             self._pending_shot_refresh = True
         if include_medium:
-            self._last_medium_update = 0.0
+            self._last_medium_update = float("-inf")
         if include_slow:
-            self._last_slow_update = 0.0
+            self._last_slow_update = float("-inf")
         await self.async_refresh()
 
     async def async_check_for_new_shot(self) -> bool:
@@ -230,7 +230,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
     def invalidate_catalog_cache(self) -> None:
         """Invalidate lazy coffees/roasters catalog cache."""
-        self._last_catalog_update = 0.0
+        self._last_catalog_update = float("-inf")
 
     async def async_get_catalog_cached(
         self, *, force: bool = False
@@ -239,7 +239,6 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         now = time.monotonic()
         if (
             not force
-            and self._last_catalog_update > 0
             and (now - self._last_catalog_update) < SLOW_TIER_INTERVAL.total_seconds()
             and (self._cached_coffees or self._cached_roasters)
         ):

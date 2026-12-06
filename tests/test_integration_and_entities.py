@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,6 +19,7 @@ from custom_components.maro_model_1.const import (
     CONF_SMART_PLUG_SWITCH,
     DOMAIN,
     EVENT_NEW_SHOT,
+    SMART_PLUG_OFF_GRACE_SECONDS,
 )
 
 from .conftest import SAMPLE_SHOTS_LIST, build_sample_shot, make_config_entry_data
@@ -250,7 +252,7 @@ async def test_two_stage_polling_smart_plug_idle_and_new_shot_probe(
 
     # 2. Smart Plug OFF past grace window -> ZERO API calls on scheduled poll
     hass.states.async_set("switch.maro_plug", STATE_OFF)
-    coordinator._smart_plug_off_since = 0.0  # past grace window
+    coordinator._smart_plug_off_since = time.monotonic() - SMART_PLUG_OFF_GRACE_SECONDS - 10
     mock_maro_api.async_get_shots_list.reset_mock()
     await coordinator.async_refresh()
     mock_maro_api.async_get_shots_list.assert_not_awaited()
