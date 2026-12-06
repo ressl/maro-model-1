@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "1.1.1"
+INTEGRATION_VERSION = "1.2.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -49,11 +49,20 @@ CONF_BACKFLUSH_THRESHOLD = "backflush_threshold"
 CONF_DESCALE_THRESHOLD = "descale_threshold"
 CONF_SMART_PLUG_SWITCH = "smart_plug_switch"
 CONF_SMART_PLUG_POWER = "smart_plug_power"
+CONF_ENABLE_WRITE_ACTIONS = "enable_write_actions"
 
-# Defaults
-DEFAULT_SCAN_INTERVAL = 60  # seconds (fast tier: stats, latest shot, recent list)
-DEFAULT_STATS_SCAN_INTERVAL = 900  # seconds (15 minutes: 30-day shotStat)
-SLOW_TIER_INTERVAL = timedelta(hours=6)  # coffees, roasters, changelog, events, video, year
+# Defaults & server-friendly polling limits
+MIN_SCAN_INTERVAL = 60  # seconds (never poll faster than once per minute)
+DEFAULT_SCAN_INTERVAL = 300  # seconds (5 min lightweight change-detection probe)
+MIN_STATS_SCAN_INTERVAL = 900  # seconds (15 min minimum for lifetime stats)
+DEFAULT_STATS_SCAN_INTERVAL = 3600  # seconds (1 hour: machine stats refresh when idle)
+SLOW_TIER_INTERVAL = timedelta(hours=24)  # changelog, latest video & lazy catalog TTL
+SMART_PLUG_OFF_GRACE_SECONDS = 180  # keep checking briefly after plug turns off
+SMART_PLUG_OFF_POLL_INTERVAL = 3600  # seconds (1 hour heartbeat while machine is off)
+MANUAL_REFRESH_COOLDOWN_SECONDS = 30  # throttle x-force-refresh manual button presses
+ETAG_CACHE_SIZE = 64
+DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 60
+MAX_RATE_LIMIT_BACKOFF_SECONDS = 900
 DEFAULT_BACKFLUSH_THRESHOLD = 100
 DEFAULT_DESCALE_THRESHOLD = 500
 MAX_DATE_RANGE_DAYS = 100

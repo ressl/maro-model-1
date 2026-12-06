@@ -2,11 +2,35 @@
 
 from __future__ import annotations
 
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
 from .coordinator import MaroDataUpdateCoordinator
+
+
+async def async_require_write_access(
+    hass: HomeAssistant,
+    coordinator: MaroDataUpdateCoordinator,
+    context: Context | None,
+) -> None:
+    """Enforce read-only-by-default mode and HA admin permissions for MARO write actions."""
+    if not coordinator.write_actions_enabled:
+        raise ServiceValidationError(
+            "MARO Model 1 is in read-only mode. Enable 'Allow write actions (admin only)' "
+            "in the MARO Model 1 integration options to publish shots, create coffees, or "
+            "change your display name."
+        )
+    if context and context.user_id:
+        user = await hass.auth.async_get_user(context.user_id)
+        if user is None or not user.is_admin:
+            raise Unauthorized(
+                context=context,
+                user_id=context.user_id,
+                permission="admin",
+            )
 
 
 def build_machine_device_info(

@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -21,12 +22,13 @@ from .analytics import (
     extract_latest_changelog_version,
     parse_maro_timestamp,
 )
-from .api import MaroApiAuthError, MaroApiClient, MaroApiError
+from .api import MaroApiAuthError, MaroApiClient, MaroApiError, MaroApiRateLimitError
 from .auth import AccountClaims, MaroAuthClient
 from .const import (
     CONF_BACKFLUSH_THRESHOLD,
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
+    CONF_ENABLE_WRITE_ACTIONS,
     CONF_MACHINE_IDS,
     CONF_SCAN_INTERVAL,
     CONF_SMART_PLUG_POWER,
@@ -38,9 +40,14 @@ from .const import (
     DEFAULT_STATS_SCAN_INTERVAL,
     DOMAIN,
     EVENT_NEW_SHOT,
+    MANUAL_REFRESH_COOLDOWN_SECONDS,
+    MIN_SCAN_INTERVAL,
+    MIN_STATS_SCAN_INTERVAL,
     RECENT_SHOTS_LIMIT,
     SHOT_DETAIL_CACHE_SIZE,
     SLOW_TIER_INTERVAL,
+    SMART_PLUG_OFF_GRACE_SECONDS,
+    SMART_PLUG_OFF_POLL_INTERVAL,
     UI_MODE_LABELS,
 )
 
@@ -86,8 +93,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         api: MaroApiClient,
     ) -> None:
         """Initialize the coordinator."""
-        scan_interval = int(
-            config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        scan_interval = max(
+            MIN_SCAN_INTERVAL,
+            int(config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
         )
         super().__init__(
             hass,
@@ -99,14 +107,20 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self.auth = auth
         self.api = api
 
-        self._stats_interval_s = int(
-            config_entry.options.get(CONF_STATS_SCAN_INTERVAL, DEFAULT_STATS_SCAN_INTERVAL)
+        self._stats_interval_s = max(
+            MIN_STATS_SCAN_INTERVAL,
+            int(config_entry.options.get(CONF_STATS_SCAN_INTERVAL, DEFAULT_STATS_SCAN_INTERVAL)),
         )
+        self._last_poll_mono: float = 0.0
         self._last_medium_update: float = 0.0
         self._last_slow_update: float = 0.0
+        self._last_catalog_update: float = 0.0
+        self._last_manual_force_mono: float = 0.0
+        self._smart_plug_off_since: float | None = None
         self._last_seen_shot_id: str | None = None
         self._initialized: bool = False
         self._force_next_refresh: bool = False
+        self._pending_shot_refresh: bool = False
         self._display_name_override: str | None = config_entry.data.get(CONF_DISPLAY_NAME) or None
         self._selected_shot_id: str | None = None
 
@@ -121,6 +135,13 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         # In-memory LRU caches so 10 Hz curves never bloat HA Recorder DB
         self._shot_detail_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._profile_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._cached_coffees: list[dict[str, Any]] = []
+        self._cached_roasters: list[dict[str, Any]] = []
+
+    @property
+    def write_actions_enabled(self) -> bool:
+        """Return True only when the user explicitly opted into admin write actions."""
+        return bool(self.config_entry.options.get(CONF_ENABLE_WRITE_ACTIONS, False))
 
     @property
     def smart_plug_switch_entity(self) -> str | None:
@@ -158,14 +179,97 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         *,
         include_medium: bool = True,
         include_slow: bool = False,
+        bypass_cooldown: bool = False,
     ) -> None:
-        """Force an immediate non-debounced refresh with x-force-refresh: true."""
-        self._force_next_refresh = True
+        """Force a refresh; throttle x-force-refresh headers to avoid server cache-busting."""
+        now = time.monotonic()
+        if bypass_cooldown or (now - self._last_manual_force_mono) >= MANUAL_REFRESH_COOLDOWN_SECONDS:
+            self._force_next_refresh = True
+            if not bypass_cooldown:
+                self._last_manual_force_mono = now
+        else:
+            _LOGGER.debug("Manual force-refresh cooldown active; performing cached refresh instead")
+            self._pending_shot_refresh = True
         if include_medium:
             self._last_medium_update = 0.0
         if include_slow:
             self._last_slow_update = 0.0
         await self.async_refresh()
+
+    async def async_check_for_new_shot(self) -> bool:
+        """Lightweight single-call probe for GbS/automations (no x-force-refresh).
+
+        Checks only the newest shot metadata (`pageSize=1`) and triggers a full
+        coordinator refresh solely when a new `shotId` actually appeared.
+        """
+        raw_backoff = getattr(self.api, "rate_limited_remaining", 0.0)
+        if isinstance(raw_backoff, (int, float)) and raw_backoff > 0:
+            return False
+        try:
+            probe_page = await self.api.async_get_shots_list(
+                page=1,
+                page_size=1,
+                force_refresh=False,
+            )
+        except MaroApiRateLimitError as err:
+            _LOGGER.warning("MARO rate limit reached during shot check: %s", err)
+            return False
+        except MaroApiAuthError as err:
+            raise ConfigEntryAuthFailed(f"MARO Home authentication failed: {err}") from err
+        except MaroApiError as err:
+            _LOGGER.debug("Lightweight MARO new-shot probe failed: %s", err)
+            return False
+
+        shots = probe_page.get("shots", [])
+        top_id = str(shots[0].get("shotId") or "") if shots and isinstance(shots[0], dict) else ""
+        if top_id and top_id != self._last_seen_shot_id:
+            self._pending_shot_refresh = True
+            await self.async_refresh()
+            return True
+        return False
+
+    def invalidate_catalog_cache(self) -> None:
+        """Invalidate lazy coffees/roasters catalog cache."""
+        self._last_catalog_update = 0.0
+
+    async def async_get_catalog_cached(
+        self, *, force: bool = False
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Lazily fetch coffees & roasters on demand with a 24h cache."""
+        now = time.monotonic()
+        if (
+            not force
+            and self._last_catalog_update > 0
+            and (now - self._last_catalog_update) < SLOW_TIER_INTERVAL.total_seconds()
+            and (self._cached_coffees or self._cached_roasters)
+        ):
+            return self._cached_coffees, self._cached_roasters
+
+        coffees = await self.api.async_get_coffees()
+        roasters = await self.api.async_get_roasters()
+        self._cached_coffees = coffees
+        self._cached_roasters = roasters
+        self._last_catalog_update = now
+        if self.data is not None:
+            self.data.coffees = coffees
+            self.data.roasters = roasters
+        return coffees, roasters
+
+    def _should_skip_poll_for_smart_plug(self, now: float) -> bool:
+        """Throttle polling to 1h heartbeat while linked Smart Plug switch is OFF."""
+        sw_entity = self.smart_plug_switch_entity
+        if not sw_entity:
+            self._smart_plug_off_since = None
+            return False
+        state = self.hass.states.get(sw_entity)
+        if state is not None and state.state == STATE_OFF:
+            if self._smart_plug_off_since is None:
+                self._smart_plug_off_since = now
+            if (now - self._smart_plug_off_since) <= SMART_PLUG_OFF_GRACE_SECONDS:
+                return False
+            return (now - self._last_poll_mono) < SMART_PLUG_OFF_POLL_INTERVAL
+        self._smart_plug_off_since = None
+        return False
 
     async def async_get_shot_detail_cached(
         self,
@@ -221,28 +325,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self._shot_detail_cache.pop(f"shared:{shot_id}", None)
         self._profile_cache.pop(shot_id, None)
 
-    async def _async_update_data(self) -> MaroCoordinatorData:
-        """Fetch latest data across fast, medium, and slow polling tiers."""
-        prev = self.data or MaroCoordinatorData()
-        force = self._force_next_refresh
-        self._force_next_refresh = False
-        now = time.monotonic()
-
-        try:
-            claims = self.auth.claims
-            stats_list = await self.api.async_get_stats()
-            latest_shot = await self.api.async_get_latest_shot(force_refresh=force)
-            shots_page = await self.api.async_get_shots_list(
-                page=1,
-                page_size=RECENT_SHOTS_LIMIT,
-                force_refresh=force,
-            )
-        except MaroApiAuthError as err:
-            raise ConfigEntryAuthFailed(f"MARO Home authentication failed: {err}") from err
-        except MaroApiError as err:
-            raise UpdateFailed(f"Error communicating with MARO Home API: {err}") from err
-
-        # Build machine map preserving order from claims + stats
+    def _merge_machine_stats(
+        self,
+        claims: AccountClaims,
+        stats_list: list[dict[str, Any]],
+    ) -> tuple[list[str], dict[str, dict[str, Any]]]:
+        """Build ordered machine IDs and machine stats map from claims + /api/v1/stats."""
         machine_ids: list[str] = list(claims.machine_ids)
         for stored_mid in self.config_entry.data.get(CONF_MACHINE_IDS, []):
             if stored_mid and stored_mid not in machine_ids:
@@ -258,79 +346,160 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             if mid not in machine_ids:
                 machine_ids.append(mid)
             machine_stats[mid] = entry
+        return machine_ids, machine_stats
 
-        recent_shots: list[dict[str, Any]] = shots_page.get("shots", [])
-        total_shots_library = int(shots_page.get("totalCount") or len(recent_shots))
+    async def _async_update_data(self) -> MaroCoordinatorData:
+        """Fetch MARO Cloud state using server-friendly two-stage change detection."""
+        prev = self.data or MaroCoordinatorData()
+        force = self._force_next_refresh
+        self._force_next_refresh = False
+        pending_full = self._pending_shot_refresh
+        self._pending_shot_refresh = False
+        now = time.monotonic()
 
-        # Reconcile markedAsRecipe & shared onto latest_shot (shots/latest omits markedAsRecipe)
-        if latest_shot:
-            latest_id = latest_shot.get("shotId")
-            for listed in recent_shots:
-                if listed.get("shotId") == latest_id:
-                    if "markedAsRecipe" in listed and "markedAsRecipe" not in latest_shot:
-                        latest_shot["markedAsRecipe"] = bool(listed["markedAsRecipe"])
-                    if "shared" in listed and "shared" not in latest_shot:
-                        latest_shot["shared"] = bool(listed["shared"])
-                    break
-            latest_shot.setdefault("markedAsRecipe", False)
-            latest_shot.setdefault("shared", False)
+        # Respect active HTTP 429 Retry-After backoff
+        raw_backoff = getattr(self.api, "rate_limited_remaining", 0.0)
+        remaining_backoff = float(raw_backoff) if isinstance(raw_backoff, (int, float)) else 0.0
+        if self._initialized and remaining_backoff > 0:
+            _LOGGER.debug(
+                "Skipping MARO API poll during HTTP 429 Retry-After backoff (%.0fs remaining)",
+                remaining_backoff,
+            )
+            return prev
 
-        # Compute shot analytics & timestamp
-        latest_analytics: ShotAnalytics | None = analyze_shot(latest_shot) if latest_shot else None
-        latest_ts = (
-            parse_maro_timestamp(latest_shot.get("date"), latest_shot.get("diaryId"))
-            if latest_shot
-            else None
-        )
+        # Throttle scheduled background polls while linked Smart Plug switch is OFF
+        if self._initialized and not force and not pending_full and self._should_skip_poll_for_smart_plug(now):
+            _LOGGER.debug("MARO Smart Plug is OFF; skipping scheduled cloud poll")
+            return prev
 
-        # Detect newly recorded shot and fire HA event
-        new_shot_detected = False
-        current_shot_id = latest_shot.get("shotId") if latest_shot else None
-        if current_shot_id:
-            if self._initialized and self._last_seen_shot_id and current_shot_id != self._last_seen_shot_id:
-                new_shot_detected = True
-                self._fire_new_shot_event(latest_shot, latest_analytics)
-            self._last_seen_shot_id = current_shot_id
+        claims = self.auth.claims
+        medium_due = not self._initialized or force or (now - self._last_medium_update) >= self._stats_interval_s
 
-        # Medium tier: 30-day shotStat (refresh on initial load, interval, force, or new shot)
+        machine_ids = list(prev.machine_ids)
+        machine_stats = dict(prev.machine_stats)
+        latest_shot = prev.latest_shot
+        latest_analytics = prev.latest_shot_analytics
+        latest_ts = prev.latest_shot_timestamp
+        recent_shots = list(prev.recent_shots)
+        total_shots_library = prev.total_shots_library
         shot_stats = prev.shot_stats
-        if (
-            not self._initialized
-            or force
-            or new_shot_detected
-            or (now - self._last_medium_update) >= self._stats_interval_s
-        ):
-            try:
-                shot_stats = await self.api.async_get_shot_stats(force_refresh=force or new_shot_detected)
-                self._last_medium_update = now
-            except MaroApiAuthError as err:
-                raise ConfigEntryAuthFailed(str(err)) from err
-            except MaroApiError as err:
-                _LOGGER.warning("Failed to refresh MARO /api/v1/shotStat: %s", err)
+        new_shot_detected = False
 
-        # Slow tier: coffees, roasters, changelog, events, video, forum, yourMaroYear
-        maro_year = prev.maro_year
-        coffees = prev.coffees
-        roasters = prev.roasters
+        try:
+            need_full_shot_fetch = not self._initialized or force or pending_full
+            if not need_full_shot_fetch:
+                # Stage 1: Single lightweight metadata probe (no 10 Hz curves, no cache-busting)
+                probe_page = await self.api.async_get_shots_list(
+                    page=1,
+                    page_size=1,
+                    force_refresh=False,
+                )
+                probe_shots = probe_page.get("shots", [])
+                probe_top = probe_shots[0] if probe_shots and isinstance(probe_shots[0], dict) else None
+                probe_shot_id = str(probe_top.get("shotId") or "") if probe_top else None
+                probe_total = int(probe_page.get("totalCount") or len(probe_shots))
+
+                shot_changed = bool(probe_shot_id and probe_shot_id != self._last_seen_shot_id)
+                shots_cleared = probe_shot_id is None and prev.latest_shot is not None
+                meta_changed = (
+                    probe_total != prev.total_shots_library
+                    or (
+                        probe_top is not None
+                        and prev.latest_shot is not None
+                        and (
+                            bool(probe_top.get("shared")) != bool(prev.latest_shot.get("shared"))
+                            or bool(probe_top.get("markedAsRecipe"))
+                            != bool(prev.latest_shot.get("markedAsRecipe"))
+                        )
+                    )
+                )
+                need_full_shot_fetch = shot_changed or shots_cleared or meta_changed
+
+            if need_full_shot_fetch:
+                # Stage 2: Fetch full 10 Hz shot curves, recent list & lifetime machine stats
+                stats_list = await self.api.async_get_stats()
+                latest_shot = await self.api.async_get_latest_shot(force_refresh=force)
+                shots_page = await self.api.async_get_shots_list(
+                    page=1,
+                    page_size=RECENT_SHOTS_LIMIT,
+                    force_refresh=force,
+                )
+                machine_ids, machine_stats = self._merge_machine_stats(claims, stats_list)
+                recent_shots = shots_page.get("shots", [])
+                total_shots_library = int(shots_page.get("totalCount") or len(recent_shots))
+
+                # Reconcile markedAsRecipe & shared onto latest_shot (shots/latest omits markedAsRecipe)
+                if latest_shot:
+                    latest_id = latest_shot.get("shotId")
+                    for listed in recent_shots:
+                        if listed.get("shotId") == latest_id:
+                            if "markedAsRecipe" in listed and "markedAsRecipe" not in latest_shot:
+                                latest_shot["markedAsRecipe"] = bool(listed["markedAsRecipe"])
+                            if "shared" in listed and "shared" not in latest_shot:
+                                latest_shot["shared"] = bool(listed["shared"])
+                            break
+                    latest_shot.setdefault("markedAsRecipe", False)
+                    latest_shot.setdefault("shared", False)
+
+                latest_analytics = analyze_shot(latest_shot) if latest_shot else None
+                latest_ts = (
+                    parse_maro_timestamp(latest_shot.get("date"), latest_shot.get("diaryId"))
+                    if latest_shot
+                    else None
+                )
+
+                current_shot_id = latest_shot.get("shotId") if latest_shot else None
+                if current_shot_id:
+                    if (
+                        self._initialized
+                        and self._last_seen_shot_id
+                        and current_shot_id != self._last_seen_shot_id
+                    ):
+                        new_shot_detected = True
+                        self._fire_new_shot_event(latest_shot, latest_analytics)
+                    self._last_seen_shot_id = current_shot_id
+
+                # Refresh 30-day shotStat on initial load, force refresh, or when a new shot arrived
+                if not self._initialized or force or new_shot_detected or not shot_stats:
+                    try:
+                        shot_stats = await self.api.async_get_shot_stats(force_refresh=force)
+                    except MaroApiAuthError as err:
+                        raise ConfigEntryAuthFailed(str(err)) from err
+                    except MaroApiRateLimitError as err:
+                        _LOGGER.warning("Rate limited refreshing /api/v1/shotStat: %s", err)
+                    except MaroApiError as err:
+                        _LOGGER.warning("Failed to refresh MARO /api/v1/shotStat: %s", err)
+
+                self._last_medium_update = now
+            elif medium_due:
+                # Unchanged shots: only refresh lightweight machine lifetime stats on medium tier (1h)
+                stats_list = await self.api.async_get_stats()
+                machine_ids, machine_stats = self._merge_machine_stats(claims, stats_list)
+                self._last_medium_update = now
+
+            self._last_poll_mono = now
+        except MaroApiAuthError as err:
+            raise ConfigEntryAuthFailed(f"MARO Home authentication failed: {err}") from err
+        except MaroApiRateLimitError as err:
+            if self._initialized:
+                _LOGGER.warning("MARO API rate limited (429); backing off: %s", err)
+                return prev
+            raise UpdateFailed(f"MARO Home API rate limited: {err}") from err
+        except MaroApiError as err:
+            raise UpdateFailed(f"Error communicating with MARO Home API: {err}") from err
+
+        # Slow tier (24h): only actively used endpoints (firmware changelog & latest video)
+        # Coffees/roasters and maro_year are loaded lazily on demand when opened in UI.
         changelog = prev.changelog
-        home_changelog = prev.home_changelog
         latest_cl_ver = prev.latest_changelog_version
         latest_cl_notes = prev.latest_changelog_notes
-        events = prev.events
         latest_video = prev.latest_video
-        forum_posts = prev.forum_posts
 
         if (now - self._last_slow_update) >= SLOW_TIER_INTERVAL.total_seconds() or not self._initialized:
             slow_results = await self._async_fetch_slow_tier()
-            maro_year = slow_results.get("maro_year", maro_year)
-            coffees = slow_results.get("coffees", coffees)
-            roasters = slow_results.get("roasters", roasters)
             changelog = slow_results.get("changelog", changelog)
-            home_changelog = slow_results.get("home_changelog", home_changelog)
             latest_cl_ver, latest_cl_notes = extract_latest_changelog_version(changelog)
-            events = slow_results.get("events", events)
             latest_video = slow_results.get("latest_video", latest_video)
-            forum_posts = slow_results.get("forum_posts", forum_posts)
             self._last_slow_update = now
 
         self._initialized = True
@@ -352,30 +521,24 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             recent_shots=recent_shots,
             total_shots_library=total_shots_library,
             shot_stats=shot_stats,
-            maro_year=maro_year,
-            coffees=coffees,
-            roasters=roasters,
+            maro_year=prev.maro_year,
+            coffees=self._cached_coffees or prev.coffees,
+            roasters=self._cached_roasters or prev.roasters,
             changelog=changelog,
-            home_changelog=home_changelog,
+            home_changelog=prev.home_changelog,
             latest_changelog_version=latest_cl_ver,
             latest_changelog_notes=latest_cl_notes,
-            events=events,
+            events=prev.events,
             latest_video=latest_video,
-            forum_posts=forum_posts,
+            forum_posts=prev.forum_posts,
         )
 
     async def _async_fetch_slow_tier(self) -> dict[str, Any]:
-        """Fetch slow-changing catalog & community endpoints without failing the main update."""
+        """Fetch slow-changing endpoints backing active sensors (every 24h)."""
         result: dict[str, Any] = {}
         tasks = {
-            "maro_year": self.api.async_get_maro_year,
-            "coffees": self.api.async_get_coffees,
-            "roasters": self.api.async_get_roasters,
             "changelog": self.api.async_get_changelog,
-            "home_changelog": self.api.async_get_home_changelog,
-            "events": self.api.async_get_events,
             "latest_video": self.api.async_get_latest_video,
-            "forum_posts": self.api.async_get_forum_posts,
         }
         for key, coro_fn in tasks.items():
             try:

@@ -71,15 +71,15 @@ views:
               columns: full
 
           - type: heading
-            heading: Schnellaktionen (Schreiben)
+            heading: Status & Schnellaktionen
             icon: mdi:gesture-tap-button
           - type: tile
-            entity: switch.maro_model_1_share_latest_shot
-            name: Letzten Bezug teilen
+            entity: binary_sensor.maro_model_1_last_shot_shared
+            name: Letzter Bezug geteilt
             color: purple
           - type: tile
-            entity: switch.maro_model_1_mark_latest_shot_as_recipe
-            name: Als Rezept markieren
+            entity: binary_sensor.maro_model_1_last_shot_marked_as_recipe
+            name: Als Rezept markiert
             color: amber
           - type: tile
             entity: button.maro_model_1_force_refresh
@@ -178,8 +178,9 @@ views:
           - type: entities
             title: MARO Einstellungen
             entities:
-              - entity: text.maro_model_1_account_display_name
-                name: MARO Anzeigename
+              # Optional (nur sichtbar, wenn "Schreibfunktionen aktivieren" in den Optionen EIN ist):
+              # - entity: text.maro_model_1_account_display_name
+              #   name: MARO Anzeigename
               - entity: number.maro_model_1_backflush_reminder_interval
                 name: Rückspül-Intervall (Bezüge)
               - entity: number.maro_model_1_descale_reminder_interval

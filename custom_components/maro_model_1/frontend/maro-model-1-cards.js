@@ -46,8 +46,6 @@
       unshare: "Freigabe aus",
       recipe: "Rezept",
       stages_btn: "Profil-Stages",
-      delete: "Löschen",
-      confirm_delete: "Wirklich löschen?",
       refresh: "Sync",
       play: "Abspielen",
       pause: "Pause",
@@ -130,8 +128,6 @@
       unshare: "Unshare",
       recipe: "Recipe",
       stages_btn: "Profile Stages",
-      delete: "Delete",
-      confirm_delete: "Confirm delete?",
       refresh: "Sync",
       play: "Replay",
       pause: "Pause",
@@ -668,6 +664,10 @@
       return this._hass.callWS(msg);
     }
 
+    _canWrite() {
+      return Boolean(this._state?.write_actions_enabled && this._hass?.user?.is_admin);
+    }
+
     async _callService(service, data = {}) {
       if (!this._hass) return;
       const payload = { ...data };
@@ -710,7 +710,6 @@
       this._profileTemplate = null;
       this._showShare = false;
       this._showStages = false;
-      this._confirmDelete = false;
       this._copied = false;
       this._series = {
         pressure: true,
@@ -763,7 +762,6 @@
     async _loadShotById(shotId, shared = false) {
       if (!shotId) return;
       this._stopPlayback();
-      this._confirmDelete = false;
       this._profileTemplate = null;
       try {
         const res = await this._ws("shot_detail", { shot_id: shotId, shared });
@@ -825,20 +823,6 @@
         }
       }
       this._render();
-    }
-
-    async _handleDelete() {
-      if (!this._shot?.shotId) return;
-      if (!this._confirmDelete) {
-        this._confirmDelete = true;
-        this._render();
-        return;
-      }
-      const deletedId = this._shot.shotId;
-      this._confirmDelete = false;
-      await this._callService("delete_shot", { shot_id: deletedId, confirm: true });
-      this._shot = null;
-      await this._fetchBootstrap();
     }
 
     _togglePlayback() {
@@ -1118,14 +1102,17 @@
 
           <div class="actions-bar">
             <div class="controls">
-              <button class="btn ${shot.shared ? "active" : ""}" id="btn-share">${esc(shot.shared ? t(h, "unshare") : t(h, "share"))}</button>
-              <button class="btn ${shot.markedAsRecipe ? "active" : ""}" id="btn-recipe">★ ${esc(t(h, "recipe"))}</button>
+              ${
+                this._canWrite()
+                  ? `<button class="btn ${shot.shared ? "active" : ""}" id="btn-share">${esc(shot.shared ? t(h, "unshare") : t(h, "share"))}</button>
+                     <button class="btn ${shot.markedAsRecipe ? "active" : ""}" id="btn-recipe">★ ${esc(t(h, "recipe"))}</button>`
+                  : ""
+              }
               <button class="btn ${this._showStages ? "active" : ""}" id="btn-stages">${esc(t(h, "stages_btn"))}</button>
               ${shot.shared ? `<button class="btn" id="btn-qr">QR</button>` : ""}
             </div>
             <div class="controls">
               <button class="btn" id="btn-refresh">↻ ${esc(t(h, "refresh"))}</button>
-              <button class="btn danger" id="btn-delete">${esc(this._confirmDelete ? t(h, "confirm_delete") : t(h, "delete"))}</button>
             </div>
           </div>
         </ha-card>
@@ -1165,7 +1152,6 @@
         } catch {}
       });
       this.shadowRoot.getElementById("btn-refresh")?.addEventListener("click", () => this._fetchBootstrap());
-      this.shadowRoot.getElementById("btn-delete")?.addEventListener("click", () => this._handleDelete());
 
       const canvas = this.shadowRoot.getElementById("shot-canvas");
       if (canvas) {
@@ -1913,16 +1899,17 @@
           </div>
         `;
       } else {
+        const canWrite = this._canWrite();
         body = `
           <div class="controls" style="justify-content:space-between;margin-bottom:10px;">
             <span class="subtitle">${this._coffees.length} Kaffees</span>
             <div class="controls">
               ${this._coffeeSavedMsg ? `<span class="badge ok">${esc(t(h, "saved"))}</span>` : ""}
-              <button class="btn active" id="btn-add-coffee">${esc(t(h, "add_coffee"))}</button>
+              ${canWrite ? `<button class="btn active" id="btn-add-coffee">${esc(t(h, "add_coffee"))}</button>` : ""}
             </div>
           </div>
           ${
-            this._showAddCoffee
+            canWrite && this._showAddCoffee
               ? `<form class="drawer" id="form-coffee" style="display:grid;gap:8px;margin-bottom:12px;">
                   <input class="inp" name="name" required placeholder="${esc(t(h, "coffee_name"))} *"/>
                   <input class="inp" name="roaster" placeholder="${esc(t(h, "roaster_name"))}"/>

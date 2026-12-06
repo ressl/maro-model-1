@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.maro_model_1.const import DOMAIN
+from custom_components.maro_model_1.const import CONF_ENABLE_WRITE_ACTIONS, DOMAIN
 
 from .conftest import make_config_entry_data
 
 
-async def _setup_entry(hass: HomeAssistant, mock_maro_api: MagicMock) -> MockConfigEntry:
+async def _setup_entry(
+    hass: HomeAssistant,
+    mock_maro_api: MagicMock,
+    *,
+    options: dict[str, Any] | None = None,
+) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="user-sub-001",
         data=make_config_entry_data(),
+        options=options or {},
     )
     entry.add_to_hass(hass)
     with patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api):
@@ -27,70 +35,103 @@ async def _setup_entry(hass: HomeAssistant, mock_maro_api: MagicMock) -> MockCon
     return entry
 
 
-async def test_write_and_query_services(
+async def test_read_only_default_blocks_writes_and_omits_destructive_services(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:
-    """Test all MARO Model 1 write and SupportsResponse query services."""
-    entry = await _setup_entry(hass, mock_maro_api)
+    """Verify destructive services do not exist and write services are blocked in read-only mode."""
+    await _setup_entry(hass, mock_maro_api)
+
+    # Destructive services MUST NOT be registered
+    assert not hass.services.has_service(DOMAIN, "delete_shot")
+    assert not hass.services.has_service(DOMAIN, "register_machine")
+    assert not hass.services.has_service(DOMAIN, "remove_machine")
+
+    # Write services MUST fail in default read-only mode
+    for service, payload in (
+        ("share_shot", {"shot_id": "geiwacu", "shared": True}),
+        ("mark_as_recipe", {"shot_id": "geiwacu", "mark_as_recipe": True}),
+        ("create_coffee", {"name": "Kenya AA"}),
+        ("change_display_name", {"new_name": "Coffee Nerd"}),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN, service, payload, blocking=True, return_response=True
+            )
+
+    # Read/query services still work in read-only mode
+    detail = await hass.services.async_call(
+        DOMAIN, "get_shot_detail", {"shot_id": "abcdefg", "include_curves": False}, blocking=True, return_response=True
+    )
+    assert "pressure" not in detail["shot"]
+    assert detail["analytics"]["brew_ratio"] == 1.95
+
+
+async def test_write_and_query_services_require_opt_in_and_admin(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """Test opt-in MARO Model 1 write services enforce HA admin role and query services work."""
+    entry = await _setup_entry(hass, mock_maro_api, options={CONF_ENABLE_WRITE_ACTIONS: True})
     entry.runtime_data.auth.async_get_valid_access_token = AsyncMock(return_value="tok")
 
-    # share_shot
+    admin_user = await hass.auth.async_create_user("Admin Barista", group_ids=[GROUP_ID_ADMIN])
+    guest_user = await hass.auth.async_create_user("Guest User", group_ids=[GROUP_ID_USER])
+    admin_ctx = Context(user_id=admin_user.id)
+    guest_ctx = Context(user_id=guest_user.id)
+
+    # Non-admin MUST be rejected with Unauthorized even when write actions are enabled
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            "share_shot",
+            {"shot_id": "geiwacu", "shared": True},
+            blocking=True,
+            return_response=True,
+            context=guest_ctx,
+        )
+
+    # share_shot (admin)
     res = await hass.services.async_call(
-        DOMAIN, "share_shot", {"shot_id": "geiwacu", "shared": True}, blocking=True, return_response=True
+        DOMAIN,
+        "share_shot",
+        {"shot_id": "geiwacu", "shared": True},
+        blocking=True,
+        return_response=True,
+        context=admin_ctx,
     )
     assert res["share_url"] == "https://share.maro.coffee/geiwacu"
 
-    # mark_as_recipe
+    # mark_as_recipe (admin)
     res = await hass.services.async_call(
-        DOMAIN, "mark_as_recipe", {"shot_id": "geiwacu", "mark_as_recipe": True}, blocking=True, return_response=True
+        DOMAIN,
+        "mark_as_recipe",
+        {"shot_id": "geiwacu", "mark_as_recipe": True},
+        blocking=True,
+        return_response=True,
+        context=admin_ctx,
     )
     assert res["marked_as_recipe"] is True
 
-    # delete_shot safety guard (confirm=False MUST fail)
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN, "delete_shot", {"shot_id": "geiwacu", "confirm": False}, blocking=True, return_response=True
-        )
-    res = await hass.services.async_call(
-        DOMAIN, "delete_shot", {"shot_id": "geiwacu", "confirm": True}, blocking=True, return_response=True
-    )
-    assert res["deleted"] is True
-
-    # create_coffee
+    # create_coffee (admin)
     res = await hass.services.async_call(
         DOMAIN,
         "create_coffee",
         {"name": "Kenya AA", "roaster": "MARO", "origin": "Nyeri"},
         blocking=True,
         return_response=True,
+        context=admin_ctx,
     )
     assert res["coffee"]["name"] == "Kenya AA"
 
-    # change_display_name
+    # change_display_name (admin)
     res = await hass.services.async_call(
-        DOMAIN, "change_display_name", {"new_name": "Coffee Nerd"}, blocking=True, return_response=True
+        DOMAIN,
+        "change_display_name",
+        {"new_name": "Coffee Nerd"},
+        blocking=True,
+        return_response=True,
+        context=admin_ctx,
     )
     assert res["display_name"] == "Coffee Nerd"
-
-    # register_machine validation + success
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN, "register_machine", {"serial_number": "bad"}, blocking=True, return_response=True
-        )
-    res = await hass.services.async_call(
-        DOMAIN, "register_machine", {"serial_number": "87654321"}, blocking=True, return_response=True
-    )
-    assert res["registered"] is True
-
-    # remove_machine guard + success
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN, "remove_machine", {"machine_id": "12345678", "confirm": False}, blocking=True, return_response=True
-        )
-    res = await hass.services.async_call(
-        DOMAIN, "remove_machine", {"machine_id": "12345678", "confirm": True}, blocking=True, return_response=True
-    )
-    assert res["removed"] is True
 
     # Query services (SupportsResponse.ONLY)
     detail = await hass.services.async_call(
@@ -137,6 +178,7 @@ async def test_websocket_commands(
     msg = await client.receive_json()
     assert msg["success"] is True
     assert msg["result"]["ready"] is True
+    assert msg["result"]["write_actions_enabled"] is False
     assert msg["result"]["latest_shot"]["shotId"] == "geiwacu"
     assert len(msg["result"]["latest_shot"]["pressure"]) == 60
     assert msg["result"]["machines"][0]["energy_kwh"] == 1.0

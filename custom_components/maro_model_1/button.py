@@ -54,7 +54,8 @@ class MaroRefreshSlowCatalogButton(MaroBaseEntity, ButtonEntity):
         super().__init__(coordinator, "button_full_sync")
 
     async def async_press(self) -> None:
-        await self.coordinator.async_force_refresh(include_slow=True)
+        self.coordinator.invalidate_catalog_cache()
+        await self.coordinator.async_force_refresh(include_medium=False, include_slow=True)
 
 
 class MaroRefreshClaimsButton(MaroBaseEntity, ButtonEntity):

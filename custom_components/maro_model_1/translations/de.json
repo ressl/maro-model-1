@@ -3,23 +3,23 @@
     "step": {
       "user": {
         "title": "MARO Model 1 verbinden (MARO Home)",
-        "description": "Wähle deine Anmeldemethode für MARO Home. **E-Mail & Passwort** wird empfohlen, da Microsoft-Entra-SPA-Tokens hart nach 24 Stunden ablaufen — mit gespeicherten Zugangsdaten erneuert Home Assistant die Sitzung vollautomatisch im Hintergrund.",
+        "description": "Wähle deine Anmeldemethode für MARO Home. Der **manuelle Browser-Login (PKCE)** speichert nur OAuth-Tokens (kein Passwort in Home Assistant), während **E-Mail & Passwort** optional das 24-Stunden-SPA-Limit von Microsoft Entra überbrückt (speichert das Passwort in der HA-Konfiguration).",
         "menu_options": {
-          "credentials": "E-Mail & Passwort (empfohlen — automatische 24h-Erneuerung)",
-          "pkce": "Manueller Browser-Login (PKCE — bei 2FA / Social Login)"
+          "pkce": "Manueller Browser-Login (PKCE — ohne Passwort-Speicherung, 24h-SPA-Token)",
+          "credentials": "E-Mail & Passwort (optional — speichert Passwort in HA-Config für 24h-Erneuerung)"
         }
       },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen (Microsoft-Entra-SPA-Tokens gelten maximal 24 Stunden). Melde dich mit **E-Mail & Passwort** an, damit Home Assistant künftig vollautomatisch verlängert, oder nutze den manuellen Browser-Login.",
+        "description": "Deine MARO-Home-Sitzung ist abgelaufen (Microsoft-Entra-SPA-Tokens gelten maximal 24 Stunden). Melde dich per **manuellem Browser-Login (PKCE)** ohne Passwort-Speicherung neu an oder nutze optional **E-Mail & Passwort**.",
         "menu_options": {
-          "credentials": "E-Mail & Passwort (empfohlen — automatische 24h-Erneuerung)",
-          "pkce": "Manueller Browser-Login (PKCE — bei 2FA / Social Login)"
+          "pkce": "Manueller Browser-Login (PKCE — ohne Passwort-Speicherung)",
+          "credentials": "E-Mail & Passwort (optional — speichert Passwort in HA-Config für 24h-Erneuerung)"
         }
       },
       "credentials": {
         "title": "MARO Home — E-Mail & Passwort",
-        "description": "Gib deine MARO-Home-Zugangsdaten (`home.maro.coffee`) ein. Home Assistant meldet sich direkt per HTTPS + PKCE an und erneuert die 24-Stunden-SPA-Sitzung automatisch im Hintergrund.\n\n{error_detail}",
+        "description": "Gib deine MARO-Home-Zugangsdaten (`home.maro.coffee`) ein.\n\n**Sicherheitshinweis:** Home Assistant speichert Integrationsdaten im Klartext in `.storage/core.config_entries` (und in unverschlüsselten Backups). Nutze diese Option nur bewusst mit verschlüsselten Backups, wenn du die 24-Stunden-SPA-Grenze überbrücken möchtest — wähle ansonsten den manuellen Browser-Login (PKCE).\n\n{error_detail}",
         "data": {
           "email": "MARO-Home E-Mail",
           "password": "MARO-Home Passwort"
@@ -49,13 +49,14 @@
     "step": {
       "init": {
         "title": "MARO Model 1 Optionen",
-        "description": "Konfiguriere Abfrageintervalle, Wartungserinnerungen und optional einen Smart Plug für dein Dashboard.",
+        "description": "Konfiguriere Read-Only-Modus bzw. optionale Admin-Schreibfunktionen, serverfreundliche Abfrageintervalle, Wartungserinnerungen und optional einen Smart Plug (drosselt Cloud-Abfragen im ausgeschalteten Zustand).",
         "data": {
-          "scan_interval": "Abfrageintervall für Bezüge & Maschinenstatus",
-          "stats_scan_interval": "Abfrageintervall für 30-Tage-Statistiken",
+          "enable_write_actions": "Schreibfunktionen aktivieren (nur HA-Admins: Bezüge teilen, Rezepte, Kaffee anlegen, Anzeigename)",
+          "scan_interval": "Prüfintervall auf neue Bezüge (leichtgewichtige Metadaten-Abfrage)",
+          "stats_scan_interval": "Aktualisierungsintervall für Maschinen-Zähler im Leerlauf",
           "backflush_threshold": "Rückspül-Erinnerung nach Bezügen",
           "descale_threshold": "Entkalkungs-Erinnerung nach Bezügen",
-          "smart_plug_switch": "Optionaler Smart-Plug-Schalter (Ein/Aus)",
+          "smart_plug_switch": "Optionaler Smart-Plug-Schalter (Ein/Aus & Polling-Drosselung)",
           "smart_plug_power": "Optionaler Smart-Plug-Leistungssensor (Watt)"
         }
       }
@@ -189,32 +190,20 @@
   },
   "services": {
     "share_shot": {
-      "name": "Bezug teilen / Freigabe beenden",
-      "description": "Aktiviert oder widerruft den öffentlichen share.maro.coffee-Link eines Bezugs."
+      "name": "Bezug teilen / Freigabe beenden (Admin, Opt-in)",
+      "description": "Aktiviert oder widerruft den öffentlichen share.maro.coffee-Link eines Bezugs. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "mark_as_recipe": {
-      "name": "Bezug als Rezept markieren",
-      "description": "Markiert oder entfernt einen Bezug als empfohlenes Profil/Rezept in MARO Home."
-    },
-    "delete_shot": {
-      "name": "Bezug löschen",
-      "description": "Löscht einen Bezug dauerhaft aus MARO Home (erfordert confirm: true)."
+      "name": "Bezug als Rezept markieren (Admin, Opt-in)",
+      "description": "Markiert oder entfernt einen Bezug als empfohlenes Profil/Rezept in MARO Home. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "create_coffee": {
-      "name": "Kaffee anlegen",
-      "description": "Legt einen neuen Kaffee-Eintrag in der MARO-Home-Datenbank an."
+      "name": "Kaffee anlegen (Admin, Opt-in)",
+      "description": "Legt einen neuen Kaffee-Eintrag in der MARO-Home-Datenbank an. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "change_display_name": {
-      "name": "Anzeigenamen ändern",
-      "description": "Ändert deinen Anzeigenamen in MARO Home und der MARO Community."
-    },
-    "register_machine": {
-      "name": "MARO Model 1 verknüpfen",
-      "description": "Verknüpft eine MARO Model 1 (8-stellige Seriennummer) mit deinem Konto."
-    },
-    "remove_machine": {
-      "name": "MARO Model 1 trennen",
-      "description": "Entfernt eine MARO Model 1 von deinem MARO-Home-Konto (erfordert confirm: true)."
+      "name": "Anzeigenamen ändern (Admin, Opt-in)",
+      "description": "Ändert deinen Anzeigenamen in MARO Home und der MARO Community. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "get_shot_detail": {
       "name": "Bezug-Details abrufen",

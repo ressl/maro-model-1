@@ -251,6 +251,7 @@ def make_config_entry_data() -> dict[str, Any]:
 def mock_maro_api() -> MagicMock:
     """Create a fully mocked MaroApiClient returning live-verified payloads."""
     api = MagicMock()
+    api.rate_limited_remaining = 0.0
     api.build_share_url.side_effect = lambda sid: f"https://share.maro.coffee/{sid}"
     api.async_get_stats = AsyncMock(return_value=[dict(SAMPLE_STATS[0])])
     api.async_get_shot_stats = AsyncMock(return_value=build_sample_shot_stats())
@@ -273,11 +274,8 @@ def mock_maro_api() -> MagicMock:
     api.async_get_forum_posts = AsyncMock(return_value=[])
     api.async_set_shot_shared = AsyncMock(side_effect=lambda sid, shared: {"shotId": sid, "shared": shared})
     api.async_set_shot_recipe = AsyncMock(side_effect=lambda sid, mark: {"shotId": sid, "markedAsRecipe": mark})
-    api.async_delete_shot = AsyncMock(return_value=None)
     api.async_create_coffee = AsyncMock(side_effect=lambda data: {"id": "new-coffee-1", **data})
     api.async_change_display_name = AsyncMock(side_effect=lambda name: {"newName": name})
-    api.async_register_machine = AsyncMock(return_value={"ok": True})
-    api.async_remove_machine = AsyncMock(return_value={"ok": True})
     return api
 
 

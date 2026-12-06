@@ -13,6 +13,7 @@ from custom_components.maro_model_1.api import (
     MaroApiAuthError,
     MaroApiClient,
     MaroApiError,
+    MaroApiRateLimitError,
 )
 from custom_components.maro_model_1.auth import MaroAuthClient, TokenData
 from custom_components.maro_model_1.const import API_BASE_URL, ENTRA_TOKEN_URL, FORUM_BASE_URL
@@ -102,30 +103,64 @@ async def test_all_read_endpoints() -> None:
 
 
 async def test_all_write_endpoints_and_validation() -> None:
-    """Verify all MARO Home write endpoints & client-side input validation."""
+    """Verify non-destructive MARO Home write endpoints & client-side input validation."""
     with aioresponses() as mocked:
         mocked.patch(f"{API_BASE_URL}/api/v1/share/shots/geiwacu", payload={"shotId": "geiwacu", "shared": True})
         mocked.patch(f"{API_BASE_URL}/api/v1/share/recipe/geiwacu", payload={"shotId": "geiwacu", "markedAsRecipe": True})
-        mocked.delete(f"{API_BASE_URL}/api/v1/shots/detail/geiwacu", status=204)
         mocked.post(f"{API_BASE_URL}/api/v1/coffees", payload={"id": "c1", "name": "Ethiopia"})
         mocked.patch(f"{API_BASE_URL}/api/v1/users/my-displayname", payload={"newName": "Max Barista"})
-        mocked.post(f"{API_BASE_URL}/api/v1/machine/app/12345678", payload={"status": "ok"})
-        mocked.delete(f"{API_BASE_URL}/api/v1/machine/12345678", status=204)
 
         async with aiohttp.ClientSession() as session:
             client = MaroApiClient(session, _make_auth(session))
             assert (await client.async_set_shot_shared("geiwacu", True))["shared"] is True
             assert (await client.async_set_shot_recipe("geiwacu", True))["markedAsRecipe"] is True
-            await client.async_delete_shot("geiwacu")
             assert (await client.async_create_coffee({"name": "Ethiopia"}))["id"] == "c1"
             assert (await client.async_change_display_name("  Max   Barista  "))["newName"] == "Max Barista"
-            assert await client.async_register_machine("12345678") == {"status": "ok"}
-            await client.async_remove_machine("12345678")
 
             with pytest.raises(ValueError):
                 await client.async_change_display_name("   ")
-            with pytest.raises(ValueError):
-                await client.async_register_machine("123")
+
+            # Destructive methods intentionally removed
+            assert not hasattr(client, "async_delete_shot")
+            assert not hasattr(client, "async_register_machine")
+            assert not hasattr(client, "async_remove_machine")
+
+
+async def test_api_etag_304_and_429_retry_after() -> None:
+    """Verify conditional GET ETag/304 caching and HTTP 429 Retry-After backoff."""
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{API_BASE_URL}/api/v1/stats",
+            status=200,
+            payload=SAMPLE_STATS,
+            headers={"ETag": '"stats-v1"'},
+        )
+        mocked.get(f"{API_BASE_URL}/api/v1/stats", status=304)
+        mocked.get(
+            f"{API_BASE_URL}/api/v1/coffees",
+            status=429,
+            headers={"Retry-After": "120"},
+        )
+
+        async with aiohttp.ClientSession() as session:
+            client = MaroApiClient(session, _make_auth(session))
+            first = await client.async_get_stats()
+            second = await client.async_get_stats()
+            assert first == second
+            assert second[0]["version"] == "2.1.37"
+
+            # Verify second call sent If-None-Match header
+            stats_calls = [
+                call for key, calls in mocked.requests.items() if str(key[1]).endswith("/api/v1/stats") for call in calls
+            ]
+            assert len(stats_calls) == 2
+            assert stats_calls[1].kwargs["headers"].get("If-None-Match") == '"stats-v1"'
+
+            # HTTP 429 parses Retry-After and records client backoff window
+            with pytest.raises(MaroApiRateLimitError) as exc_info:
+                await client.async_get_coffees()
+            assert exc_info.value.retry_after == 120.0
+            assert client.rate_limited_remaining > 100.0
 
 
 async def test_api_401_triggers_refresh_and_retry() -> None:

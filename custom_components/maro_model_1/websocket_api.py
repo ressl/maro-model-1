@@ -114,6 +114,7 @@ async def ws_get_dashboard_state(
         {
             "ready": True,
             "entry_id": coord.config_entry.entry_id,
+            "write_actions_enabled": coord.write_actions_enabled,
             "display_name": data.display_name,
             "machines": machines,
             "smart_plug": {
@@ -327,9 +328,9 @@ async def ws_get_coffees(
         query = msg.get("query", "").strip()
         if query:
             coffees = await coord.api.async_search_coffees(query)
+            _, roasters = await coord.async_get_catalog_cached()
         else:
-            coffees = (coord.data.coffees if coord.data else []) or await coord.api.async_get_coffees()
-        roasters = (coord.data.roasters if coord.data else []) or []
+            coffees, roasters = await coord.async_get_catalog_cached()
     except (HomeAssistantError, MaroApiError) as err:
         connection.send_error(msg["id"], "api_error", str(err))
         return

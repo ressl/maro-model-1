@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date
+from collections import OrderedDict
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 import logging
+import time
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import aiohttp
 
 from .auth import MaroAuthClient, MaroAuthExpiredError
 from .const import (
     API_BASE_URL,
+    DEFAULT_RATE_LIMIT_BACKOFF_SECONDS,
+    ETAG_CACHE_SIZE,
     FORUM_BASE_URL,
     INTEGRATION_VERSION,
+    MAX_RATE_LIMIT_BACKOFF_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
     SHARE_BASE_URL,
 )
@@ -39,6 +45,39 @@ class MaroApiNotFoundError(MaroApiError):
 
 class MaroApiConnectionError(MaroApiError):
     """Raised on network/timeout errors."""
+
+
+class MaroApiRateLimitError(MaroApiError):
+    """Raised on HTTP 429 Too Many Requests with Retry-After backoff metadata."""
+
+    def __init__(self, message: str, *, status: int = 429, retry_after: float = 60.0) -> None:
+        super().__init__(message, status=status)
+        self.retry_after = retry_after
+
+
+def _parse_retry_after(header_value: str | None) -> float:
+    """Parse HTTP Retry-After header (seconds or HTTP-date) into clamped seconds."""
+    if not header_value:
+        return float(DEFAULT_RATE_LIMIT_BACKOFF_SECONDS)
+    raw = header_value.strip()
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            seconds = (dt - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            seconds = float(DEFAULT_RATE_LIMIT_BACKOFF_SECONDS)
+    return max(5.0, min(float(MAX_RATE_LIMIT_BACKOFF_SECONDS), seconds))
+
+
+def _etag_cache_key(url: str, params: dict[str, str] | None) -> str:
+    """Build a deterministic cache key for conditional GET ETag caching."""
+    if not params:
+        return url
+    return f"{url}?{urlencode(sorted(params.items()))}"
 
 
 def _format_date(value: date | str) -> str:
@@ -76,6 +115,13 @@ class MaroApiClient:
         self._auth = auth
         self._api_base_url = api_base_url.rstrip("/")
         self._forum_base_url = forum_base_url.rstrip("/")
+        self._etag_cache: OrderedDict[str, tuple[str, Any]] = OrderedDict()
+        self._rate_limited_until: float = 0.0
+
+    @property
+    def rate_limited_remaining(self) -> float:
+        """Return remaining HTTP 429 Retry-After backoff in seconds (0 if not limited)."""
+        return max(0.0, self._rate_limited_until - time.monotonic())
 
     @staticmethod
     def build_share_url(shot_id: str) -> str:
@@ -100,6 +146,13 @@ class MaroApiClient:
         }
         if headers:
             req_headers.update(headers)
+
+        is_get = method.upper() == "GET"
+        force_bypass = bool(req_headers.get("x-force-refresh"))
+        cache_key = _etag_cache_key(url, params) if is_get else ""
+        if is_get and not force_bypass and cache_key in self._etag_cache:
+            cached_etag, _ = self._etag_cache[cache_key]
+            req_headers["If-None-Match"] = cached_etag
 
         if auth:
             try:
@@ -134,6 +187,10 @@ class MaroApiClient:
                         retry_on_401=False,
                     )
 
+                if resp.status == 304 and is_get and cache_key in self._etag_cache:
+                    self._etag_cache.move_to_end(cache_key)
+                    return self._etag_cache[cache_key][1]
+
                 if resp.status == 204:
                     return None
 
@@ -143,6 +200,16 @@ class MaroApiClient:
                     raise MaroApiAuthError("Forbidden (403)", status=403)
                 if resp.status == 404:
                     raise MaroApiNotFoundError(f"Resource not found: {url}", status=404)
+                if resp.status == 429:
+                    retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                    self._rate_limited_until = max(
+                        self._rate_limited_until, time.monotonic() + retry_after
+                    )
+                    raise MaroApiRateLimitError(
+                        f"MARO API rate limited (429) for {method} {url}; retry after {int(retry_after)}s",
+                        status=429,
+                        retry_after=retry_after,
+                    )
                 if resp.status >= 400:
                     body = await resp.text()
                     raise MaroApiError(
@@ -152,15 +219,26 @@ class MaroApiClient:
 
                 content_type = resp.headers.get("Content-Type", "")
                 if "application/json" in content_type:
-                    return await resp.json(content_type=None)
+                    parsed: Any = await resp.json(content_type=None)
+                else:
+                    raw_text = await resp.text()
+                    if not raw_text:
+                        parsed = None
+                    else:
+                        try:
+                            parsed = await resp.json(content_type=None)
+                        except Exception:
+                            parsed = raw_text
 
-                raw_text = await resp.text()
-                if not raw_text:
-                    return None
-                try:
-                    return await resp.json(content_type=None)
-                except Exception:
-                    return raw_text
+                if is_get:
+                    etag = resp.headers.get("ETag")
+                    if etag:
+                        self._etag_cache[cache_key] = (etag, parsed)
+                        self._etag_cache.move_to_end(cache_key)
+                        while len(self._etag_cache) > ETAG_CACHE_SIZE:
+                            self._etag_cache.popitem(last=False)
+
+                return parsed
 
         except (aiohttp.ClientError, TimeoutError) as err:
             raise MaroApiConnectionError(
@@ -296,7 +374,6 @@ class MaroApiClient:
             "GET",
             f"{self._api_base_url}/api/v2/share/search",
             params=params,
-            headers={"x-force-refresh": "true"},
         )
         if not isinstance(data, dict):
             return {"shots": [], "page": page, "pageSize": page_size, "totalCount": 0, "totalPages": 0}
@@ -411,11 +488,6 @@ class MaroApiClient:
             else {"shotId": shot_id, "markedAsRecipe": mark_as_recipe}
         )
 
-    async def async_delete_shot(self, shot_id: str) -> None:
-        """DELETE /api/v1/shots/detail/{shotId} — Permanently delete a shot."""
-        encoded = quote(shot_id, safe="")
-        await self._request("DELETE", f"{self._api_base_url}/api/v1/shots/detail/{encoded}")
-
     async def async_create_coffee(self, coffee_data: dict[str, Any]) -> dict[str, Any]:
         """POST /api/v1/coffees — Create a new coffee entry."""
         data = await self._request(
@@ -436,23 +508,3 @@ class MaroApiClient:
             json_data={"newName": normalized},
         )
         return data if isinstance(data, dict) else {"newName": normalized}
-
-    async def async_register_machine(self, serial_number: str) -> Any:
-        """POST /api/v1/machine/app/{serial} — Register an 8-digit MARO Model 1 serial."""
-        serial = serial_number.strip()
-        if not (len(serial) == 8 and serial.isdigit()):
-            raise ValueError("Serial number must be exactly 8 digits")
-        encoded = quote(serial, safe="")
-        return await self._request(
-            "POST",
-            f"{self._api_base_url}/api/v1/machine/app/{encoded}",
-            json_data={},
-        )
-
-    async def async_remove_machine(self, machine_id: str) -> Any:
-        """DELETE /api/v1/machine/{machineId} — Unlink a MARO Model 1 from account."""
-        encoded = quote(machine_id.strip(), safe="")
-        return await self._request(
-            "DELETE",
-            f"{self._api_base_url}/api/v1/machine/{encoded}",
-        )

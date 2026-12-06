@@ -14,17 +14,15 @@ from .analytics import analyze_shot
 from .api import MaroApiError
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
 from .coordinator import MaroDataUpdateCoordinator
+from .entity import async_require_write_access
 
 _LOGGER = logging.getLogger(__name__)
 
-# Service names
+# Service names (destructive delete_shot / register_machine / remove_machine intentionally omitted)
 SERVICE_SHARE_SHOT = "share_shot"
 SERVICE_MARK_AS_RECIPE = "mark_as_recipe"
-SERVICE_DELETE_SHOT = "delete_shot"
 SERVICE_CREATE_COFFEE = "create_coffee"
 SERVICE_CHANGE_DISPLAY_NAME = "change_display_name"
-SERVICE_REGISTER_MACHINE = "register_machine"
-SERVICE_REMOVE_MACHINE = "remove_machine"
 SERVICE_GET_SHOT_DETAIL = "get_shot_detail"
 SERVICE_LIST_SHOTS = "list_shots"
 SERVICE_GET_SHOT_STATS = "get_shot_stats"
@@ -35,11 +33,8 @@ SERVICE_SEARCH_COFFEES = "search_coffees"
 ALL_SERVICES = (
     SERVICE_SHARE_SHOT,
     SERVICE_MARK_AS_RECIPE,
-    SERVICE_DELETE_SHOT,
     SERVICE_CREATE_COFFEE,
     SERVICE_CHANGE_DISPLAY_NAME,
-    SERVICE_REGISTER_MACHINE,
-    SERVICE_REMOVE_MACHINE,
     SERVICE_GET_SHOT_DETAIL,
     SERVICE_LIST_SHOTS,
     SERVICE_GET_SHOT_STATS,
@@ -65,14 +60,6 @@ SCHEMA_MARK_AS_RECIPE = vol.Schema(
     }
 )
 
-SCHEMA_DELETE_SHOT = vol.Schema(
-    {
-        vol.Optional("entry_id"): str,
-        vol.Required("shot_id"): str,
-        vol.Required("confirm"): bool,
-    }
-)
-
 SCHEMA_CREATE_COFFEE = vol.Schema(
     {
         vol.Optional("entry_id"): str,
@@ -89,21 +76,6 @@ SCHEMA_CHANGE_DISPLAY_NAME = vol.Schema(
     {
         vol.Optional("entry_id"): str,
         vol.Required("new_name"): str,
-    }
-)
-
-SCHEMA_REGISTER_MACHINE = vol.Schema(
-    {
-        vol.Optional("entry_id"): str,
-        vol.Required("serial_number"): str,
-    }
-)
-
-SCHEMA_REMOVE_MACHINE = vol.Schema(
-    {
-        vol.Optional("entry_id"): str,
-        vol.Required("machine_id"): str,
-        vol.Required("confirm"): bool,
     }
 )
 
@@ -185,6 +157,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_share_shot(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        await async_require_write_access(hass, coord, call.context)
         shot_id = call.data["shot_id"].strip()
         shared = bool(call.data["shared"])
         try:
@@ -192,7 +165,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to share/unshare shot {shot_id}: {err}") from err
         coord.invalidate_shot_cache(shot_id)
-        await coord.async_force_refresh()
+        await coord.async_force_refresh(include_medium=False, include_slow=False, bypass_cooldown=True)
         return {
             "shot_id": shot_id,
             "shared": bool(res.get("shared", shared)),
@@ -201,6 +174,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_mark_as_recipe(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        await async_require_write_access(hass, coord, call.context)
         shot_id = call.data["shot_id"].strip()
         mark = bool(call.data["mark_as_recipe"])
         auto_share = bool(call.data["auto_share"])
@@ -211,32 +185,16 @@ def async_register_services(hass: HomeAssistant) -> None:
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to update recipe flag for {shot_id}: {err}") from err
         coord.invalidate_shot_cache(shot_id)
-        await coord.async_force_refresh()
+        await coord.async_force_refresh(include_medium=False, include_slow=False, bypass_cooldown=True)
         return {
             "shot_id": shot_id,
             "marked_as_recipe": mark,
             "share_url": coord.api.build_share_url(shot_id) if (mark and auto_share) else None,
         }
 
-    async def handle_delete_shot(call: ServiceCall) -> ServiceResponse:
-        if not call.data.get("confirm"):
-            raise ServiceValidationError(
-                "Permanent deletion requires confirm: true to prevent accidental data loss."
-            )
-        coord = get_coordinator(hass, call.data.get("entry_id"))
-        shot_id = call.data["shot_id"].strip()
-        try:
-            await coord.api.async_delete_shot(shot_id)
-        except MaroApiError as err:
-            raise HomeAssistantError(f"Failed to delete shot {shot_id}: {err}") from err
-        coord.invalidate_shot_cache(shot_id)
-        if coord.selected_shot_id == shot_id:
-            coord.set_selected_shot_id(None)
-        await coord.async_force_refresh()
-        return {"deleted": True, "shot_id": shot_id}
-
     async def handle_create_coffee(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        await async_require_write_access(hass, coord, call.context)
         payload: dict[str, Any] = {"name": call.data["name"].strip()}
         for field_name in ("roaster", "origin", "description", "url"):
             if call.data.get(field_name):
@@ -247,11 +205,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             result = await coord.api.async_create_coffee(payload)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to create coffee: {err}") from err
-        await coord.async_force_refresh(include_slow=True)
+        coord.invalidate_catalog_cache()
         return {"coffee": result}
 
     async def handle_change_display_name(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        await async_require_write_access(hass, coord, call.context)
         new_name = " ".join(call.data["new_name"].strip().split())[:60]
         if not new_name:
             raise ServiceValidationError("new_name must not be empty")
@@ -261,32 +220,6 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(f"Failed to change display name: {err}") from err
         coord.set_display_name_local(new_name)
         return {"display_name": new_name}
-
-    async def handle_register_machine(call: ServiceCall) -> ServiceResponse:
-        coord = get_coordinator(hass, call.data.get("entry_id"))
-        serial = call.data["serial_number"].strip()
-        if not (len(serial) == 8 and serial.isdigit()):
-            raise ServiceValidationError("serial_number must be exactly 8 digits")
-        try:
-            res = await coord.api.async_register_machine(serial)
-        except (MaroApiError, ValueError) as err:
-            raise HomeAssistantError(f"Failed to register MARO machine {serial}: {err}") from err
-        await coord.auth.async_get_valid_access_token(force_refresh=True)
-        await coord.async_force_refresh()
-        return {"registered": True, "serial_number": serial, "result": res}
-
-    async def handle_remove_machine(call: ServiceCall) -> ServiceResponse:
-        if not call.data.get("confirm"):
-            raise ServiceValidationError("Removing a machine requires confirm: true.")
-        coord = get_coordinator(hass, call.data.get("entry_id"))
-        machine_id = call.data["machine_id"].strip()
-        try:
-            await coord.api.async_remove_machine(machine_id)
-        except MaroApiError as err:
-            raise HomeAssistantError(f"Failed to remove machine {machine_id}: {err}") from err
-        await coord.auth.async_get_valid_access_token(force_refresh=True)
-        await coord.async_force_refresh()
-        return {"removed": True, "machine_id": machine_id}
 
     async def handle_get_shot_detail(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
@@ -388,16 +321,15 @@ def async_register_services(hass: HomeAssistant) -> None:
         coord = get_coordinator(hass, call.data.get("entry_id"))
         query = call.data.get("query", "").strip()
         try:
-            coffees = (
-                await coord.api.async_search_coffees(query)
-                if query
-                else await coord.api.async_get_coffees()
-            )
+            if query:
+                coffees = await coord.api.async_search_coffees(query)
+            else:
+                coffees, _ = await coord.async_get_catalog_cached()
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to search coffees: {err}") from err
         return {"coffees": coffees}
 
-    # Register Write Services (OPTIONAL response so both automations & UI scripts can inspect return values)
+    # Register Opt-In Admin Write Services (OPTIONAL response)
     hass.services.async_register(
         DOMAIN, SERVICE_SHARE_SHOT, handle_share_shot, schema=SCHEMA_SHARE_SHOT, supports_response=SupportsResponse.OPTIONAL
     )
@@ -405,19 +337,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_MARK_AS_RECIPE, handle_mark_as_recipe, schema=SCHEMA_MARK_AS_RECIPE, supports_response=SupportsResponse.OPTIONAL
     )
     hass.services.async_register(
-        DOMAIN, SERVICE_DELETE_SHOT, handle_delete_shot, schema=SCHEMA_DELETE_SHOT, supports_response=SupportsResponse.OPTIONAL
-    )
-    hass.services.async_register(
         DOMAIN, SERVICE_CREATE_COFFEE, handle_create_coffee, schema=SCHEMA_CREATE_COFFEE, supports_response=SupportsResponse.OPTIONAL
     )
     hass.services.async_register(
         DOMAIN, SERVICE_CHANGE_DISPLAY_NAME, handle_change_display_name, schema=SCHEMA_CHANGE_DISPLAY_NAME, supports_response=SupportsResponse.OPTIONAL
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_REGISTER_MACHINE, handle_register_machine, schema=SCHEMA_REGISTER_MACHINE, supports_response=SupportsResponse.OPTIONAL
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_REMOVE_MACHINE, handle_remove_machine, schema=SCHEMA_REMOVE_MACHINE, supports_response=SupportsResponse.OPTIONAL
     )
 
     # Register Read/Query Services

@@ -34,23 +34,6 @@ mark_as_recipe:
       selector:
         text:
 
-delete_shot:
-  fields:
-    shot_id:
-      required: true
-      example: "geiwacu"
-      selector:
-        text:
-    confirm:
-      required: true
-      default: false
-      selector:
-        boolean:
-    entry_id:
-      advanced: true
-      selector:
-        text:
-
 create_coffee:
   fields:
     name:
@@ -92,35 +75,6 @@ change_display_name:
       example: "Barista Max"
       selector:
         text:
-    entry_id:
-      advanced: true
-      selector:
-        text:
-
-register_machine:
-  fields:
-    serial_number:
-      required: true
-      example: "12345678"
-      selector:
-        text:
-    entry_id:
-      advanced: true
-      selector:
-        text:
-
-remove_machine:
-  fields:
-    machine_id:
-      required: true
-      example: "12345678"
-      selector:
-        text:
-    confirm:
-      required: true
-      default: false
-      selector:
-        boolean:
     entry_id:
       advanced: true
       selector:

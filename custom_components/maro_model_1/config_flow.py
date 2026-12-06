@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -46,6 +47,7 @@ from .const import (
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_EMAIL,
+    CONF_ENABLE_WRITE_ACTIONS,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -57,6 +59,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_STATS_SCAN_INTERVAL,
     DOMAIN,
+    MIN_SCAN_INTERVAL,
+    MIN_STATS_SCAN_INTERVAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,10 +85,10 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose between permanent Email+Password sign-in and Manual Browser PKCE."""
+        """Choose between passwordless Browser PKCE (no password stored) and Email+Password."""
         return self.async_show_menu(
             step_id="user",
-            menu_options=["credentials", "pkce"],
+            menu_options=["pkce", "credentials"],
         )
 
     async def async_step_reauth(
@@ -100,10 +104,10 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose re-authentication method (Email+Password recommended to avoid 24h expiry)."""
+        """Choose re-authentication method (Browser PKCE without password, or Email+Password)."""
         return self.async_show_menu(
             step_id="reauth_confirm",
-            menu_options=["credentials", "pkce"],
+            menu_options=["pkce", "credentials"],
         )
 
     async def async_step_credentials(
@@ -292,27 +296,39 @@ class MaroModel1OptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=cleaned)
 
         opts = self._config_entry.options
+        current_scan = max(
+            MIN_SCAN_INTERVAL,
+            int(opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
+        )
+        current_stats_scan = max(
+            MIN_STATS_SCAN_INTERVAL,
+            int(opts.get(CONF_STATS_SCAN_INTERVAL, DEFAULT_STATS_SCAN_INTERVAL)),
+        )
         schema_dict: dict[Any, Any] = {
             vol.Required(
+                CONF_ENABLE_WRITE_ACTIONS,
+                default=bool(opts.get(CONF_ENABLE_WRITE_ACTIONS, False)),
+            ): BooleanSelector(),
+            vol.Required(
                 CONF_SCAN_INTERVAL,
-                default=opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+                default=current_scan,
             ): NumberSelector(
                 NumberSelectorConfig(
-                    min=15,
-                    max=600,
-                    step=5,
+                    min=MIN_SCAN_INTERVAL,
+                    max=3600,
+                    step=30,
                     unit_of_measurement="s",
                     mode=NumberSelectorMode.BOX,
                 )
             ),
             vol.Required(
                 CONF_STATS_SCAN_INTERVAL,
-                default=opts.get(CONF_STATS_SCAN_INTERVAL, DEFAULT_STATS_SCAN_INTERVAL),
+                default=current_stats_scan,
             ): NumberSelector(
                 NumberSelectorConfig(
-                    min=300,
-                    max=7200,
-                    step=60,
+                    min=MIN_STATS_SCAN_INTERVAL,
+                    max=86400,
+                    step=300,
                     unit_of_measurement="s",
                     mode=NumberSelectorMode.BOX,
                 )

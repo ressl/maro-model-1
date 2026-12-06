@@ -7,12 +7,19 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
 from .api import MaroApiError
+from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity
+from .entity import MaroBaseEntity, async_require_write_access
+
+_WRITE_SWITCH_UNIQUE_SUFFIXES = (
+    "switch_share_latest_shot",
+    "switch_mark_latest_shot_recipe",
+)
 
 
 async def async_setup_entry(
@@ -20,8 +27,18 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 switches."""
+    """Set up MARO Model 1 switches (only when write actions are explicitly enabled)."""
     coordinator = entry.runtime_data
+    if not coordinator.write_actions_enabled:
+        registry = er.async_get(hass)
+        for suffix in _WRITE_SWITCH_UNIQUE_SUFFIXES:
+            entity_id = registry.async_get_entity_id(
+                "switch", DOMAIN, f"{entry.entry_id}_{suffix}"
+            )
+            if entity_id:
+                registry.async_remove(entity_id)
+        return
+
     async_add_entities(
         [
             MaroShareLatestShotSwitch(coordinator),
@@ -72,6 +89,7 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
         await self._async_set_shared(False)
 
     async def _async_set_shared(self, shared: bool) -> None:
+        await async_require_write_access(self.hass, self.coordinator, self._context)
         shot_id = self._current_shot_id()
         if not shot_id:
             raise HomeAssistantError("No latest MARO shot available to share")
@@ -83,7 +101,9 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
         if self.coordinator.data and self.coordinator.data.latest_shot:
             self.coordinator.data.latest_shot["shared"] = shared
             self.coordinator.async_update_listeners()
-        await self.coordinator.async_force_refresh()
+        await self.coordinator.async_force_refresh(
+            include_medium=False, include_slow=False, bypass_cooldown=True
+        )
 
 
 class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
@@ -126,6 +146,7 @@ class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
         await self._async_set_recipe(False)
 
     async def _async_set_recipe(self, mark_as_recipe: bool) -> None:
+        await async_require_write_access(self.hass, self.coordinator, self._context)
         shot_id = self._current_shot_id()
         if not shot_id:
             raise HomeAssistantError("No latest MARO shot available to mark as recipe")
@@ -142,4 +163,6 @@ class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
             if mark_as_recipe:
                 self.coordinator.data.latest_shot["shared"] = True
             self.coordinator.async_update_listeners()
-        await self.coordinator.async_force_refresh()
+        await self.coordinator.async_force_refresh(
+            include_medium=False, include_slow=False, bypass_cooldown=True
+        )

@@ -22,6 +22,7 @@ from custom_components.maro_model_1.const import (
     CONF_CALLBACK_URL,
     CONF_DESCALE_THRESHOLD,
     CONF_EMAIL,
+    CONF_ENABLE_WRITE_ACTIONS,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -44,7 +45,7 @@ async def test_user_config_flow_credentials_success(hass: HomeAssistant) -> None
     """Test primary Email+Password config flow with automatic 24h renewal."""
     menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["credentials", "pkce"]
+    assert menu["menu_options"] == ["pkce", "credentials"]
 
     form = await hass.config_entries.flow.async_configure(
         menu["flow_id"], {"next_step_id": "credentials"}
@@ -237,8 +238,9 @@ async def test_options_flow_with_smart_plug(hass: HomeAssistant) -> None:
     res2 = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_SCAN_INTERVAL: 30,
-            CONF_STATS_SCAN_INTERVAL: 600,
+            CONF_ENABLE_WRITE_ACTIONS: True,
+            CONF_SCAN_INTERVAL: 120,
+            CONF_STATS_SCAN_INTERVAL: 1800,
             CONF_BACKFLUSH_THRESHOLD: 80,
             CONF_DESCALE_THRESHOLD: 400,
             CONF_SMART_PLUG_SWITCH: "switch.maro_plug",
@@ -246,7 +248,9 @@ async def test_options_flow_with_smart_plug(hass: HomeAssistant) -> None:
         },
     )
     assert res2["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options[CONF_SCAN_INTERVAL] == 30
+    assert entry.options[CONF_ENABLE_WRITE_ACTIONS] is True
+    assert entry.options[CONF_SCAN_INTERVAL] == 120
+    assert entry.options[CONF_STATS_SCAN_INTERVAL] == 1800
     assert entry.options[CONF_BACKFLUSH_THRESHOLD] == 80
     assert entry.options[CONF_SMART_PLUG_SWITCH] == "switch.maro_plug"
     assert entry.options[CONF_SMART_PLUG_POWER] == "sensor.maro_plug_power"

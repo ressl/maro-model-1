@@ -3,23 +3,23 @@
     "step": {
       "user": {
         "title": "Connect MARO Model 1 (MARO Home)",
-        "description": "Choose how to sign in to MARO Home. **Email & Password** is recommended because MARO's Microsoft Entra SPA refresh tokens expire after 24 hours — with stored credentials Home Assistant renews the session automatically in the background.",
+        "description": "Choose how to sign in to MARO Home. **Manual Browser Login (PKCE)** stores only OAuth tokens (no password saved in Home Assistant), while **Email & Password** is an optional workaround for Microsoft Entra's 24-hour SPA refresh-token limit (stores your password in Home Assistant's config storage).",
         "menu_options": {
-          "credentials": "Email & Password (recommended — automatic 24h renewal)",
-          "pkce": "Manual Browser Login (PKCE — for 2FA / social login)"
+          "pkce": "Manual Browser Login (PKCE — no password stored, 24h SPA token)",
+          "credentials": "Email & Password (optional — stores password in HA config for 24h renewal)"
         }
       },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Home session expired (Microsoft Entra SPA tokens have a fixed 24-hour limit). Sign in with **Email & Password** so Home Assistant renews automatically from now on, or use Manual Browser Login.",
+        "description": "Your MARO Home session expired (Microsoft Entra SPA tokens have a fixed 24-hour limit). Sign in again via **Manual Browser Login (PKCE)** without storing your password, or optionally use **Email & Password**.",
         "menu_options": {
-          "credentials": "Email & Password (recommended — automatic 24h renewal)",
-          "pkce": "Manual Browser Login (PKCE — for 2FA / social login)"
+          "pkce": "Manual Browser Login (PKCE — no password stored)",
+          "credentials": "Email & Password (optional — stores password in HA config for 24h renewal)"
         }
       },
       "credentials": {
         "title": "MARO Home — Email & Password",
-        "description": "Enter your MARO Home (`home.maro.coffee`) email address and password. Home Assistant signs in over HTTPS using PKCE and automatically renews the 24-hour SPA session in the background.\n\n{error_detail}",
+        "description": "Enter your MARO Home (`home.maro.coffee`) email address and password.\n\n**Security notice:** Home Assistant stores integration configuration in `.storage/core.config_entries` in plaintext (and in unencrypted backups). Only use this option if you want automatic renewal past Microsoft Entra's 24-hour SPA cap and use encrypted backups; otherwise choose Manual Browser Login (PKCE).\n\n{error_detail}",
         "data": {
           "email": "MARO Home email",
           "password": "MARO Home password"
@@ -49,13 +49,14 @@
     "step": {
       "init": {
         "title": "MARO Model 1 Options",
-        "description": "Configure polling intervals, maintenance reminder intervals, and an optional smart plug for your dashboard.",
+        "description": "Configure read-only vs. opt-in admin write mode, server-friendly polling intervals, maintenance reminder intervals, and an optional smart plug (pauses frequent cloud polling when switched off).",
         "data": {
-          "scan_interval": "Shot & machine stats polling interval",
-          "stats_scan_interval": "30-day statistics polling interval",
+          "enable_write_actions": "Allow write actions (HA admins only: share shots, mark recipes, add coffees, edit display name)",
+          "scan_interval": "New-shot check interval (lightweight metadata probe)",
+          "stats_scan_interval": "Machine lifetime stats refresh interval when idle",
           "backflush_threshold": "Backflush reminder interval",
           "descale_threshold": "Descale reminder interval",
-          "smart_plug_switch": "Optional Smart Plug switch (Power On/Off)",
+          "smart_plug_switch": "Optional Smart Plug switch (Power On/Off & idle poll throttling)",
           "smart_plug_power": "Optional Smart Plug power sensor (Watts)"
         }
       }
@@ -189,32 +190,20 @@
   },
   "services": {
     "share_shot": {
-      "name": "Share or unshare shot",
-      "description": "Enable or revoke public sharing on share.maro.coffee for a specific shot."
+      "name": "Share or unshare shot (admin, opt-in)",
+      "description": "Enable or revoke public sharing on share.maro.coffee for a specific shot. Requires write actions enabled and HA admin privileges."
     },
     "mark_as_recipe": {
-      "name": "Mark shot as recipe",
-      "description": "Mark or unmark a shot as a recommended profile/recipe in MARO Home."
-    },
-    "delete_shot": {
-      "name": "Delete shot",
-      "description": "Permanently delete a shot from MARO Home (requires confirm: true)."
+      "name": "Mark shot as recipe (admin, opt-in)",
+      "description": "Mark or unmark a shot as a recommended profile/recipe in MARO Home. Requires write actions enabled and HA admin privileges."
     },
     "create_coffee": {
-      "name": "Create coffee entry",
-      "description": "Add a new coffee entry to the MARO Home catalog."
+      "name": "Create coffee entry (admin, opt-in)",
+      "description": "Add a new coffee entry to the MARO Home catalog. Requires write actions enabled and HA admin privileges."
     },
     "change_display_name": {
-      "name": "Change display name",
-      "description": "Update your MARO Home and Community display name."
-    },
-    "register_machine": {
-      "name": "Register MARO Model 1",
-      "description": "Link a MARO Model 1 espresso machine (8-digit serial number) to your account."
-    },
-    "remove_machine": {
-      "name": "Remove MARO Model 1",
-      "description": "Unlink a MARO Model 1 from your MARO Home account (requires confirm: true)."
+      "name": "Change display name (admin, opt-in)",
+      "description": "Update your MARO Home and Community display name. Requires write actions enabled and HA admin privileges."
     },
     "get_shot_detail": {
       "name": "Get shot details",
