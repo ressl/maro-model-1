@@ -19,6 +19,7 @@ from .local_api import (
     PROFILE_ID_RE,
     MaroLocalApiError,
     MaroLocalBusyError,
+    MaroLocalConnectionError,
     MaroLocalNotFoundError,
 )
 
@@ -178,10 +179,17 @@ def get_coordinator(hass: HomeAssistant, entry_id: str | None = None) -> MaroDat
         "coordinators", {}
     )
     if not coordinators:
-        raise HomeAssistantError("No configured MARO Model 1 integration found")
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="no_integration_configured",
+        )
     if entry_id:
         if entry_id not in coordinators:
-            raise ServiceValidationError(f"Unknown MARO entry_id: {entry_id}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_entry_id",
+                translation_placeholders={"entry_id": entry_id},
+            )
         return coordinators[entry_id]
     return next(iter(coordinators.values()))
 
@@ -190,8 +198,8 @@ def _require_local(coord: MaroDataUpdateCoordinator) -> MaroLocalCoordinator:
     """Ensure the Firmware 2.2+ local REST API is configured on the entry."""
     if not coord.local_enabled or coord.local_coordinator is None:
         raise ServiceValidationError(
-            "MARO Model 1 Local REST API (Firmware 2.2+) is not configured for this entry. "
-            "Use 'Reconfigure' on the integration to add your machine's host and API token."
+            translation_domain=DOMAIN,
+            translation_key="local_not_configured",
         )
     return coord.local_coordinator
 
@@ -200,8 +208,8 @@ def _require_cloud(coord: MaroDataUpdateCoordinator) -> MaroApiClient:
     """Ensure MARO Home Cloud is configured on the entry."""
     if not coord.cloud_enabled or coord.api is None:
         raise ServiceValidationError(
-            "MARO Home Cloud is not configured for this entry. "
-            "Use 'Reconfigure' on the integration to connect your MARO Home account."
+            translation_domain=DOMAIN,
+            translation_key="cloud_not_configured",
         )
     return coord.api
 
@@ -221,9 +229,24 @@ def async_register_services(hass: HomeAssistant) -> None:
         try:
             status = await local.async_preheat()
         except MaroLocalBusyError as err:
-            raise HomeAssistantError(f"MARO Model 1 is busy and cannot preheat: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": local.data.status if local.data else "busy"
+                },
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
+            ) from err
         except MaroLocalApiError as err:
-            raise HomeAssistantError(f"Failed to preheat MARO Model 1: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": local.local_api.host},
+            ) from err
         return {"status": status}
 
     async def handle_sleep(call: ServiceCall) -> ServiceResponse:
@@ -232,9 +255,24 @@ def async_register_services(hass: HomeAssistant) -> None:
         try:
             status = await local.async_sleep()
         except MaroLocalBusyError as err:
-            raise HomeAssistantError(f"MARO Model 1 is busy and cannot sleep: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": local.data.status if local.data else "busy"
+                },
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
+            ) from err
         except MaroLocalApiError as err:
-            raise HomeAssistantError(f"Failed to send MARO Model 1 to sleep: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": local.local_api.host},
+            ) from err
         return {"status": status}
 
     async def handle_select_profile(call: ServiceCall) -> ServiceResponse:
@@ -252,8 +290,9 @@ def async_register_services(hass: HomeAssistant) -> None:
             )
             if matched is None:
                 raise ServiceValidationError(
-                    f"Invalid profile_id '{raw_profile}'. Expected format 'roaster/coffee/profile' "
-                    "(e.g. '0/0/0') or an exact profile option label."
+                    translation_domain=DOMAIN,
+                    translation_key="unknown_profile",
+                    translation_placeholders={"option": raw_profile},
                 )
             profile_id = matched.id
 
@@ -263,15 +302,29 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(str(err)) from err
         except MaroLocalBusyError as err:
             raise HomeAssistantError(
-                f"MARO Model 1 is busy and cannot switch brew profile: {err}"
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": local.data.status if local.data else "busy"
+                },
             ) from err
         except MaroLocalNotFoundError as err:
+            await local.async_refresh_all()
             raise ServiceValidationError(
-                f"MARO Model 1 did not find profile '{profile_id}': {err}"
+                translation_domain=DOMAIN,
+                translation_key="profile_not_found",
+                translation_placeholders={"profile_id": profile_id},
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
             ) from err
         except MaroLocalApiError as err:
             raise HomeAssistantError(
-                f"Failed to select brew profile '{profile_id}': {err}"
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": local.local_api.host},
             ) from err
         return resp.to_dict()
 

@@ -18,7 +18,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import Context, Event, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -33,8 +33,10 @@ from custom_components.maro_model_1.const import (
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
 from custom_components.maro_model_1.local_api import (
+    LocalProfile,
     MaroLocalBusyError,
     MaroLocalConnectionError,
+    MaroLocalNotFoundError,
 )
 
 from .conftest import (
@@ -321,13 +323,126 @@ async def test_hybrid_setup_single_device_dashboard_post_brew_sync_and_sleep(
     await coordinator.async_refresh()
     mock_maro_api.async_get_shots_list.assert_not_awaited()
 
-    # Independent availability: local offline marks local entities unavailable while cloud stays up
-    mock_maro_local_api.async_get_status.side_effect = MaroLocalConnectionError("unplugged")
+    # Graceful offline & transient fault tolerance:
+    # - 1st & 2nd transient connection failures keep last known status (no flapping!)
+    # - 3rd consecutive failure transitions cleanly to `offline` while cloud stays online
+    mock_maro_local_api._state["status_error"] = MaroLocalConnectionError("unplugged")
     await coordinator.local_coordinator.async_refresh()
-    assert hass.states.get("sensor.maro_model_1_machine_status").state == STATE_UNAVAILABLE
-    assert hass.states.get("switch.maro_model_1_power").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
+
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "offline"
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_OFF
+    assert hass.states.get("select.maro_model_1_active_brew_profile").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.maro_model_1_total_shots").state == "124"
     assert hass.states.get("sensor.maro_model_1_last_shot").state == "MARO – Startup Sip"
+
+    # Recovery when machine comes back online: status recovers and profiles re-fetch
+    mock_maro_local_api._state["status_error"] = None
+    mock_maro_local_api._state["status"] = "idle"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "idle"
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_ON
+    assert hass.states.get("select.maro_model_1_active_brew_profile").state != STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_local_startup_when_machine_offline_and_recovery(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock
+) -> None:
+    """Local-only integration starts cleanly in `offline` state when machine is powered off."""
+    mock_maro_local_api._state["status_error"] = MaroLocalConnectionError("powered off")
+    entry = await _setup_integration(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    coordinator = entry.runtime_data
+
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "offline"
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_OFF
+    assert hass.states.get("binary_sensor.maro_model_1_ready").state == STATE_OFF
+    assert hass.states.get("select.maro_model_1_active_brew_profile").state == STATE_UNAVAILABLE
+    mock_maro_local_api.async_get_profiles.assert_not_awaited()
+
+    # Machine boots up -> automatically fetches profiles and transitions out of offline
+    mock_maro_local_api._state["status_error"] = None
+    mock_maro_local_api._state["status"] = "preheated"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "preheated"
+    assert hass.states.get("binary_sensor.maro_model_1_ready").state == STATE_ON
+    mock_maro_local_api.async_get_profiles.assert_awaited()
+    assert hass.states.get("sensor.maro_model_1_active_profile").state == "Espresso"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_cascading_profile_selects_and_404_refresh(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock
+) -> None:
+    """Cascading Roaster -> Coffee -> Brew Profile selects filter locally and handle 404."""
+    profiles = [
+        LocalProfile(id="0/0/0", name="Espresso", coffee="Startup Sip", roaster="MARO", mode="explorer"),
+        LocalProfile(id="0/0/1", name="Espresso", coffee="Startup Sip", roaster="MARO", mode="expert"),
+        LocalProfile(id="0/1/0", name="KARACHO", coffee="MIX MIX", roaster="MARO", mode="expert"),
+        LocalProfile(id="1/0/0", name="Blooming", coffee="Kenya AA", roaster="Nordic", mode="extreme"),
+    ]
+    mock_maro_local_api._state["profiles"] = profiles
+    mock_maro_local_api._state["active"] = "0/0/0"
+    entry = await _setup_integration(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    coordinator = entry.runtime_data
+
+    roaster_sel = hass.states.get("select.maro_model_1_brew_profile_roaster")
+    coffee_sel = hass.states.get("select.maro_model_1_brew_profile_coffee")
+    prof_sel = hass.states.get("select.maro_model_1_brew_profile")
+    assert roaster_sel is not None and roaster_sel.state == "MARO"
+    assert roaster_sel.attributes["options"] == ["MARO", "Nordic"]
+    assert coffee_sel is not None and coffee_sel.state == "Startup Sip"
+    assert coffee_sel.attributes["options"] == ["Startup Sip", "MIX MIX"]
+    assert prof_sel is not None and prof_sel.state == "Espresso (Explorer)"
+    assert prof_sel.attributes["options"] == ["Espresso (Explorer)", "Espresso (Expert)"]
+
+    # Selecting Roaster filters locally without calling POST /api/profiles
+    mock_maro_local_api.async_select_profile.reset_mock()
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.maro_model_1_brew_profile_roaster", "option": "Nordic"},
+        blocking=True,
+    )
+    mock_maro_local_api.async_select_profile.assert_not_awaited()
+    assert hass.states.get("select.maro_model_1_brew_profile_roaster").state == "Nordic"
+    assert hass.states.get("select.maro_model_1_brew_profile_coffee").state == "Kenya AA"
+    assert hass.states.get("select.maro_model_1_brew_profile").attributes["options"] == ["Blooming"]
+
+    # Selecting Brew Profile sends POST /api/profiles
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.maro_model_1_brew_profile", "option": "Blooming"},
+        blocking=True,
+    )
+    mock_maro_local_api.async_select_profile.assert_awaited_once_with("1/0/0")
+    assert hass.states.get("sensor.maro_model_1_active_roaster").state == "Nordic"
+    assert hass.states.get("sensor.maro_model_1_active_profile").state == "Blooming"
+
+    # External profile switch on machine touchscreen auto-syncs all 3 selects
+    mock_maro_local_api._state["active"] = "0/1/0"
+    await coordinator.local_coordinator.async_refresh_all()
+    assert hass.states.get("select.maro_model_1_brew_profile_roaster").state == "MARO"
+    assert hass.states.get("select.maro_model_1_brew_profile_coffee").state == "MIX MIX"
+    assert hass.states.get("select.maro_model_1_brew_profile").state == "KARACHO"
+
+    # HTTP 404 refreshes profile list and raises ServiceValidationError
+    mock_maro_local_api.async_select_profile.side_effect = MaroLocalNotFoundError("deleted", status=404)
+    mock_maro_local_api.async_get_profiles.reset_mock()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": "select.maro_model_1_brew_profile", "option": "KARACHO"},
+            blocking=True,
+        )
+    mock_maro_local_api.async_get_profiles.assert_awaited()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 

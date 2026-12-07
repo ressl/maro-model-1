@@ -10,9 +10,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
 from .auth import MaroAuthError
+from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
 from .entity import MaroBaseEntity, MaroLocalEntity
-from .local_api import MaroLocalApiError, MaroLocalBusyError
+from .local_api import MaroLocalApiError, MaroLocalBusyError, MaroLocalConnectionError
+
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -58,9 +61,24 @@ class MaroPreheatButton(MaroLocalEntity, ButtonEntity):
         try:
             await self.coordinator.async_preheat()
         except MaroLocalBusyError as err:
-            raise HomeAssistantError(f"MARO Model 1 is busy and cannot preheat: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": self.local_data.status if self.local_data else "busy"
+                },
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
+            ) from err
         except MaroLocalApiError as err:
-            raise HomeAssistantError(f"Failed to preheat MARO Model 1: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": self.coordinator.local_api.host},
+            ) from err
 
 
 class MaroSleepButton(MaroLocalEntity, ButtonEntity):
@@ -76,9 +94,24 @@ class MaroSleepButton(MaroLocalEntity, ButtonEntity):
         try:
             await self.coordinator.async_sleep()
         except MaroLocalBusyError as err:
-            raise HomeAssistantError(f"MARO Model 1 is busy and cannot sleep: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": self.local_data.status if self.local_data else "busy"
+                },
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
+            ) from err
         except MaroLocalApiError as err:
-            raise HomeAssistantError(f"Failed to send MARO Model 1 to sleep: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": self.coordinator.local_api.host},
+            ) from err
 
 
 class MaroForceRefreshButton(MaroBaseEntity, ButtonEntity):
@@ -121,7 +154,10 @@ class MaroRefreshClaimsButton(MaroBaseEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         if self.coordinator.auth is None:
-            raise HomeAssistantError("MARO Home Cloud is not connected")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="cloud_not_configured",
+            )
         try:
             await self.coordinator.auth.async_get_valid_access_token(force_refresh=True)
         except MaroAuthError as err:

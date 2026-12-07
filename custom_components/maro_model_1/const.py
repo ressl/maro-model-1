@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "2.0.1"
+INTEGRATION_VERSION = "2.1.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -29,6 +29,7 @@ HOME_BASE_URL = "https://home.maro.coffee"
 CONF_LOCAL_HOST = "local_host"
 CONF_LOCAL_API_TOKEN = "local_api_token"
 CONF_LOCAL_VERIFY_SSL = "local_verify_ssl"
+CONF_LOCAL_CERTIFICATE = "local_certificate"
 CONF_ADD_CLOUD = "add_cloud"
 
 # Config entry keys — MARO Home Cloud (Optional)
@@ -64,6 +65,9 @@ DEFAULT_LOCAL_SCAN_INTERVAL = 10  # seconds
 MAX_LOCAL_SCAN_INTERVAL = 300  # seconds
 LOCAL_PROFILES_REFRESH_INTERVAL = 60  # seconds between background /api/profiles refreshes
 LOCAL_REQUEST_TIMEOUT_SECONDS = 8
+LOCAL_TOLERATED_FAILURES = 3  # consecutive failed polls tolerated before marking offline/unavailable
+LOCAL_OFFLINE_AFTER_SECONDS = 120  # seconds unreachable before transitioning status to offline
+LOCAL_CERTIFICATE_WARNING_DAYS = 30  # days before TLS cert expiry to raise a HA Repair warning
 LOCAL_SLEEP_CLOUD_GRACE_SECONDS = 180  # grace period after sleeping before cloud poll throttles
 POST_BREW_CLOUD_SYNC_DELAYS: tuple[int, ...] = (8, 22)  # seconds after brewing ends to check cloud
 
@@ -113,9 +117,10 @@ LOCAL_MACHINE_STATUSES: tuple[str, ...] = (
     "panic",
     "shutting_down",
     "service",
+    "offline",
 )
 LOCAL_PROFILE_MODES: tuple[str, ...] = ("explorer", "expert", "extreme")
-LOCAL_ASLEEP_STATUSES: frozenset[str] = frozenset({"sleeping", "shutting_down"})
+LOCAL_ASLEEP_STATUSES: frozenset[str] = frozenset({"sleeping", "shutting_down", "offline"})
 LOCAL_READY_STATUSES: frozenset[str] = frozenset({"idle", "preheated"})
 LOCAL_BREWING_STATUSES: frozenset[str] = frozenset({"brewing", "circulating"})
 LOCAL_CONTROLLABLE_STATUSES: frozenset[str] = frozenset(

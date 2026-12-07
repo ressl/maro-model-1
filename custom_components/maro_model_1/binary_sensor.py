@@ -18,6 +18,8 @@ from . import MaroConfigEntry
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
 from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class MaroLocalBinarySensorDescription(BinarySensorEntityDescription):

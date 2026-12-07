@@ -11,6 +11,8 @@ from . import MaroConfigEntry
 from .coordinator import MaroDataUpdateCoordinator
 from .entity import MaroBaseEntity
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

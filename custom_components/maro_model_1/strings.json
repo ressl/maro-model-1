@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Connect MARO Model 1",
@@ -12,13 +13,16 @@
       },
       "local": {
         "title": "MARO Model 1 — Local REST API (Firmware 2.2+)",
-        "description": "Find your machine's IP address / hostname and API token directly on the Model 1 screen under **Settings → System → API Token**.\n\nMARO serves its local REST API over HTTPS (port 443) with a self-signed certificate (`MARO Root CA`), so SSL verification is disabled by default.\n\n{error_detail}",
+        "description": "Find your machine's IP address / hostname and API token directly on the Model 1 screen under **Settings → System → API Token**.\n\nThe connection is encrypted with **TLS 1.3 certificate pinning** (the built-in MARO Firmware 2.2 certificate is verified automatically; updated certificates prompt for confirmation). When updating an existing connection, leave the API token blank to keep the saved token.\n\n{error_detail}",
         "data": {
           "local_host": "Machine IP address or hostname (e.g. 192.168.1.50)",
           "local_api_token": "API Token (Settings → System → API Token)",
-          "local_verify_ssl": "Verify TLS certificate (only if MARO Root CA is trusted)",
           "add_cloud": "Also connect MARO Home Cloud (shots, 10 Hz curves, maintenance & energy stats)"
         }
+      },
+      "trust_certificate": {
+        "title": "Verify MARO Model 1 TLS Certificate",
+        "description": "The machine at **{host}** presented a TLS certificate that is not yet in the built-in MARO list (for example after a firmware update). Confirm the certificate details below to pin and trust it:\n\n- **Subject:** `{subject}`\n- **Issuer:** `{issuer}`\n- **Valid:** `{not_before}` to `{not_after}`\n- **SHA-256 Fingerprint:** `{fingerprint}`\n\n{error_detail}"
       },
       "cloud_menu": {
         "title": "Connect MARO Home Cloud (Optional)",
@@ -73,6 +77,7 @@
     },
     "error": {
       "cannot_connect": "Could not reach the MARO Model 1 local REST API over HTTPS (port 443). Make sure the machine is powered on and running Firmware 2.2+. See details above.",
+      "invalid_certificate": "The MARO Model 1 presented an invalid or expired TLS certificate. See details above.",
       "invalid_host": "Invalid IP address or hostname. Enter e.g. 192.168.1.50 or your machine's hostname.",
       "invalid_token": "The MARO Model 1 rejected the API token (HTTP 401). Check Settings → System → API Token on your machine.",
       "invalid_credentials": "Invalid email or password (or account rejected by MARO Home). See details above.",
@@ -126,7 +131,8 @@
           "preheated": "Preheated",
           "panic": "Fault",
           "shutting_down": "Shutting down",
-          "service": "Service mode"
+          "service": "Service mode",
+          "offline": "Offline"
         }
       },
       "active_profile": { "name": "Active profile" },
@@ -266,6 +272,9 @@
     },
     "select": {
       "active_brew_profile": { "name": "Active brew profile" },
+      "profile_roaster": { "name": "Brew profile roaster" },
+      "profile_coffee": { "name": "Brew profile coffee" },
+      "profile_name": { "name": "Brew profile" },
       "inspected_shot": { "name": "Inspected shot" }
     },
     "update": {
@@ -328,6 +337,60 @@
     "search_coffees": {
       "name": "Search coffees (cloud)",
       "description": "Query the MARO Home coffee database."
+    }
+  },
+  "exceptions": {
+    "invalid_local_token": {
+      "message": "The MARO Model 1 at {host} rejected the local API token. Re-authenticate with the current token from Settings → System → API Token."
+    },
+    "certificate_mismatch": {
+      "message": "The TLS certificate presented by the MARO Model 1 at {host} no longer matches the pinned certificate. Re-authenticate to verify and trust the new certificate."
+    },
+    "local_communication_error": {
+      "message": "Error communicating with the MARO Model 1 local REST API at {host}."
+    },
+    "machine_offline": {
+      "message": "The MARO Model 1 is currently offline and cannot be reached on the local network."
+    },
+    "machine_busy": {
+      "message": "The MARO Model 1 is currently busy ({status}) and cannot perform this action right now."
+    },
+    "profile_not_found": {
+      "message": "Brew profile '{profile_id}' was not found on the MARO Model 1. The local profile list has been refreshed."
+    },
+    "unknown_profile": {
+      "message": "Unknown MARO Model 1 brew profile option: {option}."
+    },
+    "profiles_unavailable": {
+      "message": "The MARO Model 1 local profile list is not available yet."
+    },
+    "local_not_configured": {
+      "message": "MARO Model 1 Local REST API (Firmware 2.2+) is not configured for this entry. Use Reconfigure on the integration to add your machine host and API token."
+    },
+    "cloud_not_configured": {
+      "message": "MARO Home Cloud is not configured for this entry. Use Reconfigure on the integration to connect your MARO Home account."
+    },
+    "read_only_mode": {
+      "message": "MARO Model 1 is in read-only mode. Enable 'Allow cloud write actions (HA admins only)' in integration options to perform this action."
+    },
+    "empty_display_name": {
+      "message": "The MARO display name cannot be empty."
+    },
+    "no_integration_configured": {
+      "message": "No configured MARO Model 1 integration was found."
+    },
+    "unknown_entry_id": {
+      "message": "Unknown MARO Model 1 config entry ID: {entry_id}."
+    }
+  },
+  "issues": {
+    "certificate_expiring": {
+      "title": "MARO Model 1 TLS certificate expiring soon",
+      "description": "The pinned TLS certificate for **{name}** expires on **{date}**. After updating your machine's firmware or certificate, open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to trust the new certificate."
+    },
+    "certificate_expired": {
+      "title": "MARO Model 1 TLS certificate expired",
+      "description": "The pinned TLS certificate for **{name}** expired on **{date}**. Open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to inspect and trust the updated certificate."
     }
   }
 }

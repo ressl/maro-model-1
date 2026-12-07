@@ -289,13 +289,20 @@ def make_hybrid_config_entry_data() -> dict[str, Any]:
 @pytest.fixture
 def mock_maro_local_api() -> MagicMock:
     """Create a fully mocked MaroLocalApiClient returning live-verified Firmware 2.2 payloads."""
-    state = {"status": "idle", "active": "0/0/0"}
+    state: dict[str, Any] = {
+        "status": "idle",
+        "active": "0/0/0",
+        "profiles": list(SAMPLE_LOCAL_PROFILES_LIST),
+        "status_error": None,
+    }
     api = MagicMock()
     api.host = SAMPLE_LOCAL_HOST
     api.base_url = f"https://{SAMPLE_LOCAL_HOST}"
     api.verify_ssl = False
 
     async def _get_status() -> str:
+        if state["status_error"] is not None:
+            raise state["status_error"]
         return state["status"]
 
     async def _send_action(action: str) -> str:
@@ -305,14 +312,14 @@ def mock_maro_local_api() -> MagicMock:
     async def _get_profiles() -> LocalProfilesResponse:
         return LocalProfilesResponse(
             active=state["active"],
-            profiles=list(SAMPLE_LOCAL_PROFILES_LIST),
+            profiles=list(state["profiles"]),
         )
 
     async def _select_profile(profile_id: str) -> LocalProfilesResponse:
         state["active"] = profile_id
         return LocalProfilesResponse(
             active=profile_id,
-            profiles=list(SAMPLE_LOCAL_PROFILES_LIST),
+            profiles=list(state["profiles"]),
         )
 
     api._state = state

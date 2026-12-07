@@ -68,10 +68,19 @@ views:
             name: Standby (Schlafen)
             color: indigo
           - type: entities
-            title: Aktives Brühprofil
+            title: Profil-Browser (Röster → Kaffee → Profil)
+            entities:
+              - entity: select.maro_model_1_brew_profile_roaster
+                name: 1. Röster
+              - entity: select.maro_model_1_brew_profile_coffee
+                name: 2. Kaffee
+              - entity: select.maro_model_1_brew_profile
+                name: 3. Brühprofil aktivieren
+          - type: entities
+            title: Aktives Brühprofil (Direktwahl & Status)
             entities:
               - entity: select.maro_model_1_active_brew_profile
-                name: Brühprofil wechseln
+                name: Alle Profile (Direktwahl)
               - entity: sensor.maro_model_1_active_roaster
                 name: Röster
               - entity: sensor.maro_model_1_active_coffee

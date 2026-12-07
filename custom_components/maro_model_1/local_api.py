@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import re
+import ssl
 from typing import Any
 from urllib.parse import urlparse
 
@@ -24,6 +25,7 @@ from .const import (
     LOCAL_ACTIONS,
     LOCAL_REQUEST_TIMEOUT_SECONDS,
 )
+from .tls import MARO_CERT_HOSTNAME
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +58,10 @@ class MaroLocalBusyError(MaroLocalApiError):
 
 class MaroLocalConnectionError(MaroLocalApiError):
     """Raised on LAN network, DNS, TLS, or timeout errors."""
+
+
+class MaroLocalCertificateError(MaroLocalConnectionError):
+    """Raised when the machine's TLS certificate does not match the pinned certificate."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +183,8 @@ class MaroLocalApiClient:
         api_token: str,
         *,
         verify_ssl: bool = False,
+        ssl_context: ssl.SSLContext | None = None,
+        server_hostname: str | None = MARO_CERT_HOSTNAME,
         timeout_seconds: float = LOCAL_REQUEST_TIMEOUT_SECONDS,
     ) -> None:
         """Initialize the local REST API client."""
@@ -184,7 +192,9 @@ class MaroLocalApiClient:
         self._host = normalize_local_host(host)
         self._base_url = f"https://{self._host}"
         self._api_token = api_token.strip()
-        self._verify_ssl = verify_ssl
+        self._verify_ssl = verify_ssl or ssl_context is not None
+        self._ssl_context = ssl_context
+        self._server_hostname = server_hostname
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
 
     @property
@@ -216,15 +226,22 @@ class MaroLocalApiClient:
             "Accept": "application/json",
             "User-Agent": f"HomeAssistant-MaroModel1/{INTEGRATION_VERSION}",
         }
-        ssl_param: bool | None = None if self._verify_ssl else False
+        request_kwargs: dict[str, Any] = {
+            "json": json_data,
+            "headers": headers,
+            "timeout": self._timeout,
+        }
+        if self._ssl_context is not None:
+            request_kwargs["ssl"] = self._ssl_context
+            if self._server_hostname:
+                request_kwargs["server_hostname"] = self._server_hostname
+        else:
+            request_kwargs["ssl"] = None if self._verify_ssl else False
         try:
             async with self._session.request(
                 method,
                 url,
-                json=json_data,
-                headers=headers,
-                ssl=ssl_param,
-                timeout=self._timeout,
+                **request_kwargs,
             ) as resp:
                 if resp.status == 401:
                     raise MaroLocalAuthError(
@@ -274,6 +291,10 @@ class MaroLocalApiClient:
                     )
                 return payload
 
+        except (aiohttp.ClientSSLError, ssl.SSLError) as err:
+            raise MaroLocalCertificateError(
+                f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: {err}"
+            ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise MaroLocalConnectionError(
                 f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"

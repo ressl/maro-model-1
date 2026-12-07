@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 from pathlib import Path
+import ssl
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
@@ -11,9 +13,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .api import MaroApiClient
 from .auth import MaroAuthClient, TokenData, extract_account_claims
@@ -26,6 +29,7 @@ from .const import (
     CONF_EXPIRES_AT,
     CONF_ID_TOKEN,
     CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
     CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
@@ -34,10 +38,12 @@ from .const import (
     DOMAIN,
     FRONTEND_CARD_URL,
     FRONTEND_URL_BASE,
+    LOCAL_CERTIFICATE_WARNING_DAYS,
 )
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
 from .local_api import MaroLocalApiClient
 from .services import async_register_services, async_unregister_services
+from .tls import MaroCertificateError, create_ssl_context, parse_certificate_info
 from .websocket_api import async_register_websocket_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,13 +113,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
 
     local_coordinator: MaroLocalCoordinator | None = None
     if has_local:
+        pinned_cert = str(entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
         verify_ssl = bool(entry.data.get(CONF_LOCAL_VERIFY_SSL, False))
-        local_session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+        ssl_context: ssl.SSLContext | None = None
+        if pinned_cert:
+            try:
+                ssl_context = await hass.async_add_executor_job(create_ssl_context, pinned_cert)
+                async_check_certificate_repair(hass, entry)
+            except (MaroCertificateError, ssl.SSLError, ValueError) as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="certificate_mismatch",
+                    translation_placeholders={"host": local_host},
+                ) from err
+            local_session = async_get_clientsession(hass)
+            verify_ssl = True
+        else:
+            ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+            local_session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+
         local_api = MaroLocalApiClient(
             session=local_session,
             host=local_host,
             api_token=local_token,
             verify_ssl=verify_ssl,
+            ssl_context=ssl_context,
         )
         local_coordinator = MaroLocalCoordinator(hass, entry, local_api)
 
@@ -195,6 +219,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
     return True
 
 
+def _certificate_issue_id(entry: ConfigEntry) -> str:
+    """Return the Repair issue ID for a config entry's pinned local TLS certificate."""
+    return f"certificate_expiring_{entry.entry_id}"
+
+
+def async_check_certificate_repair(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Create or clear a Home Assistant Repair issue when a pinned MARO TLS cert expires soon."""
+    issue_id = _certificate_issue_id(entry)
+    pinned_cert = str(entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
+    if not pinned_cert:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    try:
+        info = parse_certificate_info(pinned_cert)
+    except MaroCertificateError:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    remaining = info.not_after - dt_util.utcnow()
+    if remaining > timedelta(days=LOCAL_CERTIFICATE_WARNING_DAYS):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    expired = remaining <= timedelta()
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR if expired else ir.IssueSeverity.WARNING,
+        translation_key="certificate_expired" if expired else "certificate_expiring",
+        translation_placeholders={
+            "name": entry.title,
+            "date": info.not_after.date().isoformat(),
+        },
+    )
+
+
 async def _async_update_listener(hass: HomeAssistant, entry: MaroConfigEntry) -> None:
     """Reload entry when options change."""
     await hass.config_entries.async_reload(entry.entry_id)
@@ -207,6 +270,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> boo
         coordinator.cancel_pending_tasks()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
+        ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
         coordinators: dict[str, MaroDataUpdateCoordinator] = hass.data.get(DOMAIN, {}).get(
             "coordinators", {}
         )

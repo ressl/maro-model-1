@@ -16,6 +16,8 @@ from .const import HOME_BASE_URL
 from .coordinator import MaroDataUpdateCoordinator
 from .entity import MaroMachineEntity
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

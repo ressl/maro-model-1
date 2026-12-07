@@ -5,9 +5,10 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.maro_model_1.auth import (
@@ -25,9 +26,9 @@ from custom_components.maro_model_1.const import (
     CONF_EMAIL,
     CONF_ENABLE_WRITE_ACTIONS,
     CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
     CONF_LOCAL_SCAN_INTERVAL,
-    CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -40,6 +41,7 @@ from custom_components.maro_model_1.local_api import (
     MaroLocalAuthError,
     MaroLocalConnectionError,
 )
+from custom_components.maro_model_1.tls import KNOWN_MARO_CERTIFICATES
 
 from .conftest import (
     SAMPLE_ACCESS_TOKEN,
@@ -75,9 +77,15 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
     assert err_host["errors"] == {"base": "invalid_host"}
 
     # Invalid Bearer token (401)
-    with patch(
-        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
-        new=AsyncMock(side_effect=MaroLocalAuthError("401", status=401)),
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(side_effect=MaroLocalAuthError("401", status=401)),
+        ),
     ):
         err_tok = await hass.config_entries.flow.async_configure(
             form["flow_id"],
@@ -85,10 +93,10 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
         )
     assert err_tok["errors"] == {"base": "invalid_token"}
 
-    # Cannot connect
+    # Cannot connect (during TLS handshake)
     with patch(
-        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
-        new=AsyncMock(side_effect=MaroLocalConnectionError("timeout")),
+        "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+        new=AsyncMock(side_effect=TimeoutError("timeout")),
     ):
         err_conn = await hass.config_entries.flow.async_configure(
             form["flow_id"],
@@ -96,8 +104,29 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
         )
     assert err_conn["errors"] == {"base": "cannot_connect"}
 
-    # Success (Local-only)
+    # Cannot connect (during API probe after cert fetch)
     with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(side_effect=MaroLocalConnectionError("refused")),
+        ),
+    ):
+        err_conn2 = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST, CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN},
+        )
+    assert err_conn2["errors"] == {"base": "cannot_connect"}
+
+    # Success (Local-only with auto-pinned known MARO certificate)
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
         patch(
             "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
             new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
@@ -112,7 +141,6 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
             {
                 CONF_LOCAL_HOST: f"https://{SAMPLE_LOCAL_HOST}/",
                 CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
-                CONF_LOCAL_VERIFY_SSL: False,
                 CONF_ADD_CLOUD: False,
             },
         )
@@ -120,6 +148,7 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
     assert res["title"] == f"MARO Model 1 ({SAMPLE_LOCAL_HOST})"
     assert res["data"][CONF_LOCAL_HOST] == SAMPLE_LOCAL_HOST
     assert res["data"][CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
+    assert res["data"][CONF_LOCAL_CERTIFICATE] == KNOWN_MARO_CERTIFICATES[0]
     assert CONF_EMAIL not in res["data"]
 
 
@@ -130,9 +159,15 @@ async def test_user_config_flow_local_plus_cloud_hybrid(hass: HomeAssistant) -> 
         menu["flow_id"], {"next_step_id": "local"}
     )
 
-    with patch(
-        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
-        new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
     ):
         cloud_menu = await hass.config_entries.flow.async_configure(
             form["flow_id"],
@@ -333,6 +368,10 @@ async def test_reconfigure_cloud_to_hybrid_and_disconnect(hass: HomeAssistant) -
     )
     with (
         patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
             "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
             new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
         ),
@@ -388,6 +427,10 @@ async def test_reauth_local_only_updates_token(hass: HomeAssistant) -> None:
     assert form["step_id"] == "local"
 
     with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
         patch(
             "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
             new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
@@ -549,3 +592,107 @@ async def test_options_flow_local_only_and_hybrid(hass: HomeAssistant) -> None:
     )
     assert res_h["type"] is FlowResultType.CREATE_ENTRY
     assert hybrid_entry.options[CONF_LOCAL_SCAN_INTERVAL] == 4
+
+
+async def test_reconfigure_local_keeps_existing_token_when_left_blank(hass: HomeAssistant) -> None:
+    """Updating only the IP/host during Reconfigure preserves the existing API token."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"local_{SAMPLE_LOCAL_HOST}",
+        data=make_local_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    local_form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "local"}
+    )
+
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        res = await hass.config_entries.flow.async_configure(
+            local_form["flow_id"],
+            {CONF_LOCAL_HOST: "192.168.1.99"},
+        )
+    assert res["type"] is FlowResultType.ABORT
+    assert res["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_LOCAL_HOST] == "192.168.1.99"
+    assert entry.data[CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
+    assert entry.data[CONF_LOCAL_CERTIFICATE] == KNOWN_MARO_CERTIFICATES[0]
+
+
+async def test_dhcp_discovery_prefills_host_and_deduplicates(hass: HomeAssistant) -> None:
+    """DHCP discovery (`mm1-*`) pre-fills host, creates entry, and avoids duplicates."""
+    discovery = DhcpServiceInfo(
+        ip="192.168.1.77",
+        hostname="MM1-EG-3-0574",
+        macaddress="aabbccddeeff",
+    )
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=discovery,
+    )
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == "local"
+
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch(
+            "custom_components.maro_model_1.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        created = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_LOCAL_HOST: "192.168.1.77",
+                CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+            },
+        )
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["title"] == "MARO Model 1 (MM1-EG-3-0574)"
+    assert created["data"][CONF_LOCAL_HOST] == "192.168.1.77"
+
+    # Re-discovering same IP/hostname aborts as already_configured
+    dup = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=discovery,
+    )
+    assert dup["type"] is FlowResultType.ABORT
+    assert dup["reason"] == "already_configured"
+
+    # Same MAC with new IP updates existing entry host cleanly
+    moved = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.1.88",
+            hostname="MM1-EG-3-0574-NEW",
+            macaddress="aabbccddeeff",
+        ),
+    )
+    assert moved["type"] is FlowResultType.ABORT
+    assert moved["reason"] == "already_configured"
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.data[CONF_LOCAL_HOST] == "192.168.1.88"

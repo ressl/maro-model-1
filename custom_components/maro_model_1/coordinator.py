@@ -52,9 +52,11 @@ from .const import (
     LOCAL_BREWING_STATUSES,
     LOCAL_BUSY_STATUSES,
     LOCAL_CONTROLLABLE_STATUSES,
+    LOCAL_OFFLINE_AFTER_SECONDS,
     LOCAL_PROFILES_REFRESH_INTERVAL,
     LOCAL_READY_STATUSES,
     LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
+    LOCAL_TOLERATED_FAILURES,
     MANUAL_REFRESH_COOLDOWN_SECONDS,
     MAX_LOCAL_SCAN_INTERVAL,
     MIN_LOCAL_SCAN_INTERVAL,
@@ -74,6 +76,8 @@ from .local_api import (
     MaroLocalApiClient,
     MaroLocalApiError,
     MaroLocalAuthError,
+    MaroLocalCertificateError,
+    MaroLocalConnectionError,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,8 +104,13 @@ class MaroLocalData:
         return self.profiles_response.active_profile
 
     @property
+    def is_offline(self) -> bool:
+        """Return True when the machine is switched off / unreachable on the LAN."""
+        return self.status == "offline"
+
+    @property
     def is_awake(self) -> bool:
-        """Return True when machine is not asleep/shutting down."""
+        """Return True when machine is not asleep/shutting down/offline."""
         return self.status not in LOCAL_ASLEEP_STATUSES
 
     @property
@@ -147,12 +156,20 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             config_entry=config_entry,
             name=f"{DOMAIN}_{config_entry.entry_id}_local",
             update_interval=timedelta(seconds=scan_interval),
+            always_update=False,
         )
         self.local_api = local_api
         self._last_profiles_mono: float = float("-inf")
         self._last_status: str | None = None
         self._force_profiles_next: bool = False
         self._on_brew_finished: Callable[[], None] | None = None
+        self._consecutive_failures: int = 0
+        self._unreachable_since: float | None = None
+
+    @property
+    def consecutive_failures(self) -> int:
+        """Return consecutive transient/unreachable poll failures (for diagnostics)."""
+        return self._consecutive_failures
 
     def set_on_brew_finished(self, callback: Callable[[], None] | None) -> None:
         """Register a callback fired whenever status transitions out of `brewing`."""
@@ -196,12 +213,81 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             status = await self.local_api.async_get_status()
         except MaroLocalAuthError as err:
             raise ConfigEntryAuthFailed(
-                f"MARO Model 1 local API token rejected ({self.local_api.host}): {err}"
+                translation_domain=DOMAIN,
+                translation_key="invalid_local_token",
+                translation_placeholders={"host": self.local_api.host},
             ) from err
+        except MaroLocalCertificateError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="certificate_mismatch",
+                translation_placeholders={"host": self.local_api.host},
+            ) from err
+        except MaroLocalConnectionError as err:
+            self._consecutive_failures += 1
+            if self._unreachable_since is None:
+                self._unreachable_since = now_mono
+
+            # Startup while machine is hard-powered-off (main switch / smart plug):
+            # cleanly start in `offline` state instead of failing HA integration setup.
+            if prev is None:
+                _LOGGER.info(
+                    "MARO Model 1 (%s) is unreachable at startup; starting in offline state",
+                    self.local_api.host,
+                )
+                self._last_status = "offline"
+                return MaroLocalData(status="offline", last_status_change=now_dt)
+
+            if prev.status == "offline":
+                return prev
+
+            elapsed_unreachable = now_mono - self._unreachable_since
+            if (
+                self._consecutive_failures < LOCAL_TOLERATED_FAILURES
+                and elapsed_unreachable < LOCAL_OFFLINE_AFTER_SECONDS
+            ):
+                _LOGGER.debug(
+                    "Transient connection failure #%d polling MARO Model 1 (%s): %s",
+                    self._consecutive_failures,
+                    self.local_api.host,
+                    err,
+                )
+                return prev
+
+            prev_status = self._last_status
+            self._last_status = "offline"
+            _LOGGER.info(
+                "MARO Model 1 (%s) unreachable after %d polls; marking offline",
+                self.local_api.host,
+                self._consecutive_failures,
+            )
+            offline_data = MaroLocalData(
+                status="offline",
+                active_profile_id=prev.active_profile_id,
+                profiles=list(prev.profiles),
+                last_status_change=now_dt,
+                last_profiles_update=prev.last_profiles_update,
+            )
+            self._handle_status_transition(prev_status, "offline", prev.active_profile_id)
+            return offline_data
         except MaroLocalApiError as err:
+            self._consecutive_failures += 1
+            if prev is not None and self._consecutive_failures < LOCAL_TOLERATED_FAILURES:
+                _LOGGER.debug(
+                    "Transient API error #%d polling MARO Model 1 (%s): %s",
+                    self._consecutive_failures,
+                    self.local_api.host,
+                    err,
+                )
+                return prev
             raise UpdateFailed(
-                f"Error communicating with MARO Model 1 local API ({self.local_api.host}): {err}"
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": self.local_api.host},
             ) from err
+
+        self._consecutive_failures = 0
+        self._unreachable_since = None
 
         prev_status = self._last_status
         status_changed = prev_status is not None and status != prev_status
@@ -218,6 +304,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
         need_profiles = (
             prev is None
+            or prev_status == "offline"
+            or not profiles
             or self._force_profiles_next
             or (now_mono - self._last_profiles_mono) >= LOCAL_PROFILES_REFRESH_INTERVAL
             or (status_changed and status in {"idle", "preheated"})
@@ -233,12 +321,22 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 self._last_profiles_mono = now_mono
             except MaroLocalAuthError as err:
                 raise ConfigEntryAuthFailed(
-                    f"MARO Model 1 local API token rejected ({self.local_api.host}): {err}"
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_local_token",
+                    translation_placeholders={"host": self.local_api.host},
+                ) from err
+            except MaroLocalCertificateError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="certificate_mismatch",
+                    translation_placeholders={"host": self.local_api.host},
                 ) from err
             except MaroLocalApiError as err:
                 if prev is None:
                     raise UpdateFailed(
-                        f"Error fetching MARO Model 1 local profiles ({self.local_api.host}): {err}"
+                        translation_domain=DOMAIN,
+                        translation_key="local_communication_error",
+                        translation_placeholders={"host": self.local_api.host},
                     ) from err
                 _LOGGER.debug(
                     "Transient error refreshing MARO local profiles (keeping cached list): %s",
@@ -259,6 +357,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     async def async_send_action(self, action: str) -> str:
         """Send `preheat` or `sleep` to POST /api/action and update coordinator state immediately."""
         new_status = await self.local_api.async_send_action(action)
+        self._consecutive_failures = 0
+        self._unreachable_since = None
         prev = self.data
         prev_status = self._last_status
         status_changed = prev_status is not None and new_status != prev_status
@@ -292,6 +392,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
         """Select a brew profile via POST /api/profiles and update coordinator state immediately."""
         profiles_resp = await self.local_api.async_select_profile(profile_id)
+        self._consecutive_failures = 0
+        self._unreachable_since = None
         prev = self.data
         now_dt = dt_util.utcnow()
         self._last_profiles_mono = time.monotonic()
@@ -368,6 +470,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             config_entry=config_entry,
             name=f"{DOMAIN}_{config_entry.entry_id}",
             update_interval=timedelta(seconds=scan_interval) if self.cloud_enabled else None,
+            always_update=False,
         )
         self.auth = auth
         self.api = api

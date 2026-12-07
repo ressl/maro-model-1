@@ -1,0 +1,128 @@
+{
+  "entity": {
+    "sensor": {
+      "machine_status": {
+        "default": "mdi:coffee-maker",
+        "state": {
+          "sleeping": "mdi:power-sleep",
+          "starting": "mdi:power-cycle",
+          "idle": "mdi:coffee-maker",
+          "circulating": "mdi:thermometer-chevron-up",
+          "brewing": "mdi:coffee",
+          "cleaning": "mdi:shimmer",
+          "hotwater": "mdi:kettle-steam",
+          "steaming": "mdi:weather-fog",
+          "cooling": "mdi:snowflake-thermometer",
+          "flushing": "mdi:water-sync",
+          "water_empty": "mdi:water-alert-outline",
+          "water_full": "mdi:water-check-outline",
+          "preheating": "mdi:fire",
+          "preheated": "mdi:coffee-maker-check",
+          "panic": "mdi:alert-octagon",
+          "shutting_down": "mdi:power-standby",
+          "service": "mdi:wrench",
+          "offline": "mdi:power-plug-off-outline"
+        }
+      },
+      "active_profile": {
+        "default": "mdi:coffee-maker-outline"
+      },
+      "active_coffee": {
+        "default": "mdi:seed"
+      },
+      "active_roaster": {
+        "default": "mdi:store"
+      },
+      "active_mode": {
+        "default": "mdi:speedometer"
+      }
+    },
+    "binary_sensor": {
+      "water_tank_empty": {
+        "default": "mdi:water-alert-outline"
+      },
+      "machine_fault": {
+        "default": "mdi:alert-octagon"
+      },
+      "brewing": {
+        "default": "mdi:coffee"
+      },
+      "ready": {
+        "default": "mdi:check-circle-outline"
+      },
+      "backflush_due": {
+        "default": "mdi:shimmer"
+      },
+      "descale_due": {
+        "default": "mdi:water-alert"
+      },
+      "last_shot_channeling": {
+        "default": "mdi:alert-decagram-outline"
+      },
+      "last_shot_shared": {
+        "default": "mdi:share-variant"
+      },
+      "last_shot_recipe": {
+        "default": "mdi:book-open-variant"
+      }
+    },
+    "switch": {
+      "machine_power": {
+        "default": "mdi:power"
+      },
+      "share_latest_shot": {
+        "default": "mdi:share-variant"
+      },
+      "mark_latest_shot_recipe": {
+        "default": "mdi:book-open-variant"
+      }
+    },
+    "button": {
+      "preheat": {
+        "default": "mdi:fire"
+      },
+      "sleep": {
+        "default": "mdi:power-sleep"
+      },
+      "force_refresh": {
+        "default": "mdi:refresh"
+      },
+      "full_sync": {
+        "default": "mdi:cloud-sync"
+      },
+      "refresh_claims": {
+        "default": "mdi:account-sync"
+      }
+    },
+    "select": {
+      "active_brew_profile": {
+        "default": "mdi:coffee-maker-check"
+      },
+      "profile_roaster": {
+        "default": "mdi:store"
+      },
+      "profile_coffee": {
+        "default": "mdi:seed-outline"
+      },
+      "profile_name": {
+        "default": "mdi:coffee-outline"
+      },
+      "inspected_shot": {
+        "default": "mdi:playlist-play"
+      }
+    },
+    "number": {
+      "backflush_interval": {
+        "default": "mdi:shimmer"
+      },
+      "descale_interval": {
+        "default": "mdi:water-alert"
+      }
+    },
+    "text": {
+      "display_name": {
+        "default": "mdi:account-edit"
+      }
+    }
+  }
+}

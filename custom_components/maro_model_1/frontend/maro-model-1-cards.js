@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.0.1";
+  const VERSION = "2.1.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -95,6 +95,7 @@
         panic: "Störung",
         shutting_down: "Fährt herunter",
         service: "Servicemodus",
+        offline: "Offline",
       },
       tab_library: "Bezugsdatenbank",
       tab_profiles: "Profilsuche",
@@ -202,6 +203,7 @@
         panic: "Fault",
         shutting_down: "Shutting down",
         service: "Service mode",
+        offline: "Offline",
       },
       tab_library: "Shot Library",
       tab_profiles: "Profile Search",
@@ -495,6 +497,7 @@
       font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
     }
     ha-card {
+      display: block;
       background: var(--maro-surface);
       border-radius: var(--ha-card-border-radius, 16px);
       border: 1px solid var(--maro-border);
@@ -755,6 +758,14 @@
   // CARD 1: custom:maro-shot-card — 10 Hz Interactive Shotviewer & Comparator
   // ===========================================================================
   class MaroShotCard extends MaroBaseCard {
+    static getConfigElement() {
+      return document.createElement("maro-shot-card-editor");
+    }
+
+    static getStubConfig() {
+      return {};
+    }
+
     constructor() {
       super();
       this._shot = null;
@@ -1443,11 +1454,27 @@
   // CARD 2: custom:maro-stats-card — 7/30/90d Consumption & Bean Rankings
   // ===========================================================================
   class MaroStatsCard extends MaroBaseCard {
+    static getConfigElement() {
+      return document.createElement("maro-stats-card-editor");
+    }
+
+    static getStubConfig() {
+      return { default_days: 30 };
+    }
+
     constructor() {
       super();
       this._days = 30;
       this._stats = null;
       this._expanded = { roasters: false, coffees: false, profiles: false };
+    }
+
+    setConfig(config) {
+      super.setConfig(config);
+      const d = Number(this._config.default_days);
+      if (d === 7 || d === 30 || d === 90) {
+        this._days = d;
+      }
     }
 
     getCardSize() {
@@ -1568,7 +1595,7 @@
           <div class="header-row">
             <div>
               <div class="kicker">MARO ANALYTICS</div>
-              <h2 class="title">${esc(t(h, "shots"))} &amp; ${esc(t(h, "coffee_used"))} (${this._days}d)</h2>
+              <h2 class="title">${esc(this._config.title || `${t(h, "shots")} & ${t(h, "coffee_used")} (${this._days}d)`)}</h2>
             </div>
             <div class="controls">
               ${[7, 30, 90]
@@ -1674,6 +1701,14 @@
   // CARD 3: custom:maro-maintenance-card — Machine Cockpit (Local Control + Maintenance)
   // ===========================================================================
   class MaroMaintenanceCard extends MaroBaseCard {
+    static getConfigElement() {
+      return document.createElement("maro-maintenance-card-editor");
+    }
+
+    static getStubConfig() {
+      return {};
+    }
+
     constructor() {
       super();
       this._localError = "";
@@ -1693,7 +1728,8 @@
     }
 
     _statusBadgeClass(local) {
-      if (!local || !local.available || !local.status) return "danger";
+      if (!local || !local.status || local.status === "offline") return "";
+      if (!local.available) return "danger";
       const s = local.status;
       if (s === "idle" || s === "preheated") return "ok";
       if (s === "water_empty" || s === "panic") return "danger";
@@ -1916,6 +1952,14 @@
   // CARD 4: custom:maro-explore-card — Library, Profile Search & Roasters
   // ===========================================================================
   class MaroExploreCard extends MaroBaseCard {
+    static getConfigElement() {
+      return document.createElement("maro-explore-card-editor");
+    }
+
+    static getStubConfig() {
+      return { default_tab: "library" };
+    }
+
     constructor() {
       super();
       this._tab = "library";
@@ -1930,6 +1974,14 @@
       this._qrCodeFor = null;
       this._showAddCoffee = false;
       this._coffeeSavedMsg = false;
+    }
+
+    setConfig(config) {
+      super.setConfig(config);
+      const tab = this._config.default_tab;
+      if (tab === "library" || tab === "profiles" || tab === "roasters") {
+        this._tab = tab;
+      }
     }
 
     getCardSize() {
@@ -2213,6 +2265,155 @@
     }
   }
 
+  // ===========================================================================
+  // Visual Card Config Editors (Home Assistant native <ha-form>, zero YAML!)
+  // ===========================================================================
+  const EDITOR_LABELS = {
+    de: {
+      title: "Kartentitel (optional)",
+      entry_id: "MARO Model 1 Integration (optional bei mehreren Maschinen)",
+      power_switch: "Smart-Plug Schalter (optional)",
+      power_sensor: "Smart-Plug Leistungssensor in Watt (optional)",
+      default_days: "Standard-Zeitraum",
+      default_tab: "Standard-Tab",
+      tab_library: "Bezugsdatenbank",
+      tab_profiles: "Profilsuche",
+      tab_roasters: "Kaffees & Röster",
+    },
+    en: {
+      title: "Card title (optional)",
+      entry_id: "MARO Model 1 entry (optional for multiple machines)",
+      power_switch: "Smart Plug switch entity (optional)",
+      power_sensor: "Smart Plug power sensor in Watts (optional)",
+      default_days: "Default time range",
+      default_tab: "Default tab",
+      tab_library: "Shot Library",
+      tab_profiles: "Profile Search",
+      tab_roasters: "Coffees & Roasters",
+    },
+  };
+
+  function createMaroEditorClass(schemaFactory) {
+    return class extends HTMLElement {
+      constructor() {
+        super();
+        this._config = {};
+        this._hass = null;
+        this._form = null;
+      }
+
+      setConfig(config) {
+        this._config = { ...(config || {}) };
+        this._syncForm();
+      }
+
+      set hass(hass) {
+        this._hass = hass;
+        if (!this._form) {
+          this._buildForm();
+        }
+        this._syncForm();
+      }
+
+      _buildForm() {
+        const form = document.createElement("ha-form");
+        form.computeLabel = (schema) => {
+          const lang = getLang(this._hass);
+          return EDITOR_LABELS[lang]?.[schema.name] || EDITOR_LABELS.en[schema.name] || schema.name;
+        };
+        form.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          const raw = ev.detail?.value || {};
+          const next = { ...this._config };
+          for (const [key, val] of Object.entries(raw)) {
+            if (val === "" || val === undefined || val === null) {
+              delete next[key];
+            } else if (key === "default_days") {
+              next[key] = Number(val);
+            } else {
+              next[key] = val;
+            }
+          }
+          this._config = next;
+          this.dispatchEvent(
+            new CustomEvent("config-changed", {
+              detail: { config: next },
+              bubbles: true,
+              composed: true,
+            })
+          );
+        });
+        this._form = form;
+        this.innerHTML = "";
+        this.appendChild(form);
+      }
+
+      _syncForm() {
+        if (!this._form) return;
+        const lang = getLang(this._hass);
+        this._form.hass = this._hass;
+        this._form.schema = schemaFactory(lang);
+        const data = { ...this._config };
+        if (data.default_days !== undefined) {
+          data.default_days = String(data.default_days);
+        }
+        this._form.data = data;
+      }
+    };
+  }
+
+  const EDITOR_SCHEMAS = {
+    "maro-shot-card-editor": () => [
+      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+    ],
+    "maro-stats-card-editor": () => [
+      { name: "title", selector: { text: {} } },
+      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+      {
+        name: "default_days",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "7", label: "7 Tage / Days" },
+              { value: "30", label: "30 Tage / Days" },
+              { value: "90", label: "90 Tage / Days" },
+            ],
+          },
+        },
+      },
+    ],
+    "maro-maintenance-card-editor": () => [
+      { name: "title", selector: { text: {} } },
+      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+      { name: "power_switch", selector: { entity: { domain: ["switch", "input_boolean"] } } },
+      { name: "power_sensor", selector: { entity: { domain: "sensor", device_class: "power" } } },
+    ],
+    "maro-explore-card-editor": (lang) => [
+      { name: "title", selector: { text: {} } },
+      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+      {
+        name: "default_tab",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "library", label: EDITOR_LABELS[lang]?.tab_library || "Shot Library" },
+              { value: "profiles", label: EDITOR_LABELS[lang]?.tab_profiles || "Profile Search" },
+              { value: "roasters", label: EDITOR_LABELS[lang]?.tab_roasters || "Coffees & Roasters" },
+            ],
+          },
+        },
+      },
+    ],
+  };
+
+  for (const [editorTag, factory] of Object.entries(EDITOR_SCHEMAS)) {
+    if (!customElements.get(editorTag)) {
+      customElements.define(editorTag, createMaroEditorClass(factory));
+    }
+  }
+
   // Register Custom Elements safely (idempotent)
   const DEFINITIONS = [
     ["maro-shot-card", MaroShotCard, "MARO Model 1: Interactive Shotviewer", "10 Hz extraction curves, comparison, playback, grind feedback & QR sharing"],
@@ -2227,7 +2428,7 @@
       customElements.define(tag, cls);
     }
     if (!window.customCards.some((c) => c.type === tag)) {
-      window.customCards.push({ type: tag, name, description, preview: false });
+      window.customCards.push({ type: tag, name, description, preview: true });
     }
   }
 

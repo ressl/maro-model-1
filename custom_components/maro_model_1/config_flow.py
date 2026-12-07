@@ -1,4 +1,4 @@
-"""Config flow, Reconfigure flow, Reauth flow, and Options flow for MARO Model 1."""
+"""Config flow, DHCP discovery, TOFU TLS pinning, Reconfigure, Reauth, and Options flow."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -26,6 +27,11 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 import voluptuous as vol
+
+try:
+    from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+except ImportError:  # pragma: no cover - Home Assistant 2024.12 compatibility
+    from homeassistant.components.dhcp import DhcpServiceInfo  # type: ignore[no-redef]
 
 from .api import MaroApiClient, MaroApiError
 from .auth import (
@@ -54,6 +60,7 @@ from .const import (
     CONF_EXPIRES_AT,
     CONF_ID_TOKEN,
     CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
     CONF_LOCAL_SCAN_INTERVAL,
     CONF_LOCAL_VERIFY_SSL,
@@ -79,8 +86,18 @@ from .local_api import (
     MaroLocalApiClient,
     MaroLocalApiError,
     MaroLocalAuthError,
+    MaroLocalCertificateError,
     MaroLocalConnectionError,
     normalize_local_host,
+)
+from .tls import (
+    CertificateInfo,
+    MaroCertificateError,
+    async_fetch_server_certificate,
+    create_ssl_context,
+    is_known_certificate,
+    parse_certificate_info,
+    validate_certificate,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,19 +119,30 @@ _LOCAL_DATA_KEYS = (
     CONF_LOCAL_HOST,
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_VERIFY_SSL,
+    CONF_LOCAL_CERTIFICATE,
 )
 
 
 def _entry_has_local(data: Mapping[str, Any]) -> bool:
-    return bool(str(data.get(CONF_LOCAL_HOST) or "").strip() and str(data.get(CONF_LOCAL_API_TOKEN) or "").strip())
+    return bool(
+        str(data.get(CONF_LOCAL_HOST) or "").strip()
+        and str(data.get(CONF_LOCAL_API_TOKEN) or "").strip()
+    )
 
 
 def _entry_has_cloud(data: Mapping[str, Any]) -> bool:
     return bool(data.get(CONF_ACCESS_TOKEN) or data.get(CONF_REFRESH_TOKEN))
 
 
+def _host_without_port(host: str) -> str:
+    cleaned = host.strip().lower()
+    if cleaned.startswith("["):
+        return cleaned.split("]", 1)[0].lstrip("[")
+    return cleaned.split(":", 1)[0]
+
+
 class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle config, reconfigure & reauth flows (Local-First + Optional Cloud)."""
+    """Handle config, DHCP discovery, TOFU TLS pinning, reconfigure & reauth flows."""
 
     VERSION = 1
 
@@ -124,12 +152,38 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reauth_entry: ConfigEntry | None = None
         self._reconfigure_entry: ConfigEntry | None = None
         self._pending_local_data: dict[str, Any] | None = None
+        self._pending_tofu: dict[str, Any] | None = None
+        self._discovered_host: str | None = None
+        self._discovered_hostname: str | None = None
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> MaroModel1OptionsFlow:
         """Return the options flow handler."""
-        return MaroModel1OptionsFlow(config_entry)
+        return MaroModel1OptionsFlow()
+
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle automatic LAN discovery of a MARO Model 1 via DHCP (`mm1-*`)."""
+        ip = discovery_info.ip.strip()
+        hostname = (discovery_info.hostname or "").strip()
+        mac = format_mac(discovery_info.macaddress)
+
+        # Avoid duplicate discovery if an existing manual/hybrid entry already uses this IP or hostname
+        candidate_hosts = {h.lower() for h in (ip, hostname) if h}
+        for existing in self._async_current_entries():
+            configured = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
+            if configured and _host_without_port(configured) in candidate_hosts:
+                return self.async_abort(reason="already_configured")
+
+        await self.async_set_unique_id(mac)
+        self._abort_if_unique_id_configured(updates={CONF_LOCAL_HOST: ip})
+
+        self._discovered_host = ip
+        self._discovered_hostname = hostname or None
+        self.context["title_placeholders"] = {"name": hostname or ip}
+        return await self.async_step_local()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -152,22 +206,30 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_local(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure MARO Model 1 Local REST API (Firmware 2.2+, HTTPS + Bearer Token)."""
+        """Configure MARO Model 1 Local REST API (Firmware 2.2+, TLS 1.3 pinned + Bearer Token)."""
         errors: dict[str, str] = {}
         error_detail = ""
         target_entry = self._reconfigure_entry or self._reauth_entry
         is_existing = target_entry is not None
+        has_existing_token = bool(
+            target_entry is not None and _entry_has_local(target_entry.data)
+        )
 
-        default_host = str(target_entry.data.get(CONF_LOCAL_HOST, "")) if target_entry else ""
-        default_verify_ssl = bool(target_entry.data.get(CONF_LOCAL_VERIFY_SSL, False)) if target_entry else False
+        default_host = (
+            self._discovered_host
+            or (str(target_entry.data.get(CONF_LOCAL_HOST, "")) if target_entry else "")
+        )
 
         if user_input is not None:
             raw_host = str(user_input.get(CONF_LOCAL_HOST, "")).strip()
-            api_token = str(user_input.get(CONF_LOCAL_API_TOKEN, "")).strip()
-            verify_ssl = bool(user_input.get(CONF_LOCAL_VERIFY_SSL, False))
+            entered_token = str(user_input.get(CONF_LOCAL_API_TOKEN, "")).strip()
+            api_token = entered_token or (
+                str(target_entry.data.get(CONF_LOCAL_API_TOKEN, "")).strip()
+                if has_existing_token and target_entry is not None
+                else ""
+            )
             add_cloud = bool(user_input.get(CONF_ADD_CLOUD, False))
             default_host = raw_host
-            default_verify_ssl = verify_ssl
 
             try:
                 normalized_host = normalize_local_host(raw_host)
@@ -179,72 +241,65 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "invalid_token"
                     error_detail = "API token must not be empty."
                 else:
-                    session = async_get_clientsession(self.hass, verify_ssl=verify_ssl)
-                    local_client = MaroLocalApiClient(
-                        session=session,
-                        host=normalized_host,
-                        api_token=api_token,
-                        verify_ssl=verify_ssl,
-                    )
                     try:
-                        await local_client.async_test_connection()
-                    except MaroLocalAuthError as err:
-                        _LOGGER.warning("MARO local API auth failed (%s): %s", normalized_host, err)
-                        errors["base"] = "invalid_token"
-                        error_detail = str(err)[:220]
-                    except (MaroLocalConnectionError, MaroLocalApiError) as err:
-                        _LOGGER.warning("MARO local API connection failed (%s): %s", normalized_host, err)
+                        cert_pem = await async_fetch_server_certificate(normalized_host)
+                    except (OSError, TimeoutError) as err:
+                        _LOGGER.warning(
+                            "MARO local API unreachable during TLS inspection (%s): %s",
+                            normalized_host,
+                            err,
+                        )
                         errors["base"] = "cannot_connect"
                         error_detail = str(err)[:220]
-                    except Exception as err:  # noqa: BLE001
-                        _LOGGER.exception("Unexpected error probing MARO local API")
-                        errors["base"] = "unknown"
+                    except MaroCertificateError as err:
+                        _LOGGER.warning(
+                            "MARO local API certificate inspection failed (%s): %s",
+                            normalized_host,
+                            err,
+                        )
+                        errors["base"] = "invalid_certificate"
                         error_detail = str(err)[:220]
                     else:
-                        local_data: dict[str, Any] = {
-                            CONF_LOCAL_HOST: normalized_host,
-                            CONF_LOCAL_API_TOKEN: api_token,
-                            CONF_LOCAL_VERIFY_SSL: verify_ssl,
-                        }
-                        if self._reauth_entry is not None:
-                            merged = {**self._reauth_entry.data, **local_data}
-                            self.hass.config_entries.async_update_entry(
-                                self._reauth_entry,
-                                data=merged,
+                        if is_known_certificate(cert_pem):
+                            result, err_key, err_msg = await self._async_verify_and_save_local(
+                                host=normalized_host,
+                                api_token=api_token,
+                                cert_pem=cert_pem,
+                                add_cloud=add_cloud,
                             )
-                            await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
-                            return self.async_abort(reason="reauth_successful")
+                            if result is not None:
+                                return result
+                            errors["base"] = err_key or "cannot_connect"
+                            error_detail = err_msg
+                        else:
+                            try:
+                                cert_info = parse_certificate_info(cert_pem)
+                                validate_certificate(cert_info)
+                            except MaroCertificateError as err:
+                                errors["base"] = "invalid_certificate"
+                                error_detail = str(err)[:220]
+                            else:
+                                self._pending_tofu = {
+                                    "host": normalized_host,
+                                    "api_token": api_token,
+                                    "cert_pem": cert_pem,
+                                    "add_cloud": add_cloud,
+                                    "cert_info": cert_info,
+                                }
+                                return await self.async_step_trust_certificate()
 
-                        if self._reconfigure_entry is not None:
-                            merged = {**self._reconfigure_entry.data, **local_data}
-                            self.hass.config_entries.async_update_entry(
-                                self._reconfigure_entry,
-                                data=merged,
-                            )
-                            await self.hass.config_entries.async_reload(
-                                self._reconfigure_entry.entry_id
-                            )
-                            return self.async_abort(reason="reconfigure_successful")
-
-                        if add_cloud:
-                            self._pending_local_data = local_data
-                            return await self.async_step_cloud_menu()
-
-                        await self.async_set_unique_id(f"local_{normalized_host.lower()}")
-                        self._abort_if_unique_id_configured()
-                        return self.async_create_entry(
-                            title=f"MARO Model 1 ({normalized_host})",
-                            data=local_data,
-                        )
-
+        token_field: Any = (
+            vol.Optional(CONF_LOCAL_API_TOKEN)
+            if has_existing_token
+            else vol.Required(CONF_LOCAL_API_TOKEN)
+        )
         schema_fields: dict[Any, Any] = {
             vol.Required(CONF_LOCAL_HOST, default=default_host): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.TEXT)
             ),
-            vol.Required(CONF_LOCAL_API_TOKEN): TextSelector(
+            token_field: TextSelector(
                 TextSelectorConfig(type=TextSelectorType.PASSWORD)
             ),
-            vol.Optional(CONF_LOCAL_VERIFY_SSL, default=default_verify_ssl): BooleanSelector(),
         }
         if not is_existing:
             schema_fields[vol.Optional(CONF_ADD_CLOUD, default=False)] = BooleanSelector()
@@ -254,6 +309,134 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(schema_fields),
             errors=errors,
             description_placeholders={"error_detail": error_detail},
+        )
+
+    async def async_step_trust_certificate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask the user to confirm an unknown MARO TLS certificate (Trust On First Use)."""
+        if self._pending_tofu is None:
+            return await self.async_step_local()
+
+        errors: dict[str, str] = {}
+        error_detail = ""
+        pending = self._pending_tofu
+        cert_info: CertificateInfo = pending["cert_info"]
+
+        if user_input is not None:
+            result, err_key, err_msg = await self._async_verify_and_save_local(
+                host=pending["host"],
+                api_token=pending["api_token"],
+                cert_pem=pending["cert_pem"],
+                add_cloud=bool(pending["add_cloud"]),
+            )
+            if result is not None:
+                self._pending_tofu = None
+                return result
+            errors["base"] = err_key or "cannot_connect"
+            error_detail = err_msg
+
+        return self.async_show_form(
+            step_id="trust_certificate",
+            data_schema=vol.Schema({}),
+            errors=errors,
+            description_placeholders={
+                "host": pending["host"],
+                "subject": cert_info.subject,
+                "issuer": cert_info.issuer,
+                "not_before": cert_info.not_before.date().isoformat(),
+                "not_after": cert_info.not_after.date().isoformat(),
+                "fingerprint": cert_info.fingerprint,
+                "error_detail": error_detail,
+            },
+        )
+
+    async def _async_verify_and_save_local(
+        self,
+        *,
+        host: str,
+        api_token: str,
+        cert_pem: str,
+        add_cloud: bool,
+    ) -> tuple[ConfigFlowResult | None, str | None, str]:
+        """Verify local API credentials using pinned TLS 1.3 and create/update the config entry."""
+        try:
+            ssl_context = await self.hass.async_add_executor_job(create_ssl_context, cert_pem)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not create pinned TLS context (%s): %s", host, err)
+            return None, "invalid_certificate", str(err)[:220]
+
+        session = async_get_clientsession(self.hass)
+        local_client = MaroLocalApiClient(
+            session=session,
+            host=host,
+            api_token=api_token,
+            verify_ssl=True,
+            ssl_context=ssl_context,
+        )
+        try:
+            await local_client.async_test_connection()
+        except MaroLocalAuthError as err:
+            _LOGGER.warning("MARO local API auth failed (%s): %s", host, err)
+            return None, "invalid_token", str(err)[:220]
+        except MaroLocalCertificateError as err:
+            _LOGGER.warning("MARO local API TLS verification failed (%s): %s", host, err)
+            return None, "invalid_certificate", str(err)[:220]
+        except (MaroLocalConnectionError, MaroLocalApiError) as err:
+            _LOGGER.warning("MARO local API connection failed (%s): %s", host, err)
+            return None, "cannot_connect", str(err)[:220]
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("Unexpected error probing MARO local API")
+            return None, "unknown", str(err)[:220]
+
+        local_data: dict[str, Any] = {
+            CONF_LOCAL_HOST: host,
+            CONF_LOCAL_API_TOKEN: api_token,
+            CONF_LOCAL_VERIFY_SSL: True,
+            CONF_LOCAL_CERTIFICATE: cert_pem,
+        }
+
+        if self._reauth_entry is not None:
+            merged = {**self._reauth_entry.data, **local_data}
+            return (
+                self.async_update_reload_and_abort(
+                    self._reauth_entry,
+                    data=merged,
+                    reason="reauth_successful",
+                ),
+                None,
+                "",
+            )
+
+        if self._reconfigure_entry is not None:
+            merged = {**self._reconfigure_entry.data, **local_data}
+            return (
+                self.async_update_reload_and_abort(
+                    self._reconfigure_entry,
+                    data=merged,
+                    reason="reconfigure_successful",
+                ),
+                None,
+                "",
+            )
+
+        if add_cloud:
+            self._pending_local_data = local_data
+            return await self.async_step_cloud_menu(), None, ""
+
+        self._async_abort_entries_match({CONF_LOCAL_HOST: host})
+        if self.unique_id is None:
+            await self.async_set_unique_id(f"local_{host.lower()}")
+            self._abort_if_unique_id_configured()
+
+        title_label = self._discovered_hostname or host
+        return (
+            self.async_create_entry(
+                title=f"MARO Model 1 ({title_label})",
+                data=local_data,
+            ),
+            None,
+            "",
         )
 
     async def async_step_reconfigure(
@@ -288,9 +471,11 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             updated = {
                 k: v for k, v in self._reconfigure_entry.data.items() if k not in _CLOUD_DATA_KEYS
             }
-            self.hass.config_entries.async_update_entry(self._reconfigure_entry, data=updated)
-            await self.hass.config_entries.async_reload(self._reconfigure_entry.entry_id)
-            return self.async_abort(reason="reconfigure_successful")
+            return self.async_update_reload_and_abort(
+                self._reconfigure_entry,
+                data=updated,
+                reason="reconfigure_successful",
+            )
 
         return self.async_show_form(step_id="disconnect_cloud", data_schema=vol.Schema({}))
 
@@ -304,21 +489,27 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             updated = {
                 k: v for k, v in self._reconfigure_entry.data.items() if k not in _LOCAL_DATA_KEYS
             }
-            self.hass.config_entries.async_update_entry(self._reconfigure_entry, data=updated)
-            await self.hass.config_entries.async_reload(self._reconfigure_entry.entry_id)
-            return self.async_abort(reason="reconfigure_successful")
+            return self.async_update_reload_and_abort(
+                self._reconfigure_entry,
+                data=updated,
+                reason="reconfigure_successful",
+            )
 
         return self.async_show_form(step_id="disconnect_local", data_schema=vol.Schema({}))
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Start re-authentication when local API token or cloud OAuth tokens expire."""
+        """Start re-authentication when local API token, TLS cert, or cloud OAuth tokens fail."""
         self._reauth_entry = self.hass.config_entries.async_get_entry(
             self.context["entry_id"]
         )
         self._pkce = None
-        if self._reauth_entry is not None and _entry_has_local(self._reauth_entry.data) and not _entry_has_cloud(self._reauth_entry.data):
+        if (
+            self._reauth_entry is not None
+            and _entry_has_local(self._reauth_entry.data)
+            and not _entry_has_cloud(self._reauth_entry.data)
+        ):
             return await self.async_step_local()
         return await self.async_step_reauth_confirm()
 
@@ -485,23 +676,21 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             merged = {**self._reauth_entry.data, **entry_data}
             if clear_password:
                 merged.pop(CONF_PASSWORD, None)
-            self.hass.config_entries.async_update_entry(
+            return self.async_update_reload_and_abort(
                 self._reauth_entry,
                 data=merged,
+                reason="reauth_successful",
             )
-            await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
-            return self.async_abort(reason="reauth_successful")
 
         if self._reconfigure_entry is not None:
             merged = {**self._reconfigure_entry.data, **entry_data}
             if clear_password:
                 merged.pop(CONF_PASSWORD, None)
-            self.hass.config_entries.async_update_entry(
+            return self.async_update_reload_and_abort(
                 self._reconfigure_entry,
                 data=merged,
+                reason="reconfigure_successful",
             )
-            await self.hass.config_entries.async_reload(self._reconfigure_entry.entry_id)
-            return self.async_abort(reason="reconfigure_successful")
 
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
@@ -518,24 +707,20 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
 class MaroModel1OptionsFlow(OptionsFlow):
     """Handle options for MARO Model 1 (local/cloud polling, maintenance thresholds, smart plug)."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initialize options flow."""
-        self._config_entry = config_entry
-
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage MARO Model 1 options."""
         if user_input is not None:
-            cleaned = {**self._config_entry.options, **user_input}
+            cleaned = {**self.config_entry.options, **user_input}
             for opt_key in (CONF_SMART_PLUG_SWITCH, CONF_SMART_PLUG_POWER):
                 if not cleaned.get(opt_key):
                     cleaned.pop(opt_key, None)
             return self.async_create_entry(title="", data=cleaned)
 
-        opts = self._config_entry.options
-        has_local = _entry_has_local(self._config_entry.data)
-        has_cloud = _entry_has_cloud(self._config_entry.data)
+        opts = self.config_entry.options
+        has_local = _entry_has_local(self.config_entry.data)
+        has_cloud = _entry_has_cloud(self.config_entry.data)
 
         schema_dict: dict[Any, Any] = {}
 

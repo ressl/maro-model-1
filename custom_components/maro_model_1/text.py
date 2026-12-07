@@ -15,6 +15,8 @@ from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
 from .entity import MaroBaseEntity, async_require_write_access
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -56,10 +58,16 @@ class MaroDisplayNameText(MaroBaseEntity, TextEntity):
     async def async_set_value(self, value: str) -> None:
         await async_require_write_access(self.hass, self.coordinator, self._context)
         if self.coordinator.api is None:
-            raise HomeAssistantError("MARO Home Cloud is not connected")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="cloud_not_configured",
+            )
         normalized = " ".join(value.strip().split())[:60]
         if not normalized:
-            raise HomeAssistantError("MARO display name cannot be empty")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="empty_display_name",
+            )
         try:
             await self.coordinator.api.async_change_display_name(normalized)
         except (MaroApiError, ValueError) as err:

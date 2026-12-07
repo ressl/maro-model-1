@@ -40,6 +40,8 @@ from .const import (
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
 from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
 
+PARALLEL_UPDATES = 0
+
 
 def _nested_name(obj: Any) -> str | None:
     if isinstance(obj, dict):
@@ -68,6 +70,7 @@ LOCAL_STATUS_ICONS: dict[str, str] = {
     "panic": "mdi:alert-octagon",
     "shutting_down": "mdi:power-standby",
     "service": "mdi:wrench",
+    "offline": "mdi:power-plug-off-outline",
 }
 
 

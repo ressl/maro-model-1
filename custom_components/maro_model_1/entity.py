@@ -19,9 +19,8 @@ async def async_require_write_access(
     """Enforce read-only-by-default mode and HA admin permissions for MARO cloud write actions."""
     if not coordinator.write_actions_enabled:
         raise ServiceValidationError(
-            "MARO Model 1 is in read-only mode. Enable 'Allow write actions (admin only)' "
-            "in the MARO Model 1 integration options to publish shots, create coffees, or "
-            "change your display name."
+            translation_domain=DOMAIN,
+            translation_key="read_only_mode",
         )
     if context and context.user_id:
         user = await hass.auth.async_get_user(context.user_id)

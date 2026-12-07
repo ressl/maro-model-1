@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "MARO Model 1 verbinden",
@@ -12,13 +13,16 @@
       },
       "local": {
         "title": "MARO Model 1 — Lokale REST API (Firmware 2.2+)",
-        "description": "IP-Adresse / Hostname und API-Token findest du direkt auf dem Display deiner Model 1 unter **Einstellungen → System → API-Token**.\n\nDie Maschine nutzt HTTPS (Port 443) mit einem selbstsignierten Zertifikat (`MARO Root CA`), daher ist die SSL-Prüfung standardmäßig deaktiviert.\n\n{error_detail}",
+        "description": "IP-Adresse / Hostname und API-Token findest du direkt auf dem Display deiner Model 1 unter **Einstellungen → System → API-Token**.\n\nDie Verbindung wird mit **TLS-1.3-Zertifikat-Pinning** verschlüsselt (das bekannte MARO-Firmware-2.2-Zertifikat wird automatisch geprüft; geänderte Zertifikate werden zur Bestätigung angezeigt). Beim Aktualisieren einer bestehenden Verbindung kannst du das Token-Feld leer lassen, um das gespeicherte Token beizubehalten.\n\n{error_detail}",
         "data": {
           "local_host": "IP-Adresse oder Hostname der Maschine (z. B. 192.168.1.50)",
           "local_api_token": "API-Token (Einstellungen → System → API-Token)",
-          "local_verify_ssl": "TLS-Zertifikat prüfen (nur wenn MARO Root CA vertraut wird)",
           "add_cloud": "Zusätzlich MARO Home Cloud verbinden (Bezüge, 10-Hz-Kurven, Wartung & Energie)"
         }
+      },
+      "trust_certificate": {
+        "title": "MARO Model 1 TLS-Zertifikat bestätigen",
+        "description": "Die Maschine unter **{host}** hat ein TLS-Zertifikat geliefert, das noch nicht in der integrierten MARO-Liste hinterlegt ist (z. B. nach einem Firmware-Update). Prüfe und bestätige die Details, um es zu pinnen:\n\n- **Inhaber (Subject):** `{subject}`\n- **Aussteller (Issuer):** `{issuer}`\n- **Gültig:** `{not_before}` bis `{not_after}`\n- **SHA-256-Fingerprint:** `{fingerprint}`\n\n{error_detail}"
       },
       "cloud_menu": {
         "title": "MARO Home Cloud verbinden (Optional)",
@@ -73,6 +77,7 @@
     },
     "error": {
       "cannot_connect": "Lokale REST API der MARO Model 1 über HTTPS (Port 443) nicht erreichbar. Prüfe, ob die Maschine eingeschaltet ist und Firmware 2.2+ läuft. Details siehe oben.",
+      "invalid_certificate": "Die MARO Model 1 hat ein ungültiges oder abgelaufenes TLS-Zertifikat geliefert. Details siehe oben.",
       "invalid_host": "Ungültige IP-Adresse oder ungültiger Hostname. Gib z. B. 192.168.1.50 ein.",
       "invalid_token": "Die MARO Model 1 hat das API-Token abgelehnt (HTTP 401). Prüfe Einstellungen → System → API-Token an der Maschine.",
       "invalid_credentials": "Ungültige E-Mail oder falsches Passwort (oder Anmeldung von MARO Home abgelehnt). Details siehe oben.",
@@ -126,7 +131,8 @@
           "preheated": "Vorgeheizt",
           "panic": "Störung",
           "shutting_down": "Fährt herunter",
-          "service": "Servicemodus"
+          "service": "Servicemodus",
+          "offline": "Offline"
         }
       },
       "active_profile": { "name": "Aktives Profil" },
@@ -266,6 +272,9 @@
     },
     "select": {
       "active_brew_profile": { "name": "Aktives Brühprofil" },
+      "profile_roaster": { "name": "Brühprofil Röster" },
+      "profile_coffee": { "name": "Brühprofil Kaffee" },
+      "profile_name": { "name": "Brühprofil" },
       "inspected_shot": { "name": "Ausgewählter Bezug" }
     },
     "update": {
@@ -328,6 +337,60 @@
     "search_coffees": {
       "name": "Kaffees durchsuchen (Cloud)",
       "description": "Durchsucht die MARO-Home-Kaffeedatenbank."
+    }
+  },
+  "exceptions": {
+    "invalid_local_token": {
+      "message": "Die MARO Model 1 unter {host} hat das lokale API-Token abgelehnt. Bitte melde dich mit dem aktuellen Token aus Einstellungen → System → API-Token erneut an."
+    },
+    "certificate_mismatch": {
+      "message": "Das TLS-Zertifikat der MARO Model 1 unter {host} stimmt nicht mehr mit dem gepinnten Zertifikat überein. Bitte bestätige das neue Zertifikat über die erneute Anmeldung."
+    },
+    "local_communication_error": {
+      "message": "Fehler bei der Kommunikation mit der lokalen REST API der MARO Model 1 unter {host}."
+    },
+    "machine_offline": {
+      "message": "Die MARO Model 1 ist derzeit offline und im lokalen Netzwerk nicht erreichbar."
+    },
+    "machine_busy": {
+      "message": "Die MARO Model 1 ist derzeit beschäftigt ({status}) und kann diese Aktion momentan nicht ausführen."
+    },
+    "profile_not_found": {
+      "message": "Das Brühprofil '{profile_id}' wurde auf der MARO Model 1 nicht gefunden. Die lokale Profilliste wurde neu geladen."
+    },
+    "unknown_profile": {
+      "message": "Unbekannte Brühprofil-Auswahl für MARO Model 1: {option}."
+    },
+    "profiles_unavailable": {
+      "message": "Die lokale Profilliste der MARO Model 1 ist noch nicht verfügbar."
+    },
+    "local_not_configured": {
+      "message": "Die lokale REST API (Firmware 2.2+) ist für diesen Eintrag nicht eingerichtet. Füge Host und API-Token über 'Neu konfigurieren' hinzu."
+    },
+    "cloud_not_configured": {
+      "message": "Die MARO Home Cloud ist für diesen Eintrag nicht eingerichtet. Verbinde dein MARO-Home-Konto über 'Neu konfigurieren'."
+    },
+    "read_only_mode": {
+      "message": "MARO Model 1 befindet sich im Schreibschutz-Modus. Aktiviere 'Cloud-Schreibfunktionen aktivieren (nur HA-Admins)' in den Optionen."
+    },
+    "empty_display_name": {
+      "message": "Der MARO-Anzeigename darf nicht leer sein."
+    },
+    "no_integration_configured": {
+      "message": "Keine konfigurierte MARO-Model-1-Integration gefunden."
+    },
+    "unknown_entry_id": {
+      "message": "Unbekannte MARO-Model-1-Konfigurations-ID: {entry_id}."
+    }
+  },
+  "issues": {
+    "certificate_expiring": {
+      "title": "TLS-Zertifikat der MARO Model 1 läuft bald ab",
+      "description": "Das gepinnte TLS-Zertifikat für **{name}** läuft am **{date}** ab. Öffne nach dem Aktualisieren der Maschine **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das neue Zertifikat zu übernehmen."
+    },
+    "certificate_expired": {
+      "title": "TLS-Zertifikat der MARO Model 1 abgelaufen",
+      "description": "Das gepinnte TLS-Zertifikat für **{name}** ist am **{date}** abgelaufen. Öffne **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das aktualisierte Zertifikat zu prüfen und zu pinnen."
     }
   }
 }
