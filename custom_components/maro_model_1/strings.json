@@ -65,9 +65,9 @@
       },
       "pkce": {
         "title": "MARO Home — Manual Browser Login (PKCE)",
-        "description": "MARO Home redirects logins to `https://home.maro.coffee/redirect.html`, whose MSAL bridge immediately clears `?code=...` from the address bar.\n\n1. Open a **new browser tab**, press **F12** (DevTools) → **Network** tab, and enable **Preserve log**.\n2. Keep this Home Assistant dialog open and navigate that tab to: [Sign in to MARO Home]({auth_url})\n3. After signing in, click the **`redirect.html?code=...`** request in the Network tab, copy its full **Request URL**, paste it below, and click **Submit**.\n\n*(Tip: For a one-step Cloud setup with automatic 24 h renewal, use **Email & Password** — or use the **Local API (Firmware 2.2+)** without Cloud.)*",
+        "description": "MARO Home redirects logins to `home.maro.coffee/redirect.html`, whose MSAL bridge immediately clears `?code=...` from the address bar.\n\n1. Open a **new browser tab**, press **F12** (DevTools) → **Network** tab, and enable **Preserve log**.\n2. Keep this Home Assistant dialog open and navigate that tab to: [Sign in to MARO Home]({auth_url})\n3. After signing in, click the **`redirect.html?code=...`** request in the Network tab, copy its full **Request URL**, paste it below, and click **Submit**.\n\n*(Tip: For a one-step Cloud setup with automatic 24 h renewal, use **Email & Password** — or use the **Local API (Firmware 2.2+)** without Cloud.)*",
         "data": {
-          "callback_url": "Paste the full https://home.maro.coffee/redirect.html?code=... URL (or raw code)"
+          "callback_url": "Paste the full redirect.html?code=... URL (or raw code)"
         }
       }
     },
@@ -76,7 +76,7 @@
       "invalid_host": "Invalid IP address or hostname. Enter e.g. 192.168.1.50 or your machine's hostname.",
       "invalid_token": "The MARO Model 1 rejected the API token (HTTP 401). Check Settings → System → API Token on your machine.",
       "invalid_credentials": "Invalid email or password (or account rejected by MARO Home). See details above.",
-      "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full https://home.maro.coffee/redirect.html?code=... URL from the Network tab (or paste the raw authorization code).",
+      "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full redirect.html?code=... URL from the Network tab (or paste the raw authorization code).",
       "state_mismatch": "The pasted URL belongs to a previous login attempt. Keep this Home Assistant dialog open, open the login link above in a new tab, and paste the newly generated URL.",
       "invalid_auth": "Authentication failed. See details above or try Manual Browser Login (PKCE).",
       "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
