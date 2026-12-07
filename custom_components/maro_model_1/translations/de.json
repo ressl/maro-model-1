@@ -356,7 +356,7 @@
       "message": "Die MARO Model 1 ist derzeit beschäftigt ({status}) und kann diese Aktion momentan nicht ausführen."
     },
     "profile_not_found": {
-      "message": "Das Brühprofil '{profile_id}' wurde auf der MARO Model 1 nicht gefunden. Die lokale Profilliste wurde neu geladen."
+      "message": "Das Brühprofil {profile_id} wurde auf der MARO Model 1 nicht gefunden. Die lokale Profilliste wurde neu geladen."
     },
     "unknown_profile": {
       "message": "Unbekannte Brühprofil-Auswahl für MARO Model 1: {option}."

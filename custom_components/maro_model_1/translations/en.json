@@ -356,7 +356,7 @@
       "message": "The MARO Model 1 is currently busy ({status}) and cannot perform this action right now."
     },
     "profile_not_found": {
-      "message": "Brew profile '{profile_id}' was not found on the MARO Model 1. The local profile list has been refreshed."
+      "message": "Brew profile {profile_id} was not found on the MARO Model 1. The local profile list has been refreshed."
     },
     "unknown_profile": {
       "message": "Unknown MARO Model 1 brew profile option: {option}."
