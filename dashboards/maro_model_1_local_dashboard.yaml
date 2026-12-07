@@ -1,0 +1,86 @@
+# =============================================================================
+# MARO Model 1 — Lokales Cockpit-Dashboard (Firmware 2.2+ Local REST API)
+# =============================================================================
+# Funktioniert 100 % lokal ohne MARO Home Cloud!
+#
+# Installation in Home Assistant:
+#   1. Einstellungen -> Dashboards -> "+ Dashboard hinzufügen" -> "Neue Ansicht
+#      von Grund auf neu erstellen" -> Titel: "MARO Model 1" (Seitenleiste: an)
+#   2. Dashboard öffnen -> Stift (Bearbeiten) -> ⋮ -> "Raw-Konfigurationseditor"
+#   3. Kompletten Inhalt dieser Datei einfügen -> Speichern!
+#
+# Hinweis zu Bereichen (HA 2026+): Falls MARO Model 1 einem Bereich (z. B.
+# "Kitchen") zugewiesen ist, ersetze ".maro_model_1_" durch ".<bereich>_maro_model_1_".
+# =============================================================================
+
+title: MARO Model 1 (Lokal)
+views:
+  - title: Maschine
+    path: local
+    icon: mdi:coffee-maker
+    type: sections
+    max_columns: 2
+    badges:
+      - type: entity
+        entity: sensor.maro_model_1_machine_status
+        name: Status
+      - type: entity
+        entity: binary_sensor.maro_model_1_ready
+        name: Bereit
+      - type: entity
+        entity: binary_sensor.maro_model_1_water_tank_empty
+        name: Wassertank
+      - type: entity
+        entity: binary_sensor.maro_model_1_machine_fault
+        name: Störung
+    sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Maschinen-Cockpit (Lokal)
+            icon: mdi:coffee-maker-check
+          - type: custom:maro-maintenance-card
+            title: MARO Model 1
+            grid_options:
+              columns: full
+
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Steuerung & Profilwahl
+            icon: mdi:tune-variant
+          - type: tile
+            entity: switch.maro_model_1_power
+            name: Betrieb / Vorheizen
+            color: purple
+          - type: tile
+            entity: sensor.maro_model_1_machine_status
+            name: Maschinenstatus
+            color: amber
+          - type: tile
+            entity: button.maro_model_1_preheat
+            name: Aufwecken & Vorheizen
+            color: orange
+          - type: tile
+            entity: button.maro_model_1_sleep
+            name: Standby (Schlafen)
+            color: indigo
+          - type: entities
+            title: Aktives Brühprofil
+            entities:
+              - entity: select.maro_model_1_active_brew_profile
+                name: Brühprofil wechseln
+              - entity: sensor.maro_model_1_active_roaster
+                name: Röster
+              - entity: sensor.maro_model_1_active_coffee
+                name: Kaffee
+              - entity: sensor.maro_model_1_active_profile
+                name: Profil
+              - entity: sensor.maro_model_1_active_mode
+                name: Modus
+              - entity: binary_sensor.maro_model_1_brewing
+                name: Bezug aktiv
+              - entity: button.maro_model_1_force_refresh
+                name: Status & Profile aktualisieren

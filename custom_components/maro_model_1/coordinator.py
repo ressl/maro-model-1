@@ -1,8 +1,9 @@
-"""Multi-tier DataUpdateCoordinator for MARO Model 1."""
+"""Local & Hybrid DataUpdateCoordinators for MARO Model 1."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -11,8 +12,9 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -29,6 +31,8 @@ from .const import (
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_ENABLE_WRITE_ACTIONS,
+    CONF_LOCAL_HOST,
+    CONF_LOCAL_SCAN_INTERVAL,
     CONF_MACHINE_IDS,
     CONF_SCAN_INTERVAL,
     CONF_SMART_PLUG_POWER,
@@ -36,13 +40,27 @@ from .const import (
     CONF_STATS_SCAN_INTERVAL,
     DEFAULT_BACKFLUSH_THRESHOLD,
     DEFAULT_DESCALE_THRESHOLD,
+    DEFAULT_LOCAL_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_STATS_SCAN_INTERVAL,
     DOMAIN,
     EVENT_NEW_SHOT,
+    EVENT_STATUS_CHANGED,
+    LOCAL_ACTION_PREHEAT,
+    LOCAL_ACTION_SLEEP,
+    LOCAL_ASLEEP_STATUSES,
+    LOCAL_BREWING_STATUSES,
+    LOCAL_BUSY_STATUSES,
+    LOCAL_CONTROLLABLE_STATUSES,
+    LOCAL_PROFILES_REFRESH_INTERVAL,
+    LOCAL_READY_STATUSES,
+    LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
     MANUAL_REFRESH_COOLDOWN_SECONDS,
+    MAX_LOCAL_SCAN_INTERVAL,
+    MIN_LOCAL_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
     MIN_STATS_SCAN_INTERVAL,
+    POST_BREW_CLOUD_SYNC_DELAYS,
     RECENT_SHOTS_LIMIT,
     SHOT_DETAIL_CACHE_SIZE,
     SLOW_TIER_INTERVAL,
@@ -50,8 +68,248 @@ from .const import (
     SMART_PLUG_OFF_POLL_INTERVAL,
     UI_MODE_LABELS,
 )
+from .local_api import (
+    LocalProfile,
+    LocalProfilesResponse,
+    MaroLocalApiClient,
+    MaroLocalApiError,
+    MaroLocalAuthError,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class MaroLocalData:
+    """Snapshot of MARO Model 1 Local REST API state (Firmware 2.2+)."""
+
+    status: str = "sleeping"
+    active_profile_id: str | None = None
+    profiles: list[LocalProfile] = field(default_factory=list)
+    last_status_change: datetime | None = None
+    last_profiles_update: datetime | None = None
+
+    @property
+    def profiles_response(self) -> LocalProfilesResponse:
+        """Return a LocalProfilesResponse view for label/lookup helpers."""
+        return LocalProfilesResponse(active=self.active_profile_id, profiles=self.profiles)
+
+    @property
+    def active_profile(self) -> LocalProfile | None:
+        """Return the active LocalProfile object if present."""
+        return self.profiles_response.active_profile
+
+    @property
+    def is_awake(self) -> bool:
+        """Return True when machine is not asleep/shutting down."""
+        return self.status not in LOCAL_ASLEEP_STATUSES
+
+    @property
+    def is_ready(self) -> bool:
+        """Return True when machine is idle or preheated and ready to brew."""
+        return self.status in LOCAL_READY_STATUSES
+
+    @property
+    def is_brewing(self) -> bool:
+        """Return True when machine is brewing or circulating for a shot."""
+        return self.status in LOCAL_BREWING_STATUSES
+
+    @property
+    def is_busy(self) -> bool:
+        """Return True when machine is actively running a program/transition."""
+        return self.status in LOCAL_BUSY_STATUSES
+
+    @property
+    def can_control(self) -> bool:
+        """Return True when actions and profile switches are accepted by the machine."""
+        return self.status in LOCAL_CONTROLLABLE_STATUSES
+
+
+class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
+    """Fast local LAN coordinator for MARO Model 1 Firmware 2.2+ REST API."""
+
+    config_entry: ConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        local_api: MaroLocalApiClient,
+    ) -> None:
+        """Initialize the local REST API coordinator."""
+        raw_interval = int(
+            config_entry.options.get(CONF_LOCAL_SCAN_INTERVAL, DEFAULT_LOCAL_SCAN_INTERVAL)
+        )
+        scan_interval = max(MIN_LOCAL_SCAN_INTERVAL, min(MAX_LOCAL_SCAN_INTERVAL, raw_interval))
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_{config_entry.entry_id}_local",
+            update_interval=timedelta(seconds=scan_interval),
+        )
+        self.local_api = local_api
+        self._last_profiles_mono: float = float("-inf")
+        self._last_status: str | None = None
+        self._force_profiles_next: bool = False
+        self._on_brew_finished: Callable[[], None] | None = None
+
+    def set_on_brew_finished(self, callback: Callable[[], None] | None) -> None:
+        """Register a callback fired whenever status transitions out of `brewing`."""
+        self._on_brew_finished = callback
+
+    def _handle_status_transition(
+        self,
+        old_status: str | None,
+        new_status: str,
+        active_profile_id: str | None,
+    ) -> None:
+        """Fire status-change event and optional post-brew cloud sync hook."""
+        if old_status is None or old_status == new_status:
+            return
+        _LOGGER.debug(
+            "MARO Model 1 (%s) status changed: %s -> %s",
+            self.local_api.host,
+            old_status,
+            new_status,
+        )
+        self.hass.bus.async_fire(
+            EVENT_STATUS_CHANGED,
+            {
+                "entry_id": self.config_entry.entry_id,
+                "host": self.local_api.host,
+                "old_status": old_status,
+                "new_status": new_status,
+                "active_profile_id": active_profile_id,
+            },
+        )
+        if old_status == "brewing" and new_status != "brewing" and self._on_brew_finished:
+            self._on_brew_finished()
+
+    async def _async_update_data(self) -> MaroLocalData:
+        """Poll GET /api/status (every interval) and GET /api/profiles (periodically/on change)."""
+        prev = self.data
+        now_mono = time.monotonic()
+        now_dt = dt_util.utcnow()
+
+        try:
+            status = await self.local_api.async_get_status()
+        except MaroLocalAuthError as err:
+            raise ConfigEntryAuthFailed(
+                f"MARO Model 1 local API token rejected ({self.local_api.host}): {err}"
+            ) from err
+        except MaroLocalApiError as err:
+            raise UpdateFailed(
+                f"Error communicating with MARO Model 1 local API ({self.local_api.host}): {err}"
+            ) from err
+
+        prev_status = self._last_status
+        status_changed = prev_status is not None and status != prev_status
+        last_status_change = (
+            now_dt
+            if (status_changed or prev is None or prev.last_status_change is None)
+            else prev.last_status_change
+        )
+        self._last_status = status
+
+        active_profile_id = prev.active_profile_id if prev else None
+        profiles = list(prev.profiles) if prev else []
+        last_profiles_update = prev.last_profiles_update if prev else None
+
+        need_profiles = (
+            prev is None
+            or self._force_profiles_next
+            or (now_mono - self._last_profiles_mono) >= LOCAL_PROFILES_REFRESH_INTERVAL
+            or (status_changed and status in {"idle", "preheated"})
+        )
+        self._force_profiles_next = False
+
+        if need_profiles:
+            try:
+                profiles_resp = await self.local_api.async_get_profiles()
+                active_profile_id = profiles_resp.active
+                profiles = profiles_resp.profiles
+                last_profiles_update = now_dt
+                self._last_profiles_mono = now_mono
+            except MaroLocalAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    f"MARO Model 1 local API token rejected ({self.local_api.host}): {err}"
+                ) from err
+            except MaroLocalApiError as err:
+                if prev is None:
+                    raise UpdateFailed(
+                        f"Error fetching MARO Model 1 local profiles ({self.local_api.host}): {err}"
+                    ) from err
+                _LOGGER.debug(
+                    "Transient error refreshing MARO local profiles (keeping cached list): %s",
+                    err,
+                )
+
+        result = MaroLocalData(
+            status=status,
+            active_profile_id=active_profile_id,
+            profiles=profiles,
+            last_status_change=last_status_change,
+            last_profiles_update=last_profiles_update,
+        )
+        if status_changed:
+            self._handle_status_transition(prev_status, status, active_profile_id)
+        return result
+
+    async def async_send_action(self, action: str) -> str:
+        """Send `preheat` or `sleep` to POST /api/action and update coordinator state immediately."""
+        new_status = await self.local_api.async_send_action(action)
+        prev = self.data
+        prev_status = self._last_status
+        status_changed = prev_status is not None and new_status != prev_status
+        self._last_status = new_status
+        now_dt = dt_util.utcnow()
+
+        updated = MaroLocalData(
+            status=new_status,
+            active_profile_id=prev.active_profile_id if prev else None,
+            profiles=list(prev.profiles) if prev else [],
+            last_status_change=(
+                now_dt
+                if (status_changed or prev is None or prev.last_status_change is None)
+                else prev.last_status_change
+            ),
+            last_profiles_update=prev.last_profiles_update if prev else None,
+        )
+        self.async_set_updated_data(updated)
+        if status_changed:
+            self._handle_status_transition(prev_status, new_status, updated.active_profile_id)
+        return new_status
+
+    async def async_preheat(self) -> str:
+        """Wake the machine and start preheating."""
+        return await self.async_send_action(LOCAL_ACTION_PREHEAT)
+
+    async def async_sleep(self) -> str:
+        """Send the machine to sleep."""
+        return await self.async_send_action(LOCAL_ACTION_SLEEP)
+
+    async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
+        """Select a brew profile via POST /api/profiles and update coordinator state immediately."""
+        profiles_resp = await self.local_api.async_select_profile(profile_id)
+        prev = self.data
+        now_dt = dt_util.utcnow()
+        self._last_profiles_mono = time.monotonic()
+
+        updated = MaroLocalData(
+            status=prev.status if prev else (self._last_status or "idle"),
+            active_profile_id=profiles_resp.active,
+            profiles=profiles_resp.profiles,
+            last_status_change=prev.last_status_change if prev else now_dt,
+            last_profiles_update=now_dt,
+        )
+        self.async_set_updated_data(updated)
+        return profiles_resp
+
+    async def async_refresh_all(self) -> None:
+        """Force immediate refresh of both local status and profiles."""
+        self._force_profiles_next = True
+        await self.async_refresh()
 
 
 @dataclass(slots=True)
@@ -81,7 +339,7 @@ class MaroCoordinatorData:
 
 
 class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
-    """Coordinate multi-tier polling, caching, and write synchronization for MARO Model 1."""
+    """Coordinate optional MARO Cloud polling, caching, and hybrid local integration."""
 
     config_entry: ConfigEntry
 
@@ -89,10 +347,17 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self,
         hass: HomeAssistant,
         config_entry: ConfigEntry,
-        auth: MaroAuthClient,
-        api: MaroApiClient,
+        auth: MaroAuthClient | None,
+        api: MaroApiClient | None,
+        local_coordinator: MaroLocalCoordinator | None = None,
     ) -> None:
-        """Initialize the coordinator."""
+        """Initialize the MARO coordinator (Local-only, Cloud-only, or Hybrid)."""
+        self.cloud_enabled: bool = auth is not None and api is not None
+        self.local_coordinator: MaroLocalCoordinator | None = local_coordinator
+        self.local_api: MaroLocalApiClient | None = (
+            local_coordinator.local_api if local_coordinator is not None else None
+        )
+
         scan_interval = max(
             MIN_SCAN_INTERVAL,
             int(config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
@@ -102,7 +367,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{config_entry.entry_id}",
-            update_interval=timedelta(seconds=scan_interval),
+            update_interval=timedelta(seconds=scan_interval) if self.cloud_enabled else None,
         )
         self.auth = auth
         self.api = api
@@ -117,12 +382,14 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self._last_catalog_update: float = float("-inf")
         self._last_manual_force_mono: float = float("-inf")
         self._smart_plug_off_since: float | None = None
+        self._local_asleep_since: float | None = None
         self._last_seen_shot_id: str | None = None
         self._initialized: bool = False
         self._force_next_refresh: bool = False
         self._pending_shot_refresh: bool = False
         self._display_name_override: str | None = config_entry.data.get(CONF_DISPLAY_NAME) or None
         self._selected_shot_id: str | None = None
+        self._post_brew_unsubs: list[CALLBACK_TYPE] = []
 
         # Runtime maintenance thresholds (updatable via Number entities or Options)
         self.backflush_threshold: int = int(
@@ -138,9 +405,32 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self._cached_coffees: list[dict[str, Any]] = []
         self._cached_roasters: list[dict[str, Any]] = []
 
+        if not self.cloud_enabled:
+            self.data = MaroCoordinatorData()
+
+    @property
+    def local_enabled(self) -> bool:
+        """Return True when the Firmware 2.2+ Local REST API is configured."""
+        return self.local_coordinator is not None
+
+    @property
+    def local_host(self) -> str | None:
+        """Return the configured local host/IP if local API is enabled."""
+        if self.local_api is not None:
+            return self.local_api.host
+        raw = self.config_entry.data.get(CONF_LOCAL_HOST)
+        return str(raw) if raw else None
+
+    @property
+    def local_data(self) -> MaroLocalData | None:
+        """Return latest local coordinator snapshot if local API is enabled."""
+        if self.local_coordinator is None:
+            return None
+        return self.local_coordinator.data
+
     @property
     def write_actions_enabled(self) -> bool:
-        """Return True only when the user explicitly opted into admin write actions."""
+        """Return True only when the user explicitly opted into admin cloud write actions."""
         return bool(self.config_entry.options.get(CONF_ENABLE_WRITE_ACTIONS, False))
 
     @property
@@ -174,6 +464,37 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             self.data.display_name = new_name
             self.async_update_listeners()
 
+    def cancel_pending_tasks(self) -> None:
+        """Cancel any scheduled post-brew cloud sync timers (called on entry unload)."""
+        while self._post_brew_unsubs:
+            unsub = self._post_brew_unsubs.pop()
+            unsub()
+
+    def schedule_post_brew_cloud_sync(self) -> None:
+        """Schedule delayed cloud new-shot checks after local status exits `brewing`."""
+        if not self.cloud_enabled or self.api is None:
+            return
+
+        self.cancel_pending_tasks()
+        shot_id_before = self._last_seen_shot_id
+        _LOGGER.debug(
+            "Local brew finished; scheduling cloud shot sync checks in %s seconds",
+            POST_BREW_CLOUD_SYNC_DELAYS,
+        )
+
+        for delay in POST_BREW_CLOUD_SYNC_DELAYS:
+
+            def _make_callback(expected_before: str | None) -> Callable[[datetime], None]:
+                def _on_timer(_now: datetime) -> None:
+                    if self._last_seen_shot_id != expected_before:
+                        return
+                    self.hass.async_create_task(self.async_check_for_new_shot())
+
+                return _on_timer
+
+            unsub = async_call_later(self.hass, delay, _make_callback(shot_id_before))
+            self._post_brew_unsubs.append(unsub)
+
     async def async_force_refresh(
         self,
         *,
@@ -181,7 +502,13 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         include_slow: bool = False,
         bypass_cooldown: bool = False,
     ) -> None:
-        """Force a refresh; throttle x-force-refresh headers to avoid server cache-busting."""
+        """Force immediate refresh of local API and/or cloud API."""
+        if self.local_coordinator is not None:
+            await self.local_coordinator.async_refresh_all()
+
+        if not self.cloud_enabled:
+            return
+
         now = time.monotonic()
         if bypass_cooldown or (now - self._last_manual_force_mono) >= MANUAL_REFRESH_COOLDOWN_SECONDS:
             self._force_next_refresh = True
@@ -197,11 +524,13 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         await self.async_refresh()
 
     async def async_check_for_new_shot(self) -> bool:
-        """Lightweight single-call probe for GbS/automations (no x-force-refresh).
+        """Lightweight single-call cloud probe for post-brew sync & GbS/automations.
 
         Checks only the newest shot metadata (`pageSize=1`) and triggers a full
         coordinator refresh solely when a new `shotId` actually appeared.
         """
+        if not self.cloud_enabled or self.api is None:
+            return False
         raw_backoff = getattr(self.api, "rate_limited_remaining", 0.0)
         if isinstance(raw_backoff, (int, float)) and raw_backoff > 0:
             return False
@@ -236,6 +565,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self, *, force: bool = False
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Lazily fetch coffees & roasters on demand with a 24h cache."""
+        if not self.cloud_enabled or self.api is None:
+            return [], []
         now = time.monotonic()
         if (
             not force
@@ -255,19 +586,31 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         return coffees, roasters
 
     def _should_skip_poll_for_smart_plug(self, now: float) -> bool:
-        """Throttle polling to 1h heartbeat while linked Smart Plug switch is OFF."""
+        """Throttle cloud polling to 1h heartbeat while Smart Plug is OFF or local machine sleeps."""
         sw_entity = self.smart_plug_switch_entity
-        if not sw_entity:
-            self._smart_plug_off_since = None
-            return False
-        state = self.hass.states.get(sw_entity)
-        if state is not None and state.state == STATE_OFF:
-            if self._smart_plug_off_since is None:
-                self._smart_plug_off_since = now
-            if (now - self._smart_plug_off_since) <= SMART_PLUG_OFF_GRACE_SECONDS:
+        if sw_entity:
+            state = self.hass.states.get(sw_entity)
+            if state is not None and state.state == STATE_OFF:
+                if self._smart_plug_off_since is None:
+                    self._smart_plug_off_since = now
+                if (now - self._smart_plug_off_since) <= SMART_PLUG_OFF_GRACE_SECONDS:
+                    return False
+                return (now - self._last_poll_mono) < SMART_PLUG_OFF_POLL_INTERVAL
+        self._smart_plug_off_since = None
+
+        # Hybrid optimization: throttle cloud polling while local API confirms machine is sleeping
+        if (
+            self.local_coordinator is not None
+            and self.local_coordinator.last_update_success
+            and self.local_coordinator.data is not None
+            and self.local_coordinator.data.status in LOCAL_ASLEEP_STATUSES
+        ):
+            if self._local_asleep_since is None:
+                self._local_asleep_since = now
+            if (now - self._local_asleep_since) <= LOCAL_SLEEP_CLOUD_GRACE_SECONDS:
                 return False
             return (now - self._last_poll_mono) < SMART_PLUG_OFF_POLL_INTERVAL
-        self._smart_plug_off_since = None
+        self._local_asleep_since = None
         return False
 
     async def async_get_shot_detail_cached(
@@ -278,6 +621,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         force: bool = False,
     ) -> dict[str, Any]:
         """Fetch full 10 Hz shot data with LRU caching."""
+        if not self.cloud_enabled or self.api is None:
+            return {}
         # Fast path: latest shot already includes full curves
         if (
             not force
@@ -307,6 +652,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
     async def async_get_profile_cached(self, shot_id: str, *, force: bool = False) -> dict[str, Any]:
         """Fetch recipe/profile template with LRU caching."""
+        if not self.cloud_enabled or self.api is None:
+            return {}
         if not force and shot_id in self._profile_cache:
             self._profile_cache.move_to_end(shot_id)
             return self._profile_cache[shot_id]
@@ -350,6 +697,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
     async def _async_update_data(self) -> MaroCoordinatorData:
         """Fetch MARO Cloud state using server-friendly two-stage change detection."""
         prev = self.data or MaroCoordinatorData()
+        if not self.cloud_enabled or self.api is None or self.auth is None:
+            return prev
+
         force = self._force_next_refresh
         self._force_next_refresh = False
         pending_full = self._pending_shot_refresh
@@ -366,9 +716,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             )
             return prev
 
-        # Throttle scheduled background polls while linked Smart Plug switch is OFF
+        # Throttle scheduled background polls while Smart Plug is OFF or local machine is sleeping
         if self._initialized and not force and not pending_full and self._should_skip_poll_for_smart_plug(now):
-            _LOGGER.debug("MARO Smart Plug is OFF; skipping scheduled cloud poll")
+            _LOGGER.debug("MARO machine is off/sleeping; skipping scheduled cloud poll")
             return prev
 
         claims = self.auth.claims
@@ -534,6 +884,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
     async def _async_fetch_slow_tier(self) -> dict[str, Any]:
         """Fetch slow-changing endpoints backing active sensors (every 24h)."""
+        if self.api is None:
+            return {}
         result: dict[str, Any] = {}
         tasks = {
             "changelog": self.api.async_get_changelog,
@@ -563,6 +915,11 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         raw_dose = shot.get("dose")
         raw_yield = shot.get("yield")
         raw_duration = shot.get("duration")
+        share_url = (
+            self.api.build_share_url(shot_id)
+            if self.api is not None and shot.get("shared") and shot_id
+            else None
+        )
         payload: dict[str, Any] = {
             "entry_id": self.config_entry.entry_id,
             "shot_id": shot_id,
@@ -576,7 +933,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             "duration_s": raw_duration if raw_duration is not None else (analytics.duration_s if analytics else None),
             "brew_temp_c": shot.get("brew_temp"),
             "grind_size": shot.get("grind_size"),
-            "share_url": self.api.build_share_url(shot_id) if shot.get("shared") and shot_id else None,
+            "share_url": share_url,
         }
         if analytics:
             payload.update(

@@ -1,4 +1,4 @@
-"""Home Assistant Services (Read & Write actions) for MARO Model 1."""
+"""Home Assistant Services (Local Firmware 2.2+ Control & Optional Cloud Read/Write) for MARO Model 1."""
 
 from __future__ import annotations
 
@@ -11,14 +11,26 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import voluptuous as vol
 
 from .analytics import analyze_shot
-from .api import MaroApiError
+from .api import MaroApiClient, MaroApiError
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
-from .coordinator import MaroDataUpdateCoordinator
+from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
 from .entity import async_require_write_access
+from .local_api import (
+    PROFILE_ID_RE,
+    MaroLocalApiError,
+    MaroLocalBusyError,
+    MaroLocalNotFoundError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# Service names (destructive delete_shot / register_machine / remove_machine intentionally omitted)
+# Local REST API services (Firmware 2.2+)
+SERVICE_PREHEAT = "preheat"
+SERVICE_SLEEP = "sleep"
+SERVICE_SELECT_PROFILE = "select_profile"
+SERVICE_GET_LOCAL_PROFILES = "get_local_profiles"
+
+# Cloud services (destructive delete_shot / register_machine / remove_machine intentionally omitted)
 SERVICE_SHARE_SHOT = "share_shot"
 SERVICE_MARK_AS_RECIPE = "mark_as_recipe"
 SERVICE_CREATE_COFFEE = "create_coffee"
@@ -31,6 +43,10 @@ SERVICE_SEARCH_PROFILES = "search_profiles"
 SERVICE_SEARCH_COFFEES = "search_coffees"
 
 ALL_SERVICES = (
+    SERVICE_PREHEAT,
+    SERVICE_SLEEP,
+    SERVICE_SELECT_PROFILE,
+    SERVICE_GET_LOCAL_PROFILES,
     SERVICE_SHARE_SHOT,
     SERVICE_MARK_AS_RECIPE,
     SERVICE_CREATE_COFFEE,
@@ -41,6 +57,26 @@ ALL_SERVICES = (
     SERVICE_GET_PROFILE_TEMPLATE,
     SERVICE_SEARCH_PROFILES,
     SERVICE_SEARCH_COFFEES,
+)
+
+SCHEMA_ENTRY_ONLY = vol.Schema(
+    {
+        vol.Optional("entry_id"): str,
+    }
+)
+
+SCHEMA_SELECT_PROFILE = vol.Schema(
+    {
+        vol.Optional("entry_id"): str,
+        vol.Required("profile_id"): str,
+    }
+)
+
+SCHEMA_GET_LOCAL_PROFILES = vol.Schema(
+    {
+        vol.Optional("entry_id"): str,
+        vol.Optional("refresh", default=False): bool,
+    }
 )
 
 SCHEMA_SHARE_SHOT = vol.Schema(
@@ -150,18 +186,118 @@ def get_coordinator(hass: HomeAssistant, entry_id: str | None = None) -> MaroDat
     return next(iter(coordinators.values()))
 
 
+def _require_local(coord: MaroDataUpdateCoordinator) -> MaroLocalCoordinator:
+    """Ensure the Firmware 2.2+ local REST API is configured on the entry."""
+    if not coord.local_enabled or coord.local_coordinator is None:
+        raise ServiceValidationError(
+            "MARO Model 1 Local REST API (Firmware 2.2+) is not configured for this entry. "
+            "Use 'Reconfigure' on the integration to add your machine's host and API token."
+        )
+    return coord.local_coordinator
+
+
+def _require_cloud(coord: MaroDataUpdateCoordinator) -> MaroApiClient:
+    """Ensure MARO Home Cloud is configured on the entry."""
+    if not coord.cloud_enabled or coord.api is None:
+        raise ServiceValidationError(
+            "MARO Home Cloud is not configured for this entry. "
+            "Use 'Reconfigure' on the integration to connect your MARO Home account."
+        )
+    return coord.api
+
+
 def async_register_services(hass: HomeAssistant) -> None:
     """Register all MARO Model 1 Home Assistant services."""
-    if hass.services.has_service(DOMAIN, SERVICE_SHARE_SHOT):
+    if hass.services.has_service(DOMAIN, SERVICE_PREHEAT):
         return
+
+    # -------------------------------------------------------------------------
+    # Local REST API Services (Firmware 2.2+)
+    # -------------------------------------------------------------------------
+
+    async def handle_preheat(call: ServiceCall) -> ServiceResponse:
+        coord = get_coordinator(hass, call.data.get("entry_id"))
+        local = _require_local(coord)
+        try:
+            status = await local.async_preheat()
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(f"MARO Model 1 is busy and cannot preheat: {err}") from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(f"Failed to preheat MARO Model 1: {err}") from err
+        return {"status": status}
+
+    async def handle_sleep(call: ServiceCall) -> ServiceResponse:
+        coord = get_coordinator(hass, call.data.get("entry_id"))
+        local = _require_local(coord)
+        try:
+            status = await local.async_sleep()
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(f"MARO Model 1 is busy and cannot sleep: {err}") from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(f"Failed to send MARO Model 1 to sleep: {err}") from err
+        return {"status": status}
+
+    async def handle_select_profile(call: ServiceCall) -> ServiceResponse:
+        coord = get_coordinator(hass, call.data.get("entry_id"))
+        local = _require_local(coord)
+        raw_profile = call.data["profile_id"].strip()
+        profile_id = raw_profile
+
+        if not PROFILE_ID_RE.match(profile_id):
+            # Allow matching by formatted label from select entity as a convenience
+            matched = (
+                local.data.profiles_response.label_map().get(raw_profile)
+                if local.data is not None
+                else None
+            )
+            if matched is None:
+                raise ServiceValidationError(
+                    f"Invalid profile_id '{raw_profile}'. Expected format 'roaster/coffee/profile' "
+                    "(e.g. '0/0/0') or an exact profile option label."
+                )
+            profile_id = matched.id
+
+        try:
+            resp = await local.async_select_profile(profile_id)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(
+                f"MARO Model 1 is busy and cannot switch brew profile: {err}"
+            ) from err
+        except MaroLocalNotFoundError as err:
+            raise ServiceValidationError(
+                f"MARO Model 1 did not find profile '{profile_id}': {err}"
+            ) from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(
+                f"Failed to select brew profile '{profile_id}': {err}"
+            ) from err
+        return resp.to_dict()
+
+    async def handle_get_local_profiles(call: ServiceCall) -> ServiceResponse:
+        coord = get_coordinator(hass, call.data.get("entry_id"))
+        local = _require_local(coord)
+        if bool(call.data["refresh"]) or local.data is None:
+            await local.async_refresh_all()
+        if local.data is None:
+            raise HomeAssistantError("MARO Model 1 local data is currently unavailable")
+        payload = local.data.profiles_response.to_dict()
+        payload["status"] = local.data.status
+        return payload
+
+    # -------------------------------------------------------------------------
+    # MARO Home Cloud Services (Optional)
+    # -------------------------------------------------------------------------
 
     async def handle_share_shot(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         await async_require_write_access(hass, coord, call.context)
         shot_id = call.data["shot_id"].strip()
         shared = bool(call.data["shared"])
         try:
-            res = await coord.api.async_set_shot_shared(shot_id, shared)
+            res = await api.async_set_shot_shared(shot_id, shared)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to share/unshare shot {shot_id}: {err}") from err
         coord.invalidate_shot_cache(shot_id)
@@ -169,19 +305,20 @@ def async_register_services(hass: HomeAssistant) -> None:
         return {
             "shot_id": shot_id,
             "shared": bool(res.get("shared", shared)),
-            "share_url": coord.api.build_share_url(shot_id) if shared else None,
+            "share_url": api.build_share_url(shot_id) if shared else None,
         }
 
     async def handle_mark_as_recipe(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         await async_require_write_access(hass, coord, call.context)
         shot_id = call.data["shot_id"].strip()
         mark = bool(call.data["mark_as_recipe"])
         auto_share = bool(call.data["auto_share"])
         try:
-            await coord.api.async_set_shot_recipe(shot_id, mark)
+            await api.async_set_shot_recipe(shot_id, mark)
             if mark and auto_share:
-                await coord.api.async_set_shot_shared(shot_id, True)
+                await api.async_set_shot_shared(shot_id, True)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to update recipe flag for {shot_id}: {err}") from err
         coord.invalidate_shot_cache(shot_id)
@@ -189,11 +326,12 @@ def async_register_services(hass: HomeAssistant) -> None:
         return {
             "shot_id": shot_id,
             "marked_as_recipe": mark,
-            "share_url": coord.api.build_share_url(shot_id) if (mark and auto_share) else None,
+            "share_url": api.build_share_url(shot_id) if (mark and auto_share) else None,
         }
 
     async def handle_create_coffee(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         await async_require_write_access(hass, coord, call.context)
         payload: dict[str, Any] = {"name": call.data["name"].strip()}
         for field_name in ("roaster", "origin", "description", "url"):
@@ -202,7 +340,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         if isinstance(call.data.get("extra_fields"), dict):
             payload.update(call.data["extra_fields"])
         try:
-            result = await coord.api.async_create_coffee(payload)
+            result = await api.async_create_coffee(payload)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to create coffee: {err}") from err
         coord.invalidate_catalog_cache()
@@ -210,12 +348,13 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_change_display_name(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         await async_require_write_access(hass, coord, call.context)
         new_name = " ".join(call.data["new_name"].strip().split())[:60]
         if not new_name:
             raise ServiceValidationError("new_name must not be empty")
         try:
-            await coord.api.async_change_display_name(new_name)
+            await api.async_change_display_name(new_name)
         except (MaroApiError, ValueError) as err:
             raise HomeAssistantError(f"Failed to change display name: {err}") from err
         coord.set_display_name_local(new_name)
@@ -223,6 +362,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_get_shot_detail(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        _require_cloud(coord)
         shot_id = call.data["shot_id"].strip()
         shared = bool(call.data["shared"])
         include_curves = bool(call.data["include_curves"])
@@ -251,8 +391,9 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_list_shots(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         try:
-            return await coord.api.async_get_shots_list(
+            return await api.async_get_shots_list(
                 page=call.data["page"],
                 page_size=call.data["page_size"],
                 search=call.data["search"],
@@ -265,6 +406,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_get_shot_stats(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         start_d = call.data.get("start_date")
         end_d = call.data.get("end_date")
         days = call.data.get("days")
@@ -283,7 +425,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                     f"Date range exceeds MARO limit of {MAX_DATE_RANGE_DAYS} days"
                 )
         try:
-            data = await coord.api.async_get_shot_stats(
+            data = await api.async_get_shot_stats(
                 start_date=start_d,
                 end_date=end_d,
                 force_refresh=bool(call.data["force_refresh"]),
@@ -294,6 +436,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_get_profile_template(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        _require_cloud(coord)
         shot_id = call.data["shot_id"].strip()
         try:
             profile = await coord.async_get_profile_cached(shot_id)
@@ -303,11 +446,12 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_search_profiles(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         query = call.data["query"].strip()
         if not query:
             raise ServiceValidationError("Search query must not be empty")
         try:
-            return await coord.api.async_search_profiles(
+            return await api.async_search_profiles(
                 query=query,
                 recipes_only=call.data["recipes_only"],
                 curated=call.data["curated"],
@@ -319,17 +463,32 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_search_coffees(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
+        api = _require_cloud(coord)
         query = call.data.get("query", "").strip()
         try:
             if query:
-                coffees = await coord.api.async_search_coffees(query)
+                coffees = await api.async_search_coffees(query)
             else:
                 coffees, _ = await coord.async_get_catalog_cached()
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to search coffees: {err}") from err
         return {"coffees": coffees}
 
-    # Register Opt-In Admin Write Services (OPTIONAL response)
+    # Register Local REST API Services (Firmware 2.2+)
+    hass.services.async_register(
+        DOMAIN, SERVICE_PREHEAT, handle_preheat, schema=SCHEMA_ENTRY_ONLY, supports_response=SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SLEEP, handle_sleep, schema=SCHEMA_ENTRY_ONLY, supports_response=SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SELECT_PROFILE, handle_select_profile, schema=SCHEMA_SELECT_PROFILE, supports_response=SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_GET_LOCAL_PROFILES, handle_get_local_profiles, schema=SCHEMA_GET_LOCAL_PROFILES, supports_response=SupportsResponse.ONLY
+    )
+
+    # Register Opt-In Admin Cloud Write Services (OPTIONAL response)
     hass.services.async_register(
         DOMAIN, SERVICE_SHARE_SHOT, handle_share_shot, schema=SCHEMA_SHARE_SHOT, supports_response=SupportsResponse.OPTIONAL
     )
@@ -343,7 +502,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_CHANGE_DISPLAY_NAME, handle_change_display_name, schema=SCHEMA_CHANGE_DISPLAY_NAME, supports_response=SupportsResponse.OPTIONAL
     )
 
-    # Register Read/Query Services
+    # Register Cloud Read/Query Services
     hass.services.async_register(
         DOMAIN, SERVICE_GET_SHOT_DETAIL, handle_get_shot_detail, schema=SCHEMA_GET_SHOT_DETAIL, supports_response=SupportsResponse.ONLY
     )

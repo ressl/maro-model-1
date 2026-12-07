@@ -1,8 +1,8 @@
 """Home Assistant WebSocket API for MARO Model 1 Lovelace Custom Cards.
 
-Serves full 10 Hz shot curves, shot comparison data, date-range statistics,
-profile templates, community search, and coffee/roaster catalogs on demand
-without bloating the Home Assistant Recorder database.
+Serves live local status & profiles (Firmware 2.2+) plus optional MARO Home Cloud
+10 Hz shot curves, comparison data, statistics, profile templates, and catalogs
+on demand without bloating the Home Assistant Recorder database.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import voluptuous as vol
 from .analytics import analyze_shot, compare_firmware_versions
 from .api import MaroApiError
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
+from .coordinator import MaroDataUpdateCoordinator
 from .services import get_coordinator
 
 
@@ -71,6 +72,44 @@ def _serialize_machine(
     }
 
 
+def _serialize_local(coord: MaroDataUpdateCoordinator) -> dict[str, Any] | None:
+    """Serialize live Firmware 2.2+ local REST API state for custom cards."""
+    if not coord.local_enabled or coord.local_coordinator is None:
+        return None
+    local_coord = coord.local_coordinator
+    local_data = local_coord.data
+    if local_data is None:
+        return {
+            "host": coord.local_host,
+            "available": False,
+            "status": None,
+            "is_awake": False,
+            "is_ready": False,
+            "is_busy": False,
+            "can_control": False,
+            "active_profile_id": None,
+            "active_profile": None,
+            "profiles": [],
+            "last_status_change": None,
+        }
+    prof_dict = local_data.profiles_response.to_dict()
+    return {
+        "host": coord.local_host,
+        "available": bool(local_coord.last_update_success),
+        "status": local_data.status,
+        "is_awake": local_data.is_awake,
+        "is_ready": local_data.is_ready,
+        "is_busy": local_data.is_busy,
+        "can_control": local_data.can_control,
+        "active_profile_id": prof_dict["active"],
+        "active_profile": prof_dict["active_profile"],
+        "profiles": prof_dict["profiles"],
+        "last_status_change": (
+            local_data.last_status_change.isoformat() if local_data.last_status_change else None
+        ),
+    }
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/get_state",
@@ -83,7 +122,7 @@ async def ws_get_dashboard_state(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return full dashboard bootstrap payload (latest shot + curves, machines, stats, catalog)."""
+    """Return full dashboard bootstrap payload (local live state + optional cloud curves/stats)."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
     except HomeAssistantError as err:
@@ -91,20 +130,24 @@ async def ws_get_dashboard_state(
         return
 
     data = coord.data
-    if not data:
+    if not coord.local_enabled and not data:
         connection.send_result(msg["id"], {"ready": False})
         return
 
-    machines = [
-        _serialize_machine(
-            mid,
-            data.machine_stats.get(mid, {}),
-            backflush_threshold=coord.backflush_threshold,
-            descale_threshold=coord.descale_threshold,
-            latest_changelog_version=data.latest_changelog_version,
-        )
-        for mid in data.machine_ids
-    ]
+    machines = (
+        [
+            _serialize_machine(
+                mid,
+                data.machine_stats.get(mid, {}),
+                backflush_threshold=coord.backflush_threshold,
+                descale_threshold=coord.descale_threshold,
+                latest_changelog_version=data.latest_changelog_version,
+            )
+            for mid in data.machine_ids
+        ]
+        if coord.cloud_enabled and data is not None
+        else []
+    )
 
     today_shots, today_dose, today_yield = coord.get_today_stats()
     d30_shots, d30_dose, d30_yield = coord.get_30d_totals()
@@ -114,29 +157,32 @@ async def ws_get_dashboard_state(
         {
             "ready": True,
             "entry_id": coord.config_entry.entry_id,
+            "cloud_enabled": coord.cloud_enabled,
+            "local_enabled": coord.local_enabled,
+            "local": _serialize_local(coord),
             "write_actions_enabled": coord.write_actions_enabled,
-            "display_name": data.display_name,
+            "display_name": data.display_name if data else "",
             "machines": machines,
             "smart_plug": {
                 "switch_entity": coord.smart_plug_switch_entity,
                 "power_entity": coord.smart_plug_power_entity,
             },
             "selected_shot_id": coord.selected_shot_id,
-            "latest_shot": data.latest_shot,
+            "latest_shot": data.latest_shot if data else None,
             "latest_analytics": data.latest_shot_analytics.to_dict()
-            if data.latest_shot_analytics
+            if data and data.latest_shot_analytics
             else None,
-            "recent_shots": data.recent_shots,
-            "total_shots_library": data.total_shots_library,
+            "recent_shots": data.recent_shots if data else [],
+            "total_shots_library": data.total_shots_library if data else 0,
             "today": {"shots": today_shots, "dose_g": today_dose, "yield_ml": today_yield},
             "last_30d": {"shots": d30_shots, "dose_g": d30_dose, "yield_ml": d30_yield},
-            "shot_stats": data.shot_stats,
-            "latest_video": data.latest_video,
-            "latest_changelog_version": data.latest_changelog_version,
-            "latest_changelog_notes": data.latest_changelog_notes,
-            "events": data.events,
-            "coffees_count": len(data.coffees),
-            "roasters_count": len(data.roasters),
+            "shot_stats": data.shot_stats if data else {},
+            "latest_video": data.latest_video if data else None,
+            "latest_changelog_version": data.latest_changelog_version if data else None,
+            "latest_changelog_notes": data.latest_changelog_notes if data else "",
+            "events": data.events if data else [],
+            "coffees_count": len(data.coffees) if data else 0,
+            "roasters_count": len(data.roasters) if data else 0,
         },
     )
 
@@ -159,6 +205,9 @@ async def ws_get_shot_detail(
     """Return full 10 Hz shot telemetry & computed analytics for any shot ID."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         detail = await coord.async_get_shot_detail_cached(
             msg["shot_id"].strip(),
             shared=bool(msg["shared"]),
@@ -202,6 +251,9 @@ async def ws_list_shots(
     """Return paginated/searchable user shot library."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         res = await coord.api.async_get_shots_list(
             page=msg["page"],
             page_size=msg["page_size"],
@@ -235,6 +287,9 @@ async def ws_get_shot_stats(
     """Return daily & top-item shot statistics for a custom date range (up to 100 days)."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         start_d = msg.get("start_date")
         end_d = msg.get("end_date")
         days = int(msg.get("days", 30))
@@ -269,6 +324,9 @@ async def ws_get_profile_template(
     """Return MARO profile/recipe stage template for a shot ID."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         profile = await coord.async_get_profile_cached(msg["shot_id"].strip())
     except (HomeAssistantError, MaroApiError) as err:
         connection.send_error(msg["id"], "api_error", str(err))
@@ -296,6 +354,9 @@ async def ws_search_profiles(
     """Search community and curated MARO / roaster profiles."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         res = await coord.api.async_search_profiles(
             query=msg["query"],
             recipes_only=msg["recipes_only"],
@@ -325,6 +386,9 @@ async def ws_get_coffees(
     """Return curated MARO coffees & roasters catalog (or live search)."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         query = msg.get("query", "").strip()
         if query:
             coffees = await coord.api.async_search_coffees(query)
@@ -352,6 +416,9 @@ async def ws_get_maro_year(
     """Return annual MARO Year summary if available."""
     try:
         coord = get_coordinator(hass, msg.get("entry_id"))
+        if not coord.cloud_enabled or coord.api is None:
+            connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
+            return
         year_data = coord.data.maro_year if coord.data else None
         if year_data is None:
             year_data = await coord.api.async_get_maro_year()

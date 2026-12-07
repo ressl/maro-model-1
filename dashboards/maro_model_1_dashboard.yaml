@@ -34,11 +34,17 @@ views:
     max_columns: 3
     badges:
       - type: entity
+        entity: sensor.maro_model_1_machine_status
+        name: Status
+      - type: entity
         entity: sensor.maro_model_1_shots_today
         name: Heute
       - type: entity
         entity: sensor.maro_model_1_coffee_used_today
         name: Kaffee heute
+      - type: entity
+        entity: binary_sensor.maro_model_1_water_tank_empty
+        name: Wassertank
       - type: entity
         entity: binary_sensor.maro_model_1_backflush_due
         name: Rückspülen
@@ -71,12 +77,24 @@ views:
               columns: full
 
           - type: heading
-            heading: Status & Schnellaktionen
+            heading: Lokale Steuerung & Schnellaktionen
             icon: mdi:gesture-tap-button
+          - type: tile
+            entity: switch.maro_model_1_power
+            name: Betrieb / Vorheizen
+            color: purple
+          - type: tile
+            entity: sensor.maro_model_1_machine_status
+            name: Live-Status
+            color: amber
+          - type: entities
+            entities:
+              - entity: select.maro_model_1_active_brew_profile
+                name: Aktives Brühprofil
           - type: tile
             entity: binary_sensor.maro_model_1_last_shot_shared
             name: Letzter Bezug geteilt
-            color: purple
+            color: indigo
           - type: tile
             entity: binary_sensor.maro_model_1_last_shot_marked_as_recipe
             name: Als Rezept markiert

@@ -31,12 +31,14 @@ from .const import (
     CHANNELING_LEVELS,
     FLOW_CATEGORIES,
     GRIND_FEEDBACK_OPTIONS,
+    LOCAL_MACHINE_STATUSES,
+    LOCAL_PROFILE_MODES,
     RATIO_CATEGORIES,
     TARGET_MATCH_LEVELS,
     UI_MODE_LABELS,
 )
-from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroMachineEntity
+from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
+from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
 
 
 def _nested_name(obj: Any) -> str | None:
@@ -46,6 +48,98 @@ def _nested_name(obj: Any) -> str | None:
     if isinstance(obj, str) and obj.strip():
         return obj.strip()
     return None
+
+
+LOCAL_STATUS_ICONS: dict[str, str] = {
+    "sleeping": "mdi:power-sleep",
+    "starting": "mdi:power-cycle",
+    "idle": "mdi:coffee-maker",
+    "circulating": "mdi:thermometer-chevron-up",
+    "brewing": "mdi:coffee",
+    "cleaning": "mdi:shimmer",
+    "hotwater": "mdi:kettle-steam",
+    "steaming": "mdi:weather-fog",
+    "cooling": "mdi:snowflake-thermometer",
+    "flushing": "mdi:water-sync",
+    "water_empty": "mdi:water-alert-outline",
+    "water_full": "mdi:water-check-outline",
+    "preheating": "mdi:fire",
+    "preheated": "mdi:coffee-maker-check",
+    "panic": "mdi:alert-octagon",
+    "shutting_down": "mdi:power-standby",
+    "service": "mdi:wrench",
+}
+
+
+@dataclass(frozen=True, kw_only=True)
+class MaroLocalSensorDescription(SensorEntityDescription):
+    """Describe a Firmware 2.2+ local REST API sensor."""
+
+    value_fn: Callable[[MaroLocalData], Any]
+    attr_fn: Callable[[MaroLocalData, MaroDataUpdateCoordinator], dict[str, Any]] | None = None
+    icon_fn: Callable[[MaroLocalData], str] | None = None
+
+
+LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
+    MaroLocalSensorDescription(
+        key="machine_status",
+        translation_key="machine_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(LOCAL_MACHINE_STATUSES),
+        icon="mdi:coffee-maker",
+        value_fn=lambda d: d.status,
+        icon_fn=lambda d: LOCAL_STATUS_ICONS.get(d.status, "mdi:coffee-maker"),
+        attr_fn=lambda d, h: {
+            "is_awake": d.is_awake,
+            "is_ready": d.is_ready,
+            "is_busy": d.is_busy,
+            "can_control": d.can_control,
+            "host": h.local_host,
+            "last_status_change": d.last_status_change.isoformat()
+            if d.last_status_change
+            else None,
+        },
+    ),
+    MaroLocalSensorDescription(
+        key="active_profile",
+        translation_key="active_profile",
+        icon="mdi:coffee-maker-outline",
+        value_fn=lambda d: d.active_profile.name if d.active_profile else None,
+        attr_fn=lambda d, _: {
+            "profile_id": d.active_profile_id,
+            "roaster": d.active_profile.roaster if d.active_profile else None,
+            "coffee": d.active_profile.coffee if d.active_profile else None,
+            "mode": d.active_profile.mode if d.active_profile else None,
+            "profile_count": len(d.profiles),
+        },
+    ),
+    MaroLocalSensorDescription(
+        key="active_coffee",
+        translation_key="active_coffee",
+        icon="mdi:seed",
+        value_fn=lambda d: d.active_profile.coffee if d.active_profile else None,
+        attr_fn=lambda d, _: {
+            "roaster": d.active_profile.roaster if d.active_profile else None,
+            "profile_id": d.active_profile_id,
+            "profile_name": d.active_profile.name if d.active_profile else None,
+            "mode": d.active_profile.mode if d.active_profile else None,
+        },
+    ),
+    MaroLocalSensorDescription(
+        key="active_roaster",
+        translation_key="active_roaster",
+        icon="mdi:store",
+        value_fn=lambda d: d.active_profile.roaster if d.active_profile else None,
+    ),
+    MaroLocalSensorDescription(
+        key="active_mode",
+        translation_key="active_mode",
+        icon="mdi:speedometer",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(LOCAL_PROFILE_MODES),
+        value_fn=lambda d: d.active_profile.mode if d.active_profile else None,
+    ),
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -235,7 +329,9 @@ def _last_shot_attrs(c: MaroDataUpdateCoordinator) -> dict[str, Any]:
         "ui_mode": UI_MODE_LABELS.get(int(shot.get("ui_mode", 0)), "explorer"),
         "shared": bool(shot.get("shared")),
         "marked_as_recipe": bool(shot.get("markedAsRecipe")),
-        "share_url": c.api.build_share_url(shot_id) if shot.get("shared") and shot_id else None,
+        "share_url": c.api.build_share_url(shot_id)
+        if c.api is not None and shot.get("shared") and shot_id
+        else None,
         "sample_count": len(shot.get("time") or []),
         "uses_bluetooth_scale": any((w or 0) > 0.3 for w in (shot.get("weight") or [])),
     }
@@ -547,7 +643,8 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:share-variant",
         value_fn=lambda c: (
             c.api.build_share_url(str(c.data.latest_shot["shotId"]))
-            if c.data
+            if c.api is not None
+            and c.data
             and c.data.latest_shot
             and c.data.latest_shot.get("shared")
             and c.data.latest_shot.get("shotId")
@@ -684,23 +781,64 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 sensors from a config entry."""
+    """Set up MARO Model 1 sensors (local and/or cloud) from a config entry."""
     coordinator = entry.runtime_data
     entities: list[SensorEntity] = []
 
-    machine_ids = coordinator.data.machine_ids if coordinator.data else []
-    for machine_id in machine_ids:
-        stats = coordinator.data.machine_stats.get(machine_id, {}) if coordinator.data else {}
-        for desc in MACHINE_SENSORS:
-            # Skip optional telemetry fields not reported by this firmware version
-            if desc.optional_field and desc.optional_field not in stats:
-                continue
-            entities.append(MaroMachineSensor(coordinator, machine_id, desc))
+    if coordinator.local_enabled:
+        for local_desc in LOCAL_SENSORS:
+            entities.append(MaroLocalSensor(coordinator, local_desc))
 
-    for desc in ACCOUNT_SENSORS:
-        entities.append(MaroAccountSensor(coordinator, desc))
+    if coordinator.cloud_enabled:
+        machine_ids = coordinator.data.machine_ids if coordinator.data else []
+        for machine_id in machine_ids:
+            stats = coordinator.data.machine_stats.get(machine_id, {}) if coordinator.data else {}
+            for desc in MACHINE_SENSORS:
+                # Skip optional telemetry fields not reported by this firmware version
+                if desc.optional_field and desc.optional_field not in stats:
+                    continue
+                entities.append(MaroMachineSensor(coordinator, machine_id, desc))
+
+        for desc in ACCOUNT_SENSORS:
+            entities.append(MaroAccountSensor(coordinator, desc))
 
     async_add_entities(entities)
+
+
+class MaroLocalSensor(MaroLocalEntity, SensorEntity):
+    """Representation of a MARO Model 1 Firmware 2.2+ local REST API sensor."""
+
+    entity_description: MaroLocalSensorDescription
+
+    def __init__(
+        self,
+        hub: MaroDataUpdateCoordinator,
+        description: MaroLocalSensorDescription,
+    ) -> None:
+        """Initialize the local sensor."""
+        super().__init__(hub, f"sensor_{description.key}")
+        self.entity_description = description
+
+    @property
+    def icon(self) -> str | None:
+        """Return dynamic icon based on live status if defined."""
+        if self.entity_description.icon_fn and self.local_data is not None:
+            return self.entity_description.icon_fn(self.local_data)
+        return self.entity_description.icon
+
+    @property
+    def native_value(self) -> Any:
+        """Return the local sensor value."""
+        if self.local_data is None:
+            return None
+        return self.entity_description.value_fn(self.local_data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return optional extra state attributes."""
+        if not self.entity_description.attr_fn or self.local_data is None:
+            return None
+        return self.entity_description.attr_fn(self.local_data, self._hub)
 
 
 class MaroMachineSensor(MaroMachineEntity, SensorEntity):

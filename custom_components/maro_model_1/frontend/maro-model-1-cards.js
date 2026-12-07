@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "1.0.4";
+  const VERSION = "2.0.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -71,6 +71,31 @@
       firmware_update: "Update",
       power_on: "Eingeschaltet",
       power_off: "Ausgeschaltet",
+      preheat: "Vorheizen",
+      sleep: "Standby",
+      active_profile: "Aktives Brühprofil",
+      local_api: "Lokal",
+      local_offline: "Offline",
+      cloud_not_connected: "MARO Home Cloud ist nicht verbunden (optional über „Neu konfigurieren“ aktivierbar).",
+      status_map: {
+        sleeping: "Standby",
+        starting: "Startet",
+        idle: "Bereit",
+        circulating: "Vorwärmen",
+        brewing: "Bezug läuft",
+        cleaning: "Reinigung",
+        hotwater: "Heißwasser",
+        steaming: "Dampf",
+        cooling: "Kühlt ab",
+        flushing: "Spülen",
+        water_empty: "Wassertank leer",
+        water_full: "Tank bestätigen",
+        preheating: "Heizt vor",
+        preheated: "Vorgeheizt",
+        panic: "Störung",
+        shutting_down: "Fährt herunter",
+        service: "Servicemodus",
+      },
       tab_library: "Bezugsdatenbank",
       tab_profiles: "Profilsuche",
       tab_roasters: "Kaffees & Röster",
@@ -153,6 +178,31 @@
       firmware_update: "Update",
       power_on: "Powered On",
       power_off: "Powered Off",
+      preheat: "Preheat",
+      sleep: "Sleep",
+      active_profile: "Active Brew Profile",
+      local_api: "Local",
+      local_offline: "Offline",
+      cloud_not_connected: "MARO Home Cloud is not connected (optionally enable via Reconfigure).",
+      status_map: {
+        sleeping: "Sleeping",
+        starting: "Starting",
+        idle: "Idle",
+        circulating: "Circulating",
+        brewing: "Brewing",
+        cleaning: "Cleaning",
+        hotwater: "Hot water",
+        steaming: "Steaming",
+        cooling: "Cooling down",
+        flushing: "Flushing",
+        water_empty: "Water tank empty",
+        water_full: "Confirm water tank",
+        preheating: "Preheating",
+        preheated: "Preheated",
+        panic: "Fault",
+        shutting_down: "Shutting down",
+        service: "Service mode",
+      },
       tab_library: "Shot Library",
       tab_profiles: "Profile Search",
       tab_roasters: "Coffees & Roasters",
@@ -648,7 +698,11 @@
             id.endsWith("total_shots") ||
             id.endsWith("share_latest_shot") ||
             id.endsWith("mark_latest_shot_as_recipe") ||
-            id.endsWith("inspected_shot"))
+            id.endsWith("inspected_shot") ||
+            id.endsWith("machine_status") ||
+            id.endsWith("active_brew_profile") ||
+            id.endsWith("active_profile") ||
+            id.endsWith("_power"))
       );
       return keys.map((k) => `${k}:${hass.states[k]?.state}:${hass.states[k]?.last_updated}`).join("|");
     }
@@ -869,9 +923,13 @@
       const lang = getLang(h);
 
       if (!shot) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${
-          this._loading ? esc(t(h, "loading")) : esc(t(h, "no_shots"))
-        }</div></ha-card>`;
+        const emptyMsg =
+          this._state && this._state.cloud_enabled === false
+            ? t(h, "cloud_not_connected")
+            : this._loading
+            ? t(h, "loading")
+            : t(h, "no_shots");
+        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(emptyMsg)}</div></ha-card>`;
         return;
       }
 
@@ -1401,6 +1459,10 @@
     }
 
     async _onStateLoaded() {
+      if (this._state?.cloud_enabled === false) {
+        this._stats = null;
+        return;
+      }
       if (this._days === 30 && this._state?.shot_stats) {
         this._stats = this._state.shot_stats;
       } else {
@@ -1474,7 +1536,11 @@
     _render() {
       const h = this._hass;
       const stats = this._stats || this._state?.shot_stats;
-      if (!stats) {
+      if (this._state && this._state.cloud_enabled === false) {
+        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
+        return;
+      }
+      if (!stats || !stats.daily) {
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`;
         return;
       }
@@ -1605,9 +1671,15 @@
   }
 
   // ===========================================================================
-  // CARD 3: custom:maro-maintenance-card — Machine Cockpit & Optional Smart Plug
+  // CARD 3: custom:maro-maintenance-card — Machine Cockpit (Local Control + Maintenance)
   // ===========================================================================
   class MaroMaintenanceCard extends MaroBaseCard {
+    constructor() {
+      super();
+      this._localError = "";
+      this._localBusy = false;
+    }
+
     getCardSize() {
       return 5;
     }
@@ -1618,6 +1690,32 @@
 
     _onHassUpdate() {
       if (this._state) this._render();
+    }
+
+    _statusBadgeClass(local) {
+      if (!local || !local.available || !local.status) return "danger";
+      const s = local.status;
+      if (s === "idle" || s === "preheated") return "ok";
+      if (s === "water_empty" || s === "panic") return "danger";
+      if (s === "brewing" || s === "steaming" || s === "hotwater" || s === "cleaning") return "gold";
+      if (s === "preheating" || s === "circulating" || s === "flushing" || s === "cooling" || s === "water_full" || s === "starting") return "warn";
+      return "";
+    }
+
+    async _runLocalService(service, data = {}) {
+      if (this._localBusy) return;
+      this._localBusy = true;
+      this._localError = "";
+      this._render();
+      try {
+        await this._callService(service, data);
+        await this._fetchBootstrap();
+      } catch (err) {
+        this._localError = err?.message || String(err);
+      } finally {
+        this._localBusy = false;
+        this._render();
+      }
     }
 
     _ringSvg(value, max, label) {
@@ -1643,13 +1741,17 @@
 
     _render() {
       const h = this._hass;
+      const lang = getLang(h);
       const machines = this._state?.machines || [];
-      if (!machines.length) {
+      const local = this._state?.local || null;
+      const hasLocal = Boolean(this._state?.local_enabled && local);
+      const m = machines.length ? machines[0] : null;
+
+      if (!m && !hasLocal) {
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`;
         return;
       }
 
-      const m = machines[0];
       const swEntity = this._config.power_switch || this._state?.smart_plug?.switch_entity;
       const pwEntity = this._config.power_sensor || this._state?.smart_plug?.power_entity;
       const swState = swEntity && h?.states?.[swEntity];
@@ -1673,6 +1775,73 @@
             </div>`
           : "";
 
+      const statusLabel = hasLocal
+        ? local.available && local.status
+          ? I18N[lang]?.status_map?.[local.status] || local.status
+          : t(h, "local_offline")
+        : "";
+      const statusBadgeClass = hasLocal ? this._statusBadgeClass(local) : "";
+
+      const localControlHtml = hasLocal
+        ? `<div class="local-panel">
+            <div class="local-top">
+              <div class="controls">
+                <button class="btn ${local.is_awake ? "active" : ""}" id="btn-preheat" ${
+                  this._localBusy || !local.available ? "disabled" : ""
+                }>🔥 ${esc(t(h, "preheat"))}</button>
+                <button class="btn ${local.available && !local.is_awake ? "active" : ""}" id="btn-sleep" ${
+                  this._localBusy || !local.available ? "disabled" : ""
+                }>🌙 ${esc(t(h, "sleep"))}</button>
+              </div>
+              ${
+                local.active_profile
+                  ? `<span class="badge">${esc(String(local.active_profile.mode || "").toUpperCase())}</span>`
+                  : ""
+              }
+            </div>
+            ${
+              local.profiles && local.profiles.length
+                ? `<div class="profile-row">
+                    <label class="kpi-label" for="sel-local-profile">${esc(t(h, "active_profile"))}</label>
+                    <select class="sel" id="sel-local-profile" style="width:100%;" ${
+                      this._localBusy || !local.available ? "disabled" : ""
+                    }>
+                      ${local.profiles
+                        .map(
+                          (p) =>
+                            `<option value="${esc(p.id)}" ${
+                              p.id === local.active_profile_id ? "selected" : ""
+                            }>${esc(p.label || `${p.roaster} · ${p.coffee} — ${p.name}`)}</option>`
+                        )
+                        .join("")}
+                    </select>
+                  </div>`
+                : ""
+            }
+            ${this._localError ? `<div class="local-err">${esc(this._localError)}</div>` : ""}
+          </div>`
+        : "";
+
+      const kickerDetail = m
+        ? `#${String(m.machine_id).slice(-4)}`
+        : local?.host
+        ? `${t(h, "local_api")} · ${local.host}`
+        : "";
+
+      const maintenanceHtml = m
+        ? `<div class="rings">
+            ${this._ringSvg(m.shots_since_backflush, m.backflush_threshold, t(h, "backflush"))}
+            ${this._ringSvg(m.shots_since_descale, m.descale_threshold, t(h, "descale"))}
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "shots"))}</div><div class="kpi-val">${m.shots_total}</div></div>
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "water_total"))}</div><div class="kpi-val">${fmtNum(m.water_used_l, 2)} L</div></div>
+            ${m.water_since_descale_l != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "water_descale"))}</div><div class="kpi-val">${fmtNum(m.water_since_descale_l, 2)} L</div></div>` : ""}
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "energy_total"))}</div><div class="kpi-val">${fmtNum(m.energy_kwh, 2)} kWh</div></div>
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "on_time"))}</div><div class="kpi-val">${esc(fmtDurationHuman(m.on_time_seconds))}</div></div>
+          </div>`
+        : "";
+
       this.shadowRoot.innerHTML = `
         <style>
           ${BASE_STYLES}
@@ -1688,38 +1857,52 @@
             padding: 10px 12px; margin-bottom: 14px; border-radius: 12px;
             background: rgba(144, 33, 138, 0.1); border: 1px solid rgba(197, 91, 197, 0.28);
           }
+          .local-panel {
+            display: grid; gap: 10px;
+            padding: 12px; margin-bottom: 14px; border-radius: 12px;
+            background: rgba(127, 127, 127, 0.06); border: 1px solid var(--maro-border);
+          }
+          .local-top {
+            display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+          }
+          .profile-row { display: grid; gap: 5px; }
+          .local-err { font-size: 0.78rem; color: #f87171; }
         </style>
         <ha-card>
           <div class="header-row">
             <div>
-              <div class="kicker">MARO MODEL 1 · #${esc(String(m.machine_id).slice(-4))}</div>
+              <div class="kicker">MARO MODEL 1${kickerDetail ? ` · ${esc(kickerDetail)}` : ""}</div>
               <h2 class="title">${esc(this._config.title || "Maschinen-Cockpit")}</h2>
             </div>
             <div class="controls">
-              <span class="badge ${m.update_available ? "warn" : "ok"}">v${esc(m.version || "?")} · ${esc(
-                m.update_available ? `${t(h, "firmware_update")} ${m.latest_changelog_version}` : t(h, "firmware_ok")
-              )}</span>
+              ${hasLocal ? `<span class="badge ${statusBadgeClass}">● ${esc(statusLabel)}</span>` : ""}
+              ${
+                m
+                  ? `<span class="badge ${m.update_available ? "warn" : "ok"}">v${esc(m.version || "?")} · ${esc(
+                      m.update_available ? `${t(h, "firmware_update")} ${m.latest_changelog_version}` : t(h, "firmware_ok")
+                    )}</span>`
+                  : ""
+              }
               <button class="btn" id="btn-sync">↻</button>
             </div>
           </div>
 
+          ${localControlHtml}
           ${smartPlugHtml}
-
-          <div class="rings">
-            ${this._ringSvg(m.shots_since_backflush, m.backflush_threshold, t(h, "backflush"))}
-            ${this._ringSvg(m.shots_since_descale, m.descale_threshold, t(h, "descale"))}
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "shots"))}</div><div class="kpi-val">${m.shots_total}</div></div>
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "water_total"))}</div><div class="kpi-val">${fmtNum(m.water_used_l, 2)} L</div></div>
-            ${m.water_since_descale_l != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "water_descale"))}</div><div class="kpi-val">${fmtNum(m.water_since_descale_l, 2)} L</div></div>` : ""}
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "energy_total"))}</div><div class="kpi-val">${fmtNum(m.energy_kwh, 2)} kWh</div></div>
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "on_time"))}</div><div class="kpi-val">${esc(fmtDurationHuman(m.on_time_seconds))}</div></div>
-          </div>
+          ${maintenanceHtml}
         </ha-card>
       `;
 
+      this.shadowRoot.getElementById("btn-preheat")?.addEventListener("click", () => {
+        this._runLocalService("preheat");
+      });
+      this.shadowRoot.getElementById("btn-sleep")?.addEventListener("click", () => {
+        this._runLocalService("sleep");
+      });
+      this.shadowRoot.getElementById("sel-local-profile")?.addEventListener("change", (e) => {
+        const pid = e.target.value;
+        if (pid) this._runLocalService("select_profile", { profile_id: pid });
+      });
       this.shadowRoot.getElementById("btn-plug")?.addEventListener("click", () => {
         if (!swEntity) return;
         const dom = swEntity.split(".")[0];
@@ -1825,6 +2008,11 @@
 
     _render() {
       const h = this._hass;
+
+      if (this._state && this._state.cloud_enabled === false) {
+        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
+        return;
+      }
 
       let body = "";
       if (this._tab === "library") {
@@ -2029,7 +2217,7 @@
   const DEFINITIONS = [
     ["maro-shot-card", MaroShotCard, "MARO Model 1: Interactive Shotviewer", "10 Hz extraction curves, comparison, playback, grind feedback & QR sharing"],
     ["maro-stats-card", MaroStatsCard, "MARO Model 1: Statistics & Top Beans", "7/30/90-day daily shot chart and top roasters, coffees & profiles"],
-    ["maro-maintenance-card", MaroMaintenanceCard, "MARO Model 1: Machine Cockpit", "Maintenance rings (backflush/descale), water, energy, firmware & smart plug"],
+    ["maro-maintenance-card", MaroMaintenanceCard, "MARO Model 1: Machine Cockpit", "Live local status, Preheat/Sleep & Profile control, maintenance rings, water, energy & smart plug"],
     ["maro-explore-card", MaroExploreCard, "MARO Model 1: Library & Explorer", "Search shots, community profiles with QR codes & roaster catalog"],
   ];
 

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import pathlib
+import re
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import Context, Event, HomeAssistant
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -19,38 +28,189 @@ from custom_components.maro_model_1.const import (
     CONF_SMART_PLUG_SWITCH,
     DOMAIN,
     EVENT_NEW_SHOT,
+    EVENT_STATUS_CHANGED,
+    LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
+from custom_components.maro_model_1.local_api import (
+    MaroLocalBusyError,
+    MaroLocalConnectionError,
+)
 
-from .conftest import SAMPLE_SHOTS_LIST, build_sample_shot, make_config_entry_data
+from .conftest import (
+    SAMPLE_LOCAL_HOST,
+    SAMPLE_SHOTS_LIST,
+    build_sample_shot,
+    make_config_entry_data,
+    make_hybrid_config_entry_data,
+    make_local_config_entry_data,
+)
 
 
 async def _setup_integration(
     hass: HomeAssistant,
-    mock_maro_api: MagicMock,
+    mock_maro_api: MagicMock | None = None,
+    mock_maro_local_api: MagicMock | None = None,
     *,
+    mode: str = "cloud",
     options: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
+    if mode == "local":
+        data = make_local_config_entry_data()
+        unique_id = f"local_{SAMPLE_LOCAL_HOST}"
+        title = f"MARO Model 1 ({SAMPLE_LOCAL_HOST})"
+    elif mode == "hybrid":
+        data = make_hybrid_config_entry_data()
+        unique_id = "user-sub-001"
+        title = "MARO Model 1 (Barista Test)"
+    else:
+        data = make_config_entry_data()
+        unique_id = "user-sub-001"
+        title = "MARO Model 1 (Barista Test)"
+
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="user-sub-001",
-        title="MARO Model 1 (Barista Test)",
-        data=make_config_entry_data(),
+        unique_id=unique_id,
+        title=title,
+        data=data,
         options=options or {},
     )
     entry.add_to_hass(hass)
 
-    with patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api):
+    with (
+        patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api),
+        patch(
+            "custom_components.maro_model_1.MaroLocalApiClient",
+            return_value=mock_maro_local_api,
+        ),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
 
 
+async def _assert_dashboard_entities_exist(hass: HomeAssistant, dash_file: str) -> None:
+    """Assert every active entity ID referenced in a dashboard YAML exists in HA."""
+    dash_path = pathlib.Path(dash_file)
+    dash_yaml = await hass.async_add_executor_job(dash_path.read_text, "utf-8")
+    active_lines = "\n".join(
+        line for line in dash_yaml.splitlines() if not line.lstrip().startswith("#")
+    )
+    referenced = set(
+        re.findall(
+            r"(?:sensor|binary_sensor|switch|button|text|number|select|update)\.maro_model_1_[a-z0-9_]+",
+            active_lines,
+        )
+    )
+    missing = [eid for eid in sorted(referenced) if hass.states.get(eid) is None]
+    assert missing == [], f"{dash_file} references unknown entity IDs: {missing}"
+
+
+async def test_local_only_setup_entities_controls_and_dashboard(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock
+) -> None:
+    """Verify 100% local Firmware 2.2+ setup, controls, status transitions, and local dashboard."""
+    entry = await _setup_integration(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    coordinator = entry.runtime_data
+    assert coordinator.local_enabled is True
+    assert coordinator.cloud_enabled is False
+
+    # Local sensors
+    status = hass.states.get("sensor.maro_model_1_machine_status")
+    assert status is not None
+    assert status.state == "idle"
+    assert status.attributes["is_awake"] is True
+    assert status.attributes["is_ready"] is True
+    assert status.attributes["can_control"] is True
+    assert status.attributes["host"] == SAMPLE_LOCAL_HOST
+
+    assert hass.states.get("sensor.maro_model_1_active_profile").state == "Espresso"
+    assert hass.states.get("sensor.maro_model_1_active_coffee").state == "Startup Sip"
+    assert hass.states.get("sensor.maro_model_1_active_roaster").state == "MARO"
+    assert hass.states.get("sensor.maro_model_1_active_mode").state == "explorer"
+
+    # Local binary sensors
+    assert hass.states.get("binary_sensor.maro_model_1_ready").state == STATE_ON
+    assert hass.states.get("binary_sensor.maro_model_1_brewing").state == STATE_OFF
+    assert hass.states.get("binary_sensor.maro_model_1_water_tank_empty").state == STATE_OFF
+    assert hass.states.get("binary_sensor.maro_model_1_machine_fault").state == STATE_OFF
+
+    # Cloud entities MUST NOT be registered in Local-only mode
+    assert hass.states.get("sensor.maro_model_1_total_shots") is None
+    assert hass.states.get("sensor.maro_model_1_last_shot") is None
+    assert hass.states.get("update.maro_model_1_firmware") is None
+    assert hass.states.get("number.maro_model_1_backflush_reminder_interval") is None
+    assert hass.states.get("select.maro_model_1_inspected_shot") is None
+
+    # Verify every entity ID in the local dashboard exists
+    await _assert_dashboard_entities_exist(hass, "dashboards/maro_model_1_local_dashboard.yaml")
+
+    # Listen for status change events
+    status_events: list[Event] = []
+    hass.bus.async_listen(EVENT_STATUS_CHANGED, status_events.append)
+
+    # Power switch OFF -> POST /api/action {action: sleep}
+    power = hass.states.get("switch.maro_model_1_power")
+    assert power is not None and power.state == STATE_ON
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.maro_model_1_power"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_OFF
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
+    assert len(status_events) == 1
+    assert status_events[0].data["old_status"] == "idle"
+    assert status_events[0].data["new_status"] == "sleeping"
+
+    # Power switch ON -> POST /api/action {action: preheat}
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.maro_model_1_power"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_ON
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "preheating"
+
+    # Active brew profile select -> POST /api/profiles
+    prof_sel = hass.states.get("select.maro_model_1_active_brew_profile")
+    assert prof_sel is not None
+    assert len(prof_sel.attributes["options"]) == 5
+    target_opt = "MARO · MIX MIX — KARACHO (Expert)"
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.maro_model_1_active_brew_profile", "option": target_opt},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.maro_model_1_active_profile").state == "KARACHO"
+    assert hass.states.get("sensor.maro_model_1_active_coffee").state == "MIX MIX"
+    assert hass.states.get("sensor.maro_model_1_active_mode").state == "expert"
+
+    # Busy 409 translates to HomeAssistantError
+    mock_maro_local_api.async_send_action.side_effect = MaroLocalBusyError("brewing", status=409)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": "button.maro_model_1_sleep"}, blocking=True
+        )
+
+    # Water empty & fault states flip binary sensors
+    mock_maro_local_api._state["status"] = "water_empty"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("binary_sensor.maro_model_1_water_tank_empty").state == STATE_ON
+    assert hass.states.get("binary_sensor.maro_model_1_ready").state == STATE_OFF
+
+    mock_maro_local_api._state["status"] = "panic"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("binary_sensor.maro_model_1_machine_fault").state == STATE_ON
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_setup_entities_values_and_energy_water_classes(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:
-    """Verify all 8 platforms register cleanly with correct values, units, and Energy/Water classes."""
-    entry = await _setup_integration(hass, mock_maro_api)
+    """Verify legacy Cloud-only setup registers cleanly with Energy/Water classes & no local entities."""
+    entry = await _setup_integration(hass, mock_maro_api, mode="cloud")
 
     # Machine sensors (Energy & Water Dashboard compatible)
     energy = hass.states.get("sensor.maro_model_1_total_energy_used")
@@ -102,37 +262,77 @@ async def test_setup_entities_values_and_energy_water_classes(
     assert upd.state == STATE_OFF
     assert upd.attributes["installed_version"] == "2.1.37"
 
-    # Read-only by default: write switches & display_name text entity MUST NOT be created
+    # Cloud-only entry MUST NOT create local entities or opt-in cloud write entities
+    assert hass.states.get("sensor.maro_model_1_machine_status") is None
+    assert hass.states.get("switch.maro_model_1_power") is None
     assert hass.states.get("switch.maro_model_1_share_latest_shot") is None
     assert hass.states.get("switch.maro_model_1_mark_latest_shot_as_recipe") is None
     assert hass.states.get("text.maro_model_1_account_display_name") is None
 
-    # Verify every active entity ID referenced in dashboards/maro_model_1_dashboard.yaml exists!
-    import pathlib
-    import re
-
-    dash_path = pathlib.Path("dashboards/maro_model_1_dashboard.yaml")
-    dash_yaml = await hass.async_add_executor_job(dash_path.read_text, "utf-8")
-    active_lines = "\n".join(
-        line for line in dash_yaml.splitlines() if not line.lstrip().startswith("#")
-    )
-    referenced = set(
-        re.findall(
-            r"(?:sensor|binary_sensor|switch|button|text|number|select|update)\.maro_model_1_[a-z0-9_]+",
-            active_lines,
-        )
-    )
-    missing = [eid for eid in sorted(referenced) if hass.states.get(eid) is None]
-    assert missing == [], f"Dashboard references unknown entity IDs: {missing}"
-
     # Unload cleanly
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_hybrid_setup_single_device_dashboard_post_brew_sync_and_sleep(
+    hass: HomeAssistant,
+    mock_maro_api: MagicMock,
+    mock_maro_local_api: MagicMock,
+) -> None:
+    """Verify Hybrid mode unifies local+cloud onto 1 device, syncs post-brew, and handles sleep/offline."""
+    entry = await _setup_integration(
+        hass,
+        mock_maro_api=mock_maro_api,
+        mock_maro_local_api=mock_maro_local_api,
+        mode="hybrid",
+    )
+    coordinator = entry.runtime_data
+    assert coordinator.local_enabled is True
+    assert coordinator.cloud_enabled is True
+
+    # Single unified HA device for all local & cloud entities
+    dev_reg = dr.async_get(hass)
+    devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+    assert len(devices) == 1
+    assert devices[0].name == "MARO Model 1"
+
+    # Verify every active entity ID in the Hybrid dashboard exists
+    await _assert_dashboard_entities_exist(hass, "dashboards/maro_model_1_dashboard.yaml")
+
+    # Local brewing -> idle transition schedules post-brew cloud shot sync
+    mock_maro_local_api._state["status"] = "brewing"
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("binary_sensor.maro_model_1_brewing").state == STATE_ON
+
+    with patch.object(coordinator, "schedule_post_brew_cloud_sync") as mock_schedule:
+        # Rebind callback to mocked method to verify invocation cleanly
+        coordinator.local_coordinator.set_on_brew_finished(mock_schedule)
+        mock_maro_local_api._state["status"] = "idle"
+        await coordinator.local_coordinator.async_refresh()
+        mock_schedule.assert_called_once()
+
+    # Sleep-aware cloud polling throttle: when sleeping past grace period, cloud poll skips API
+    mock_maro_local_api._state["status"] = "sleeping"
+    await coordinator.local_coordinator.async_refresh()
+    coordinator._local_asleep_since = time.monotonic() - LOCAL_SLEEP_CLOUD_GRACE_SECONDS - 10
+    mock_maro_api.async_get_shots_list.reset_mock()
+    await coordinator.async_refresh()
+    mock_maro_api.async_get_shots_list.assert_not_awaited()
+
+    # Independent availability: local offline marks local entities unavailable while cloud stays up
+    mock_maro_local_api.async_get_status.side_effect = MaroLocalConnectionError("unplugged")
+    await coordinator.local_coordinator.async_refresh()
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == STATE_UNAVAILABLE
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.maro_model_1_total_shots").state == "124"
+    assert hass.states.get("sensor.maro_model_1_last_shot").state == "MARO – Startup Sip"
+
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_write_entities_opt_in_admin_only_and_controls(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:
-    """Verify opt-in write entities block non-admin users and work for admins."""
+    """Verify opt-in cloud write entities block non-admin users and work for admins."""
     await _setup_integration(hass, mock_maro_api, options={CONF_ENABLE_WRITE_ACTIONS: True})
 
     admin_user = await hass.auth.async_create_user("Admin Barista", group_ids=[GROUP_ID_ADMIN])

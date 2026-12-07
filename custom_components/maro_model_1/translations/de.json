@@ -2,19 +2,57 @@
   "config": {
     "step": {
       "user": {
-        "title": "MARO Model 1 verbinden (MARO Home)",
-        "description": "Wähle deine Anmeldemethode für MARO Home. Der **manuelle Browser-Login (PKCE)** speichert nur OAuth-Tokens (kein Passwort in Home Assistant), während **E-Mail & Passwort** optional das 24-Stunden-SPA-Limit von Microsoft Entra überbrückt (speichert das Passwort in der HA-Konfiguration).",
+        "title": "MARO Model 1 verbinden",
+        "description": "Verbinde dich direkt über die **lokale REST API (Firmware 2.2+)** für Live-Status, Vorheizen/Standby und Brühprofil-Auswahl — optional kombinierbar mit der **MARO Home Cloud** für 10-Hz-Kurven, Extraktionsanalyse, Wartungszähler und Energie-/Wasser-Dashboards.",
+        "menu_options": {
+          "local": "Lokale API — Firmware 2.2+ (Empfohlen, optional mit Cloud)",
+          "pkce": "Nur MARO Home Cloud — Manueller Browser-Login (PKCE, ohne Passwort)",
+          "credentials": "Nur MARO Home Cloud — E-Mail & Passwort (optional für 24h-Erneuerung)"
+        }
+      },
+      "local": {
+        "title": "MARO Model 1 — Lokale REST API (Firmware 2.2+)",
+        "description": "IP-Adresse / Hostname und API-Token findest du direkt auf dem Display deiner Model 1 unter **Einstellungen → System → API-Token**.\n\nDie Maschine nutzt HTTPS (Port 443) mit einem selbstsignierten Zertifikat (`MARO Root CA`), daher ist die SSL-Prüfung standardmäßig deaktiviert.\n\n{error_detail}",
+        "data": {
+          "local_host": "IP-Adresse oder Hostname der Maschine (z. B. 192.168.1.50)",
+          "local_api_token": "API-Token (Einstellungen → System → API-Token)",
+          "local_verify_ssl": "TLS-Zertifikat prüfen (nur wenn MARO Root CA vertraut wird)",
+          "add_cloud": "Zusätzlich MARO Home Cloud verbinden (Bezüge, 10-Hz-Kurven, Wartung & Energie)"
+        }
+      },
+      "cloud_menu": {
+        "title": "MARO Home Cloud verbinden (Optional)",
+        "description": "Wähle deine Anmeldemethode für MARO Home (`home.maro.coffee`) für Bezugshistorie, 10-Hz-Extraktionskurven, Wasser-/Energiezähler und Wartungsstatistiken.",
         "menu_options": {
           "pkce": "Manueller Browser-Login (PKCE — ohne Passwort-Speicherung, 24h-SPA-Token)",
           "credentials": "E-Mail & Passwort (optional — speichert Passwort in HA-Config für 24h-Erneuerung)"
         }
       },
+      "reconfigure": {
+        "title": "MARO Model 1 neu konfigurieren",
+        "description": "Füge die lokale REST API (Firmware 2.2+) hinzu oder aktualisiere Host/Token, verbinde bzw. aktualisiere MARO Home Cloud oder wechsle zwischen Lokal- und Hybrid-Modus.",
+        "menu_options": {
+          "local": "Lokale REST API einrichten / aktualisieren (Host & API-Token)",
+          "cloud_menu": "MARO Home Cloud verbinden / aktualisieren",
+          "disconnect_cloud": "MARO Home Cloud trennen (auf rein lokal wechseln)",
+          "disconnect_local": "Lokale REST API trennen (auf rein Cloud wechseln)"
+        }
+      },
+      "disconnect_cloud": {
+        "title": "MARO Home Cloud trennen",
+        "description": "Bestätige das Entfernen der MARO-Home-Cloud-Zugangsdaten. Deine lokalen Firmware-2.2-Entitäten (Status, Vorheizen/Standby, aktives Profil) laufen komplett lokal weiter."
+      },
+      "disconnect_local": {
+        "title": "Lokale REST API trennen",
+        "description": "Bestätige das Entfernen von Host und API-Token der lokalen REST API. Deine MARO-Home-Cloud-Entitäten bleiben aktiv."
+      },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Deine MARO-Home-Sitzung ist abgelaufen (Microsoft-Entra-SPA-Tokens gelten maximal 24 Stunden). Melde dich per **manuellem Browser-Login (PKCE)** ohne Passwort-Speicherung neu an oder nutze optional **E-Mail & Passwort**.",
+        "description": "Zugangsdaten oder API-Token wurden abgelehnt. Aktualisiere unten die betroffene Verbindung.",
         "menu_options": {
-          "pkce": "Manueller Browser-Login (PKCE — ohne Passwort-Speicherung)",
-          "credentials": "E-Mail & Passwort (optional — speichert Passwort in HA-Config für 24h-Erneuerung)"
+          "local": "Lokales API-Token aktualisieren (Firmware 2.2+)",
+          "pkce": "MARO Home Cloud — Manueller Browser-Login (PKCE, ohne Passwort)",
+          "credentials": "MARO Home Cloud — E-Mail & Passwort (optional für 24h-Erneuerung)"
         }
       },
       "credentials": {
@@ -34,6 +72,9 @@
       }
     },
     "error": {
+      "cannot_connect": "Lokale REST API der MARO Model 1 über HTTPS (Port 443) nicht erreichbar. Prüfe, ob die Maschine eingeschaltet ist und Firmware 2.2+ läuft. Details siehe oben.",
+      "invalid_host": "Ungültige IP-Adresse oder ungültiger Hostname. Gib z. B. 192.168.1.50 ein.",
+      "invalid_token": "Die MARO Model 1 hat das API-Token abgelehnt (HTTP 401). Prüfe Einstellungen → System → API-Token an der Maschine.",
       "invalid_credentials": "Ungültige E-Mail oder falsches Passwort (oder Anmeldung von MARO Home abgelehnt). Details siehe oben.",
       "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL aus der Adresszeile.",
       "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue URL ein.",
@@ -41,19 +82,21 @@
       "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
     },
     "abort": {
-      "already_configured": "Dieses MARO-Home-Konto ist bereits eingerichtet.",
-      "reauth_successful": "Erneute Anmeldung bei MARO Home erfolgreich."
+      "already_configured": "Diese MARO Model 1 oder dieses Konto ist bereits eingerichtet.",
+      "reauth_successful": "Erneute Anmeldung bei MARO Model 1 erfolgreich.",
+      "reconfigure_successful": "MARO Model 1 Konfiguration erfolgreich aktualisiert."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "MARO Model 1 Optionen",
-        "description": "Konfiguriere Read-Only-Modus bzw. optionale Admin-Schreibfunktionen, serverfreundliche Abfrageintervalle, Wartungserinnerungen und optional einen Smart Plug (drosselt Cloud-Abfragen im ausgeschalteten Zustand).",
+        "description": "Konfiguriere Abfrageintervalle, Wartungserinnerungen, optionale Cloud-Schreibfunktionen und einen Smart Plug. Um Host/Token der lokalen API (Firmware 2.2+) oder MARO Home Cloud hinzuzufügen bzw. zu ändern, nutze **Neu konfigurieren** an der Integration.",
         "data": {
-          "enable_write_actions": "Schreibfunktionen aktivieren (nur HA-Admins: Bezüge teilen, Rezepte, Kaffee anlegen, Anzeigename)",
-          "scan_interval": "Prüfintervall auf neue Bezüge (leichtgewichtige Metadaten-Abfrage)",
-          "stats_scan_interval": "Aktualisierungsintervall für Maschinen-Zähler im Leerlauf",
+          "local_scan_interval": "Abfrageintervall der lokalen REST API (LAN)",
+          "enable_write_actions": "Cloud-Schreibfunktionen aktivieren (nur HA-Admins: Bezüge teilen, Rezepte, Kaffee anlegen, Anzeigename)",
+          "scan_interval": "Cloud-Prüfintervall auf neue Bezüge (leichtgewichtige Metadaten-Abfrage)",
+          "stats_scan_interval": "Cloud-Aktualisierungsintervall für Maschinen-Zähler im Leerlauf",
           "backflush_threshold": "Rückspül-Erinnerung nach Bezügen",
           "descale_threshold": "Entkalkungs-Erinnerung nach Bezügen",
           "smart_plug_switch": "Optionaler Smart-Plug-Schalter (Ein/Aus & Polling-Drosselung)",
@@ -64,6 +107,39 @@
   },
   "entity": {
     "sensor": {
+      "machine_status": {
+        "name": "Maschinenstatus",
+        "state": {
+          "sleeping": "Standby",
+          "starting": "Startet",
+          "idle": "Bereit",
+          "circulating": "Vorwärmen (Brühweg)",
+          "brewing": "Bezug läuft",
+          "cleaning": "Reinigung",
+          "hotwater": "Heißwasser",
+          "steaming": "Dampf",
+          "cooling": "Kühlt ab",
+          "flushing": "Spülen",
+          "water_empty": "Wassertank leer",
+          "water_full": "Wassertank nachgefüllt",
+          "preheating": "Heizt vor",
+          "preheated": "Vorgeheizt",
+          "panic": "Störung",
+          "shutting_down": "Fährt herunter",
+          "service": "Servicemodus"
+        }
+      },
+      "active_profile": { "name": "Aktives Profil" },
+      "active_coffee": { "name": "Aktiver Kaffee" },
+      "active_roaster": { "name": "Aktiver Röster" },
+      "active_mode": {
+        "name": "Aktiver Modus",
+        "state": {
+          "explorer": "Explorer",
+          "expert": "Expert",
+          "extreme": "Extreme"
+        }
+      },
       "shots_total": { "name": "Bezüge gesamt" },
       "shots_since_backflush": { "name": "Bezüge seit Rückspülen" },
       "shots_since_descale": { "name": "Bezüge seit Entkalkung" },
@@ -159,6 +235,10 @@
       "latest_changelog": { "name": "Letztes MARO Changelog" }
     },
     "binary_sensor": {
+      "water_tank_empty": { "name": "Wassertank leer" },
+      "machine_fault": { "name": "Maschinenstörung" },
+      "brewing": { "name": "Bezug aktiv" },
+      "ready": { "name": "Betriebsbereit" },
       "backflush_due": { "name": "Rückspülen fällig" },
       "descale_due": { "name": "Entkalkung fällig" },
       "last_shot_channeling": { "name": "Channeling vermutet" },
@@ -166,10 +246,13 @@
       "last_shot_recipe": { "name": "Letzter Bezug als Rezept" }
     },
     "switch": {
+      "machine_power": { "name": "Betrieb / Vorheizen" },
       "share_latest_shot": { "name": "Letzten Bezug teilen" },
       "mark_latest_shot_recipe": { "name": "Letzten Bezug als Rezept markieren" }
     },
     "button": {
+      "preheat": { "name": "Vorheizen" },
+      "sleep": { "name": "Standby" },
       "force_refresh": { "name": "Sofort aktualisieren" },
       "full_sync": { "name": "Katalog & Changelog neu laden" },
       "refresh_claims": { "name": "Kontodaten aktualisieren" }
@@ -182,6 +265,7 @@
       "descale_interval": { "name": "Entkalkungs-Intervall" }
     },
     "select": {
+      "active_brew_profile": { "name": "Aktives Brühprofil" },
       "inspected_shot": { "name": "Ausgewählter Bezug" }
     },
     "update": {
@@ -189,44 +273,60 @@
     }
   },
   "services": {
+    "preheat": {
+      "name": "Maschine aufwecken & vorheizen (Lokal)",
+      "description": "Weckt die MARO Model 1 aus dem Standby und heizt über die lokale REST API vor."
+    },
+    "sleep": {
+      "name": "Maschine in Standby schicken (Lokal)",
+      "description": "Versetzt die freie MARO Model 1 über die lokale REST API in den Standby und schaltet das Display aus."
+    },
+    "select_profile": {
+      "name": "Aktives Brühprofil wählen (Lokal)",
+      "description": "Wechselt das aktive Tagebuch-Brühprofil der MARO Model 1 über die lokale REST API (Maschine muss frei, im Standby oder vorgeheizt sein)."
+    },
+    "get_local_profiles": {
+      "name": "Lokale Brühprofile abrufen (Lokal)",
+      "description": "Lädt alle Tagebuch-Brühprofile sowie das aktuell aktive Profil direkt über die lokale REST API."
+    },
     "share_shot": {
-      "name": "Bezug teilen / Freigabe beenden (Admin, Opt-in)",
-      "description": "Aktiviert oder widerruft den öffentlichen share.maro.coffee-Link eines Bezugs. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
+      "name": "Bezug teilen / Freigabe beenden (Cloud, Admin Opt-in)",
+      "description": "Aktiviert oder widerruft den öffentlichen share.maro.coffee-Link eines Bezugs. Erfordert MARO Home Cloud, aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "mark_as_recipe": {
-      "name": "Bezug als Rezept markieren (Admin, Opt-in)",
-      "description": "Markiert oder entfernt einen Bezug als empfohlenes Profil/Rezept in MARO Home. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
+      "name": "Bezug als Rezept markieren (Cloud, Admin Opt-in)",
+      "description": "Markiert oder entfernt einen Bezug als empfohlenes Profil/Rezept in MARO Home. Erfordert MARO Home Cloud, aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "create_coffee": {
-      "name": "Kaffee anlegen (Admin, Opt-in)",
-      "description": "Legt einen neuen Kaffee-Eintrag in der MARO-Home-Datenbank an. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
+      "name": "Kaffee anlegen (Cloud, Admin Opt-in)",
+      "description": "Legt einen neuen Kaffee-Eintrag in der MARO-Home-Datenbank an. Erfordert MARO Home Cloud, aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "change_display_name": {
-      "name": "Anzeigenamen ändern (Admin, Opt-in)",
-      "description": "Ändert deinen Anzeigenamen in MARO Home und der MARO Community. Erfordert aktivierte Schreibfunktionen und HA-Adminrechte."
+      "name": "Anzeigenamen ändern (Cloud, Admin Opt-in)",
+      "description": "Ändert deinen Anzeigenamen in MARO Home und der MARO Community. Erfordert MARO Home Cloud, aktivierte Schreibfunktionen und HA-Adminrechte."
     },
     "get_shot_detail": {
-      "name": "Bezug-Details abrufen",
-      "description": "Lädt Telemetrie, Extraktionsanalytik und optional 10-Hz-Kurvendaten für eine Shot-ID."
+      "name": "Bezug-Details abrufen (Cloud)",
+      "description": "Lädt Telemetrie, Extraktionsanalytik und optional 10-Hz-Kurvendaten für eine Shot-ID aus MARO Home."
     },
     "list_shots": {
-      "name": "Bezüge auflisten",
+      "name": "Bezüge auflisten (Cloud)",
       "description": "Durchsucht, sortiert und paginiert deine persönliche MARO-Bezugsdatenbank."
     },
     "get_shot_stats": {
-      "name": "Bezugsstatistiken abrufen",
-      "description": "Lädt Tageswerte sowie Top-Röster, -Kaffees und -Profile für bis zu 100 Tage."
+      "name": "Bezugsstatistiken abrufen (Cloud)",
+      "description": "Lädt Tageswerte sowie Top-Röster, -Kaffees und -Profile für bis zu 100 Tage aus MARO Home."
     },
     "get_profile_template": {
-      "name": "Profil-Vorlage abrufen",
-      "description": "Lädt sämtliche Stages und Brühparameter eines Profil-Templates."
+      "name": "Profil-Vorlage abrufen (Cloud)",
+      "description": "Lädt sämtliche Stages und Brühparameter eines Profil-Templates aus MARO Home."
     },
     "search_profiles": {
-      "name": "Community-Profile durchsuchen",
-      "description": "Durchsucht geteilte Community-, Röster- und MARO-Profile."
+      "name": "Community-Profile durchsuchen (Cloud)",
+      "description": "Durchsucht geteilte Community-, Röster- und MARO-Profile in MARO Home."
     },
     "search_coffees": {
-      "name": "Kaffees durchsuchen",
+      "name": "Kaffees durchsuchen (Cloud)",
       "description": "Durchsucht die MARO-Home-Kaffeedatenbank."
     }
   }

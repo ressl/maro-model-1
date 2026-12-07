@@ -21,9 +21,9 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 text entities (only when write actions are explicitly enabled)."""
+    """Set up MARO Model 1 text entities (only when cloud & write actions are enabled)."""
     coordinator = entry.runtime_data
-    if not coordinator.write_actions_enabled:
+    if not coordinator.cloud_enabled or not coordinator.write_actions_enabled:
         registry = er.async_get(hass)
         entity_id = registry.async_get_entity_id(
             "text", DOMAIN, f"{entry.entry_id}_text_display_name"
@@ -55,6 +55,8 @@ class MaroDisplayNameText(MaroBaseEntity, TextEntity):
 
     async def async_set_value(self, value: str) -> None:
         await async_require_write_access(self.hass, self.coordinator, self._context)
+        if self.coordinator.api is None:
+            raise HomeAssistantError("MARO Home Cloud is not connected")
         normalized = " ".join(value.strip().split())[:60]
         if not normalized:
             raise HomeAssistantError("MARO display name cannot be empty")

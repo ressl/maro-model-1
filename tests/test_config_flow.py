@@ -1,11 +1,11 @@
-"""Tests for MARO Model 1 Config Flow (Email+Password & Manual PKCE), Reauth, and Options."""
+"""Tests for MARO Model 1 Config Flow (Local-First, Hybrid, Cloud), Reconfigure, Reauth, and Options."""
 
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -17,12 +17,17 @@ from custom_components.maro_model_1.auth import (
 )
 from custom_components.maro_model_1.const import (
     AUTH_METHOD_CREDENTIALS,
+    CONF_ADD_CLOUD,
     CONF_AUTH_METHOD,
     CONF_BACKFLUSH_THRESHOLD,
     CONF_CALLBACK_URL,
     CONF_DESCALE_THRESHOLD,
     CONF_EMAIL,
     CONF_ENABLE_WRITE_ACTIONS,
+    CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_HOST,
+    CONF_LOCAL_SCAN_INTERVAL,
+    CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -31,21 +36,157 @@ from custom_components.maro_model_1.const import (
     CONF_STATS_SCAN_INTERVAL,
     DOMAIN,
 )
+from custom_components.maro_model_1.local_api import (
+    MaroLocalAuthError,
+    MaroLocalConnectionError,
+)
 
 from .conftest import (
     SAMPLE_ACCESS_TOKEN,
     SAMPLE_ID_TOKEN,
+    SAMPLE_LOCAL_HOST,
+    SAMPLE_LOCAL_PROFILES,
+    SAMPLE_LOCAL_TOKEN,
     SAMPLE_MACHINE_ID,
     SAMPLE_STATS,
     make_config_entry_data,
+    make_hybrid_config_entry_data,
+    make_local_config_entry_data,
 )
 
 
-async def test_user_config_flow_credentials_success(hass: HomeAssistant) -> None:
-    """Test primary Email+Password config flow with automatic 24h renewal."""
+async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistant) -> None:
+    """Test primary Local API (Firmware 2.2+) setup flow and validation errors."""
     menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["pkce", "credentials"]
+    assert menu["menu_options"] == ["local", "pkce", "credentials"]
+
+    form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "local"}
+    )
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == "local"
+
+    # Invalid host
+    err_host = await hass.config_entries.flow.async_configure(
+        form["flow_id"],
+        {CONF_LOCAL_HOST: "   ", CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN},
+    )
+    assert err_host["errors"] == {"base": "invalid_host"}
+
+    # Invalid Bearer token (401)
+    with patch(
+        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+        new=AsyncMock(side_effect=MaroLocalAuthError("401", status=401)),
+    ):
+        err_tok = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST, CONF_LOCAL_API_TOKEN: "wrong"},
+        )
+    assert err_tok["errors"] == {"base": "invalid_token"}
+
+    # Cannot connect
+    with patch(
+        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+        new=AsyncMock(side_effect=MaroLocalConnectionError("timeout")),
+    ):
+        err_conn = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST, CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN},
+        )
+    assert err_conn["errors"] == {"base": "cannot_connect"}
+
+    # Success (Local-only)
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch(
+            "custom_components.maro_model_1.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        res = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_LOCAL_HOST: f"https://{SAMPLE_LOCAL_HOST}/",
+                CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+                CONF_LOCAL_VERIFY_SSL: False,
+                CONF_ADD_CLOUD: False,
+            },
+        )
+    assert res["type"] is FlowResultType.CREATE_ENTRY
+    assert res["title"] == f"MARO Model 1 ({SAMPLE_LOCAL_HOST})"
+    assert res["data"][CONF_LOCAL_HOST] == SAMPLE_LOCAL_HOST
+    assert res["data"][CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
+    assert CONF_EMAIL not in res["data"]
+
+
+async def test_user_config_flow_local_plus_cloud_hybrid(hass: HomeAssistant) -> None:
+    """Test Local-First flow with optional MARO Home Cloud enabled (creates Hybrid entry)."""
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "local"}
+    )
+
+    with patch(
+        "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+        new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+    ):
+        cloud_menu = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST,
+                CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+                CONF_ADD_CLOUD: True,
+            },
+        )
+
+    assert cloud_menu["type"] is FlowResultType.MENU
+    assert cloud_menu["step_id"] == "cloud_menu"
+
+    creds_form = await hass.config_entries.flow.async_configure(
+        cloud_menu["flow_id"], {"next_step_id": "credentials"}
+    )
+    token = TokenData(
+        access_token=SAMPLE_ACCESS_TOKEN,
+        refresh_token="rt-hybrid",
+        id_token=SAMPLE_ID_TOKEN,
+        expires_at=9999999999.0,
+        auth_method=AUTH_METHOD_CREDENTIALS,
+    )
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroAuthClient.async_login_with_credentials",
+            new=AsyncMock(return_value=token),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroApiClient.async_get_stats",
+            new=AsyncMock(return_value=SAMPLE_STATS),
+        ),
+        patch(
+            "custom_components.maro_model_1.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        res = await hass.config_entries.flow.async_configure(
+            creds_form["flow_id"],
+            {CONF_EMAIL: "barista@example.com", CONF_PASSWORD: "secret"},
+        )
+
+    assert res["type"] is FlowResultType.CREATE_ENTRY
+    assert res["data"][CONF_LOCAL_HOST] == SAMPLE_LOCAL_HOST
+    assert res["data"][CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
+    assert res["data"][CONF_MACHINE_IDS] == [SAMPLE_MACHINE_ID]
+    assert res["data"]["refresh_token"] == "rt-hybrid"
+
+
+async def test_user_config_flow_credentials_success(hass: HomeAssistant) -> None:
+    """Test Cloud-only Email+Password config flow with automatic 24h renewal."""
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["local", "pkce", "credentials"]
 
     form = await hass.config_entries.flow.async_configure(
         menu["flow_id"], {"next_step_id": "credentials"}
@@ -170,6 +311,101 @@ async def test_user_config_flow_manual_pkce_and_errors(hass: HomeAssistant) -> N
     assert ok["data"]["refresh_token"] == "rt-pkce"
 
 
+async def test_reconfigure_cloud_to_hybrid_and_disconnect(hass: HomeAssistant) -> None:
+    """Test upgrading existing Cloud-only entry to Hybrid via Reconfigure and disconnecting Cloud."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    # 1. Cloud-only -> add Local API -> becomes Hybrid
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["local", "cloud_menu"]
+
+    local_form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "local"}
+    )
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        res = await hass.config_entries.flow.async_configure(
+            local_form["flow_id"],
+            {
+                CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST,
+                CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+            },
+        )
+    assert res["type"] is FlowResultType.ABORT
+    assert res["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_LOCAL_HOST] == SAMPLE_LOCAL_HOST
+    assert entry.data[CONF_EMAIL] == "barista@example.com"
+
+    # 2. Hybrid -> disconnect Cloud -> becomes Local-only
+    menu2 = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    assert "disconnect_cloud" in menu2["menu_options"]
+    assert "disconnect_local" in menu2["menu_options"]
+
+    confirm_form = await hass.config_entries.flow.async_configure(
+        menu2["flow_id"], {"next_step_id": "disconnect_cloud"}
+    )
+    with patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)):
+        res2 = await hass.config_entries.flow.async_configure(confirm_form["flow_id"], {})
+    assert res2["type"] is FlowResultType.ABORT
+    assert res2["reason"] == "reconfigure_successful"
+    assert CONF_LOCAL_HOST in entry.data
+    assert CONF_EMAIL not in entry.data
+    assert "access_token" not in entry.data
+
+
+async def test_reauth_local_only_updates_token(hass: HomeAssistant) -> None:
+    """Test reauth flow for Local-only entry goes straight to local token update."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"local_{SAMPLE_LOCAL_HOST}",
+        data=make_local_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == "local"
+
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        res = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST,
+                CONF_LOCAL_API_TOKEN: "rotated-local-token",
+            },
+        )
+    assert res["type"] is FlowResultType.ABORT
+    assert res["reason"] == "reauth_successful"
+    assert entry.data[CONF_LOCAL_API_TOKEN] == "rotated-local-token"
+
+
 async def test_reauth_flow_upgrades_to_credentials(hass: HomeAssistant) -> None:
     """Test reauth flow upgrades legacy SPA entry to auto-renewing credentials."""
     entry = MockConfigEntry(
@@ -186,6 +422,7 @@ async def test_reauth_flow_upgrades_to_credentials(hass: HomeAssistant) -> None:
     )
     assert menu["type"] is FlowResultType.MENU
     assert menu["step_id"] == "reauth_confirm"
+    assert menu["menu_options"] == ["pkce", "credentials"]
 
     form = await hass.config_entries.flow.async_configure(
         menu["flow_id"], {"next_step_id": "credentials"}
@@ -223,8 +460,26 @@ async def test_reauth_flow_upgrades_to_credentials(hass: HomeAssistant) -> None:
     assert entry.data[CONF_AUTH_METHOD] == AUTH_METHOD_CREDENTIALS
 
 
+async def test_reauth_hybrid_menu_offers_local_and_cloud(hass: HomeAssistant) -> None:
+    """Test Hybrid reauth offers updating local token, PKCE, or credentials."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_hybrid_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["local", "pkce", "credentials"]
+
+
 async def test_options_flow_with_smart_plug(hass: HomeAssistant) -> None:
-    """Test configuring polling intervals, maintenance thresholds, and optional Smart Plug."""
+    """Test configuring cloud polling intervals, maintenance thresholds, and optional Smart Plug."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="user-sub-001",
@@ -254,3 +509,43 @@ async def test_options_flow_with_smart_plug(hass: HomeAssistant) -> None:
     assert entry.options[CONF_BACKFLUSH_THRESHOLD] == 80
     assert entry.options[CONF_SMART_PLUG_SWITCH] == "switch.maro_plug"
     assert entry.options[CONF_SMART_PLUG_POWER] == "sensor.maro_plug_power"
+
+
+async def test_options_flow_local_only_and_hybrid(hass: HomeAssistant) -> None:
+    """Test local_scan_interval option in Local-only and Hybrid modes."""
+    local_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"local_{SAMPLE_LOCAL_HOST}",
+        data=make_local_config_entry_data(),
+    )
+    local_entry.add_to_hass(hass)
+
+    init_res = await hass.config_entries.options.async_init(local_entry.entry_id)
+    assert init_res["type"] is FlowResultType.FORM
+    res = await hass.config_entries.options.async_configure(
+        init_res["flow_id"],
+        {CONF_LOCAL_SCAN_INTERVAL: 5},
+    )
+    assert res["type"] is FlowResultType.CREATE_ENTRY
+    assert local_entry.options[CONF_LOCAL_SCAN_INTERVAL] == 5
+
+    hybrid_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_hybrid_config_entry_data(),
+    )
+    hybrid_entry.add_to_hass(hass)
+    init_h = await hass.config_entries.options.async_init(hybrid_entry.entry_id)
+    res_h = await hass.config_entries.options.async_configure(
+        init_h["flow_id"],
+        {
+            CONF_LOCAL_SCAN_INTERVAL: 4,
+            CONF_ENABLE_WRITE_ACTIONS: False,
+            CONF_SCAN_INTERVAL: 300,
+            CONF_STATS_SCAN_INTERVAL: 3600,
+            CONF_BACKFLUSH_THRESHOLD: 100,
+            CONF_DESCALE_THRESHOLD: 500,
+        },
+    )
+    assert res_h["type"] is FlowResultType.CREATE_ENTRY
+    assert hybrid_entry.options[CONF_LOCAL_SCAN_INTERVAL] == 4

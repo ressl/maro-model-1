@@ -17,8 +17,10 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 maintenance threshold number entities."""
+    """Set up MARO Model 1 maintenance threshold number entities (cloud mode)."""
     coordinator = entry.runtime_data
+    if not coordinator.cloud_enabled:
+        return
     async_add_entities(
         [
             MaroMaintenanceThresholdNumber(

@@ -22,8 +22,10 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 firmware update entities."""
+    """Set up MARO Model 1 firmware update entities (cloud mode)."""
     coordinator = entry.runtime_data
+    if not coordinator.cloud_enabled:
+        return
     entities = [
         MaroFirmwareUpdateEntity(coordinator, machine_id)
         for machine_id in (coordinator.data.machine_ids if coordinator.data else [])

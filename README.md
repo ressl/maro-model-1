@@ -6,7 +6,7 @@
 [![Validate](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml/badge.svg)](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 
-Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom Lovelace Cards**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine via [MARO Home](https://home.maro.coffee).
+Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom Lovelace Cards**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine — **Local-First via Firmware 2.2+ Local REST API**, with optional **[MARO Home](https://home.maro.coffee) Cloud** integration for shot curves, extraction analytics, maintenance counters, and Energy/Water dashboards.
 
 > **Community Project:** This is an unofficial community integration and is **not affiliated with, endorsed by, or supported by MARO Coffee Engineering GmbH**. Please do not contact MARO support for issues with this integration.
 
@@ -14,28 +14,35 @@ Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom 
 
 ## Features
 
-### Read-Only by Default, Admin-Guarded Optional Writes & Server-Friendly Sync
-- **Safe by Default (Read-Only):** Destructive account/data operations (`delete_shot`, `register_machine`, `remove_machine`) are intentionally **not exposed** in Home Assistant — manage those directly in `home.maro.coffee`. Non-destructive write actions (`share_shot`, `mark_as_recipe`, `create_coffee`, `change_display_name` + Share/Recipe switches & Display Name text entity) are **disabled by default** and require both explicit opt-in in Options and **Home Assistant Admin** privileges.
-- **Server-Friendly Two-Stage Polling:** Background checks default to **5 minutes** (min. 60 s) using a single lightweight metadata probe (`pageSize=1`) with HTTP `ETag` (`If-None-Match` / `304`) and `429 Retry-After` backoff support. Heavy 10 Hz shot curves (`/shots/latest`), recent lists, and `shotStat` are only downloaded when a new shot actually appears; when a linked **Smart Plug** is off, cloud polling drops to an hourly heartbeat.
-- **Flexible OAuth 2.0 PKCE Authentication:** Choose **Manual Browser Login (PKCE)** (stores only OAuth tokens, no password saved — 24 h Entra SPA limit) or optionally **Email & Password** for automatic 24 h renewal *(note: Home Assistant stores integration config in plaintext `.storage/core.config_entries` — use encrypted HA backups if you opt into credential storage)*.
+### 1. Local-First REST API (Firmware 2.2+, 100 % Local — No Cloud Required)
+Connects directly to your MARO Model 1 over LAN HTTPS (port 443, TLS 1.3, Bearer API token from *Settings → System → API Token*):
+- **Live Machine Status (`sensor.maro_model_1_machine_status`)**: Polls locally every **10 seconds** (configurable 2–300 s) across all 17 machine states (`sleeping`, `starting`, `idle`, `circulating`, `brewing`, `cleaning`, `hotwater`, `steaming`, `cooling`, `flushing`, `water_empty`, `water_full`, `preheating`, `preheated`, `panic`, `shutting_down`, `service`).
+- **Remote Wake/Preheat & Sleep Control**:
+  - `switch.maro_model_1_power` — Turn ON to wake & preheat (`POST /api/action {"action": "preheat"}`), turn OFF to put to sleep & switch off display (`{"action": "sleep"}`).
+  - `button.maro_model_1_preheat` & `button.maro_model_1_sleep` — Explicit automation/dashboard buttons.
+- **Active Brew Profile Inspection & Switching**:
+  - `select.maro_model_1_active_brew_profile` — Lists every diary profile on your machine (`Roaster · Coffee — Profile (Mode)`) and switches the active recipe & UI mode directly via `POST /api/profiles`.
+  - Dedicated sensors for `active_profile`, `active_coffee`, `active_roaster`, and `active_mode` (`explorer` / `expert` / `extreme`).
+- **Live Alert & Activity Binary Sensors**:
+  - `binary_sensor.maro_model_1_water_tank_empty`, `binary_sensor.maro_model_1_machine_fault`, `binary_sensor.maro_model_1_brewing`, and `binary_sensor.maro_model_1_ready`.
+- **Events & Local Services**:
+  - Fires **`maro_model_1_status_changed`** on every machine state transition (`old_status`, `new_status`, `active_profile_id`, `host`).
+  - Services: `maro_model_1.preheat`, `maro_model_1.sleep`, `maro_model_1.select_profile`, `maro_model_1.get_local_profiles`.
+
+### 2. Optional MARO Home Cloud & Hybrid Synergy
+MARO's Firmware 2.2 local API focuses on live machine status, preheat/sleep, and profile switching — shot curves, lifetime stats, and analytics live in MARO Home Cloud. You can run **Local-only**, **Cloud-only**, or **Hybrid (Local + Cloud)**:
+- **Instant Post-Brew Cloud Sync (Hybrid)**: When the local API detects `brewing` finishing, the integration automatically schedules a lightweight cloud shot check (+8 s / +22 s) so your new 10 Hz curve, grind feedback, and `maro_model_1_new_shot` event arrive seconds after the shot finishes.
+- **Sleep-Aware Cloud Throttling (Hybrid)**: While the local API reports `sleeping` (or a linked Smart Plug is OFF), cloud background polling drops to an hourly heartbeat.
+- **Independent Availability**: If the machine is powered off at a smart plug, only local entities become unavailable — your cloud shot history, 30-day stats, and Energy/Water sensors stay online.
 - **Machine Lifetime, Maintenance & Energy Dashboard Sensors**:
-  - Total shots, shots since backflush, shots since descale (with configurable thresholds & `problem` binary sensors).
+  - Total shots, shots since backflush, shots since descale (with configurable `number` thresholds & `problem` binary sensors).
   - Total water (`L`), water since descale (`L`) — **natively compatible with Home Assistant's Water/Energy Dashboard**.
   - Total energy (`kWh`) — **natively compatible with Home Assistant's Energy Dashboard**.
-  - Total on-time (`h`), firmware version, and a **`update.firmware`** entity tracking MARO's changelog release notes.
+  - Total on-time (`h`), firmware version, and an **`update.firmware`** entity tracking MARO's changelog release notes.
 - **Latest Shot & Local Extraction Analytics (10 Hz)**:
-  - Roaster, coffee, profile, UI mode (`Explorer` / `Expert` / `Extreme`), dose, yield, brew ratio & style (`Ristretto` / `Normale` / `Lungo` / `Allongé`), duration, brew temp, grind size, grind feedback (`coarser` → `perfect` → `finer`), peak pressure, peak flow, first drip time, average puck resistance, profile adherence, and **channeling score & detection**.
-  - Fires a **`maro_model_1_new_shot`** Home Assistant event on every newly synced shot for instant automations.
-- **Daily & 30-Day Statistics**:
-  - Shots, coffee dose (`g`), espresso yield (`ml`) for today and the last 30 days, plus Top Roaster, Top Coffee, and Top Profile leaderboards.
-- **Entities & Services**:
-  - `number`: Persistent Backflush & Descale maintenance reminder thresholds.
-  - `button`: Manual refresh (rate-limited), catalog/changelog refresh, refresh account claims.
-  - `select`: Switch between your 20 most recent shots.
-  - `switch` & `text` *(opt-in, HA Admin only)*: Share/Unshare latest shot, Mark/Unmark as recipe, update MARO display name.
-  - **6 Read/Query Services** (`get_shot_detail`, `list_shots`, `get_shot_stats`, `get_profile_template`, `search_profiles`, `search_coffees`) + **4 Opt-In Admin Write Services** (`share_shot`, `mark_as_recipe`, `create_coffee`, `change_display_name`).
-
-> **Note on Remote Control:** `home.maro.coffee` is MARO's cloud telemetry, shot library, statistics, and recipe platform — it does **not** provide remote machine power or brew-start endpoints. For optional power control and live wattage monitoring in the dashboard, configure any Home Assistant **Smart Plug** (`switch` + `power` sensor) in the integration's Options dialog.
+  - Roaster, coffee, profile, UI mode, dose, yield, brew ratio & style (`Ristretto` / `Normale` / `Lungo` / `Allongé`), duration, brew temp, grind size, grind feedback (`coarser` → `perfect` → `finer`), peak pressure, peak flow, first drip time, average puck resistance, profile adherence, and **channeling score & detection**.
+  - Fires **`maro_model_1_new_shot`** on every newly synced shot.
+- **Safe by Default (Cloud Read-Only)**: Destructive cloud actions are never exposed; non-destructive cloud writes (`share_shot`, `mark_as_recipe`, `create_coffee`, `change_display_name`) remain opt-in and **HA Admin only**.
 
 ---
 
@@ -43,25 +50,27 @@ Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Custom 
 
 The integration automatically serves and registers **`/maro_model_1/maro-model-1-cards.js`** — **no extra HACS frontend cards required**:
 
-| Card | Description |
-| :--- | :--- |
-| `custom:maro-shot-card` | Interactive **10 Hz canvas shot graph** (pressure, flow, targets, Bluetooth/virtual scale, puck resistance, stage shading), **shot-vs-shot comparison**, **animated shot playback**, 5-zone **grind feedback bar**, channeling badge, offline **SVG QR code sharing**, stage breakdown, and opt-in Admin Share / Recipe controls. |
-| `custom:maro-stats-card` | Selectable **7 / 30 / 90-day** daily bar chart + expandable **Top Roasters**, **Top Coffees** (with total & average dose), and **Top Profiles** leaderboards. |
-| `custom:maro-maintenance-card` | Machine cockpit with color-coded SVG **Backflush & Descale progress rings**, firmware status badge, lifetime water/energy/on-time KPIs, and optional **Smart Plug power toggle + live wattage**. |
-| `custom:maro-explore-card` | 3-tab explorer for your **Shot Library** (click any shot to open in `maro-shot-card`), **Community & Curated Profile Search** (with scannable QR codes), and **Coffees & Roasters** (including an inline **Add Coffee** form). |
+| Card | Mode | Description |
+| :--- | :--- | :--- |
+| `custom:maro-maintenance-card` | Local / Hybrid / Cloud | **Machine Cockpit** with live color-coded status badge, **Preheat & Sleep buttons**, **Active Brew Profile dropdown**, SVG Backflush & Descale progress rings, firmware badge, lifetime water/energy/on-time KPIs, and optional Smart Plug control. |
+| `custom:maro-shot-card` | Hybrid / Cloud | Interactive **10 Hz canvas shot graph** (pressure, flow, targets, Bluetooth/virtual scale, puck resistance, stage shading), shot-vs-shot comparison, animated playback, 5-zone grind feedback bar, channeling badge, offline SVG QR sharing, and stage breakdown. |
+| `custom:maro-stats-card` | Hybrid / Cloud | Selectable **7 / 30 / 90-day** daily bar chart + expandable Top Roasters, Top Coffees, and Top Profiles leaderboards. |
+| `custom:maro-explore-card` | Hybrid / Cloud | 3-tab explorer for your Shot Library, Community & Curated Profile Search (with scannable QR codes), and Coffees & Roasters. |
 
 Ready-to-import dashboard YAMLs are included in [`dashboards/`](dashboards/):
-- [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 3-view Home Assistant Sections Dashboard (Desktop & Tablet)
+- [`dashboards/maro_model_1_local_dashboard.yaml`](dashboards/maro_model_1_local_dashboard.yaml) — **100 % Local Firmware 2.2+ Cockpit Dashboard** (no cloud needed)
+- [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 3-view Hybrid Home Assistant Sections Dashboard (Desktop & Tablet)
 - [`dashboards/maro_model_1_mobile.yaml`](dashboards/maro_model_1_mobile.yaml) — Compact Mobile / Wall-Tablet View
-- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — **4-view Combined Espresso Bar Dashboard** pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws) (including Closed-Loop Grind-by-Sync!)
+- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — 4-view Combined Espresso Bar Dashboard pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws)
 
 ---
 
 ## Automation Blueprints
 
 Included in [`blueprints/automation/maro_model_1/`](blueprints/automation/maro_model_1/):
-- **`barista_coach_notification.yaml`** — Sends a push notification after every shot with dose/yield/ratio, grind adjustment tip, and channeling alert.
-- **`maintenance_reminder.yaml`** — Daily reminder when Backflush or Descale hits your configured shot interval.
+- **`local_machine_alerts.yaml`** *(100 % local)* — Push notifications when preheated (`preheated`), water tank is empty (`water_empty`), or a fault (`panic`) occurs.
+- **`barista_coach_notification.yaml`** *(Cloud/Hybrid)* — Post-shot push notification with dose/yield/ratio, grind adjustment tip, and channeling alert.
+- **`maintenance_reminder.yaml`** *(Cloud/Hybrid)* — Daily reminder when Backflush or Descale hits your configured shot interval.
 
 ---
 
@@ -78,12 +87,19 @@ Included in [`blueprints/automation/maro_model_1/`](blueprints/automation/maro_m
 
 ---
 
-## Setup (Manual Browser PKCE or Optional Email & Password)
+## Setup & Upgrading from v1.x
 
-1. Go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
-2. Choose **Manual Browser Login (PKCE)** if you want **no password stored** in Home Assistant (sign in via browser and paste the `http://localhost:4200/?code=...` callback URL; Entra SPA tokens expire after 24 hours).
-3. *(Optional)* Choose **Email & Password** if you want automatic background renewal past Microsoft Entra's 24-hour SPA refresh-token cap (`AADSTS700084`). Note that Home Assistant stores config entry data in plaintext in `.storage/core.config_entries` — use encrypted Home Assistant backups.
-4. *(Optional)* Click **Configure** on the integration to adjust polling intervals, maintenance thresholds, link a Smart Plug switch & wattage sensor (also pauses frequent polling while the machine is off), or explicitly opt into **Admin Write Actions**.
+### New Installation (Local-First)
+1. On your MARO Model 1 (Firmware 2.2+), open **Settings → System → API Token** to see your IP address / hostname and API token.
+2. In Home Assistant, go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
+3. Choose **Local API — Firmware 2.2+ (Recommended)**, enter your machine's IP/hostname and API token (leave SSL verification off for MARO's self-signed `MARO Root CA` certificate).
+4. *(Optional)* Enable **"Also connect MARO Home Cloud"** to link shot curves, maintenance counters, and Energy/Water dashboards in the same entry.
+
+### Upgrading an Existing v1.x Cloud Entry to Hybrid (or Switching Modes)
+1. Go to **Settings → Devices & Services → MARO Model 1 → ⋮ → Reconfigure**.
+2. Select **Configure / Update Local REST API (Host & API Token)** and enter your Firmware 2.2+ IP/hostname and API token.
+3. All existing Cloud entities & Recorder history remain untouched, and all local status, preheat/sleep, and profile entities are added directly to the same **MARO Model 1** device!
+4. You can also connect/disconnect MARO Home Cloud or Local API at any time via **Reconfigure**.
 
 ---
 

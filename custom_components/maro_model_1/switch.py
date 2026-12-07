@@ -1,10 +1,10 @@
-"""Switch platform for MARO Model 1 write actions (share shot, mark as recipe)."""
+"""Switch platform for MARO Model 1 (local preheat/sleep power & optional cloud write switches)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -14,7 +14,8 @@ from . import MaroConfigEntry
 from .api import MaroApiError
 from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, async_require_write_access
+from .entity import MaroBaseEntity, MaroLocalEntity, async_require_write_access
+from .local_api import MaroLocalApiError, MaroLocalBusyError
 
 _WRITE_SWITCH_UNIQUE_SUFFIXES = (
     "switch_share_latest_shot",
@@ -27,9 +28,21 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 switches (only when write actions are explicitly enabled)."""
+    """Set up MARO Model 1 switches (local power switch + opt-in cloud write switches)."""
     coordinator = entry.runtime_data
-    if not coordinator.write_actions_enabled:
+    entities: list[SwitchEntity] = []
+
+    if coordinator.local_enabled:
+        entities.append(MaroMachinePowerSwitch(coordinator))
+
+    if coordinator.cloud_enabled and coordinator.write_actions_enabled:
+        entities.extend(
+            [
+                MaroShareLatestShotSwitch(coordinator),
+                MaroRecipeLatestShotSwitch(coordinator),
+            ]
+        )
+    else:
         registry = er.async_get(hass)
         for suffix in _WRITE_SWITCH_UNIQUE_SUFFIXES:
             entity_id = registry.async_get_entity_id(
@@ -37,14 +50,56 @@ async def async_setup_entry(
             )
             if entity_id:
                 registry.async_remove(entity_id)
-        return
 
-    async_add_entities(
-        [
-            MaroShareLatestShotSwitch(coordinator),
-            MaroRecipeLatestShotSwitch(coordinator),
-        ]
-    )
+    if entities:
+        async_add_entities(entities)
+
+
+class MaroMachinePowerSwitch(MaroLocalEntity, SwitchEntity):
+    """Local switch to wake & preheat (`turn_on`) or put to sleep (`turn_off`) via POST /api/action."""
+
+    _attr_translation_key = "machine_power"
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_icon = "mdi:power"
+
+    def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
+        super().__init__(hub, "switch_machine_power")
+
+    @property
+    def is_on(self) -> bool | None:
+        if self.local_data is None:
+            return None
+        return self.local_data.is_awake
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        if self.local_data is None:
+            return {}
+        return {
+            "status": self.local_data.status,
+            "is_ready": self.local_data.is_ready,
+            "can_control": self.local_data.can_control,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        try:
+            await self.coordinator.async_preheat()
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(
+                f"Cannot preheat MARO Model 1 while busy ({self.local_data.status if self.local_data else 'unknown'}): {err}"
+            ) from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(f"Failed to wake/preheat MARO Model 1: {err}") from err
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        try:
+            await self.coordinator.async_sleep()
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(
+                f"Cannot put MARO Model 1 to sleep while busy ({self.local_data.status if self.local_data else 'unknown'}): {err}"
+            ) from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(f"Failed to put MARO Model 1 to sleep: {err}") from err
 
 
 class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
@@ -78,7 +133,7 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
         return {
             "shot_id": shot_id,
             "share_url": self.coordinator.api.build_share_url(shot_id)
-            if shot_id and self.is_on
+            if self.coordinator.api is not None and shot_id and self.is_on
             else None,
         }
 
@@ -90,6 +145,8 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
 
     async def _async_set_shared(self, shared: bool) -> None:
         await async_require_write_access(self.hass, self.coordinator, self._context)
+        if self.coordinator.api is None:
+            raise HomeAssistantError("MARO Home Cloud is not connected")
         shot_id = self._current_shot_id()
         if not shot_id:
             raise HomeAssistantError("No latest MARO shot available to share")
@@ -147,6 +204,8 @@ class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
 
     async def _async_set_recipe(self, mark_as_recipe: bool) -> None:
         await async_require_write_access(self.hass, self.coordinator, self._context)
+        if self.coordinator.api is None:
+            raise HomeAssistantError("MARO Home Cloud is not connected")
         shot_id = self._current_shot_id()
         if not shot_id:
             raise HomeAssistantError("No latest MARO shot available to mark as recipe")

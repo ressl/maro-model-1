@@ -1,0 +1,341 @@
+"""Async local HTTPS REST API client for MARO Model 1 (Firmware 2.2+).
+
+Implements the machine's OpenAPI 3.1.0 REST API v1 served on port 443 (TLS 1.3):
+  - GET  /api/status    — Live machine status (17 states)
+  - POST /api/action    — Wake & preheat (`preheat`) or send to sleep (`sleep`)
+  - GET  /api/profiles  — All diary brew profiles and the currently active profile ID
+  - POST /api/profiles  — Select a brew profile as active (`roaster/coffee/profile`)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import logging
+import re
+from typing import Any
+from urllib.parse import urlparse
+
+import aiohttp
+
+from .const import (
+    INTEGRATION_VERSION,
+    LOCAL_ACTION_PREHEAT,
+    LOCAL_ACTION_SLEEP,
+    LOCAL_ACTIONS,
+    LOCAL_REQUEST_TIMEOUT_SECONDS,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+PROFILE_ID_RE = re.compile(r"^[0-9]+/[0-9]+/[0-9]+$")
+
+
+class MaroLocalApiError(Exception):
+    """Base error for MARO Model 1 local REST API requests."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class MaroLocalAuthError(MaroLocalApiError):
+    """Raised on HTTP 401 (missing or invalid Bearer API token)."""
+
+
+class MaroLocalBadRequestError(MaroLocalApiError):
+    """Raised on HTTP 400 (invalid JSON payload or parameters)."""
+
+
+class MaroLocalNotFoundError(MaroLocalApiError):
+    """Raised on HTTP 404 (unknown path or unknown/invalid profile ID)."""
+
+
+class MaroLocalBusyError(MaroLocalApiError):
+    """Raised on HTTP 409 (machine is busy: brewing, cleaning, steaming, ...)."""
+
+
+class MaroLocalConnectionError(MaroLocalApiError):
+    """Raised on LAN network, DNS, TLS, or timeout errors."""
+
+
+@dataclass(frozen=True, slots=True)
+class LocalProfile:
+    """Single brew profile returned by GET/POST /api/profiles."""
+
+    id: str
+    name: str
+    coffee: str
+    roaster: str
+    mode: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> LocalProfile:
+        """Parse a profile dictionary from the local REST API."""
+        return cls(
+            id=str(data.get("id") or "").strip(),
+            name=str(data.get("name") or "").strip(),
+            coffee=str(data.get("coffee") or "").strip(),
+            roaster=str(data.get("roaster") or "").strip(),
+            mode=str(data.get("mode") or "explorer").strip().lower(),
+        )
+
+    def base_label(self) -> str:
+        """Human-readable label (without ID disambiguator)."""
+        bean = " · ".join(part for part in (self.roaster, self.coffee) if part)
+        mode_disp = self.mode.capitalize() if self.mode else ""
+        base = f"{bean} — {self.name}" if bean and self.name else self.name or bean or self.id
+        return f"{base} ({mode_disp})" if mode_disp else base
+
+    def to_dict(self, *, label: str | None = None) -> dict[str, Any]:
+        """Serialize profile for HA attributes, services, and WebSocket responses."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "coffee": self.coffee,
+            "roaster": self.roaster,
+            "mode": self.mode,
+            "label": label if label is not None else self.base_label(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class LocalProfilesResponse:
+    """Response payload from GET/POST /api/profiles."""
+
+    active: str | None
+    profiles: list[LocalProfile]
+
+    @property
+    def active_profile(self) -> LocalProfile | None:
+        """Return the active LocalProfile object if found."""
+        if not self.active:
+            return None
+        for profile in self.profiles:
+            if profile.id == self.active:
+                return profile
+        return None
+
+    def label_map(self) -> dict[str, LocalProfile]:
+        """Return a deterministic, collision-free mapping of display label -> LocalProfile."""
+        counts: dict[str, int] = {}
+        for prof in self.profiles:
+            lbl = prof.base_label()
+            counts[lbl] = counts.get(lbl, 0) + 1
+
+        mapping: dict[str, LocalProfile] = {}
+        for prof in self.profiles:
+            lbl = prof.base_label()
+            if counts[lbl] > 1:
+                lbl = f"{lbl} [{prof.id}]"
+            mapping[lbl] = prof
+        return mapping
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize active profile ID and profiles list with unique labels."""
+        lmap = self.label_map()
+        label_by_id = {prof.id: lbl for lbl, prof in lmap.items()}
+        return {
+            "active": self.active,
+            "active_profile": (
+                self.active_profile.to_dict(label=label_by_id.get(self.active_profile.id))
+                if self.active_profile is not None
+                else None
+            ),
+            "profiles": [
+                prof.to_dict(label=label_by_id.get(prof.id)) for prof in self.profiles
+            ],
+        }
+
+
+def normalize_local_host(raw_host: str) -> str:
+    """Normalize a user-entered IP, hostname, or URL to `host[:port]`."""
+    cleaned = raw_host.strip()
+    if not cleaned:
+        raise ValueError("Host must not be empty")
+    if "://" in cleaned:
+        parsed = urlparse(cleaned)
+        netloc = (parsed.netloc or "").strip()
+        if not netloc:
+            raise ValueError(f"Invalid host URL: {raw_host}")
+        return netloc.rstrip("/")
+    return cleaned.split("/", 1)[0].strip()
+
+
+def build_local_base_url(host: str) -> str:
+    """Build the HTTPS base URL for a normalized MARO Model 1 local host."""
+    normalized = normalize_local_host(host)
+    return f"https://{normalized}"
+
+
+class MaroLocalApiClient:
+    """Async client for MARO Model 1 Firmware 2.2+ Local REST API."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        host: str,
+        api_token: str,
+        *,
+        verify_ssl: bool = False,
+        timeout_seconds: float = LOCAL_REQUEST_TIMEOUT_SECONDS,
+    ) -> None:
+        """Initialize the local REST API client."""
+        self._session = session
+        self._host = normalize_local_host(host)
+        self._base_url = f"https://{self._host}"
+        self._api_token = api_token.strip()
+        self._verify_ssl = verify_ssl
+        self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+
+    @property
+    def host(self) -> str:
+        """Return the normalized local host/IP."""
+        return self._host
+
+    @property
+    def base_url(self) -> str:
+        """Return the HTTPS base URL of the machine."""
+        return self._base_url
+
+    @property
+    def verify_ssl(self) -> bool:
+        """Return whether TLS certificate verification is enforced."""
+        return self._verify_ssl
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Execute an authenticated HTTPS request against the local MARO REST API."""
+        url = f"{self._base_url}{path}"
+        headers = {
+            "Authorization": f"Bearer {self._api_token}",
+            "Accept": "application/json",
+            "User-Agent": f"HomeAssistant-MaroModel1/{INTEGRATION_VERSION}",
+        }
+        ssl_param: bool | None = None if self._verify_ssl else False
+        try:
+            async with self._session.request(
+                method,
+                url,
+                json=json_data,
+                headers=headers,
+                ssl=ssl_param,
+                timeout=self._timeout,
+            ) as resp:
+                if resp.status == 401:
+                    raise MaroLocalAuthError(
+                        "Local API rejected the Bearer token (HTTP 401)", status=401
+                    )
+                if resp.status == 400:
+                    body = (await resp.text()).strip()
+                    raise MaroLocalBadRequestError(
+                        f"Local API bad request (400) for {method} {path}"
+                        + (f": {body[:200]}" if body else ""),
+                        status=400,
+                    )
+                if resp.status == 404:
+                    body = (await resp.text()).strip()
+                    raise MaroLocalNotFoundError(
+                        f"Local API resource not found (404) for {method} {path}"
+                        + (f": {body[:200]}" if body else ""),
+                        status=404,
+                    )
+                if resp.status == 409:
+                    body = (await resp.text()).strip()
+                    raise MaroLocalBusyError(
+                        "MARO Model 1 is currently busy (HTTP 409)"
+                        + (f": {body[:200]}" if body else ""),
+                        status=409,
+                    )
+                if resp.status >= 400:
+                    body = (await resp.text()).strip()
+                    raise MaroLocalApiError(
+                        f"Local API error {resp.status} for {method} {path}"
+                        + (f": {body[:200]}" if body else ""),
+                        status=resp.status,
+                    )
+
+                try:
+                    payload = await resp.json(content_type=None)
+                except Exception as err:  # noqa: BLE001
+                    raise MaroLocalApiError(
+                        f"Invalid JSON response from local API {method} {path}: {err}",
+                        status=resp.status,
+                    ) from err
+
+                if not isinstance(payload, dict):
+                    raise MaroLocalApiError(
+                        f"Unexpected non-object JSON payload from {method} {path}",
+                        status=resp.status,
+                    )
+                return payload
+
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise MaroLocalConnectionError(
+                f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
+            ) from err
+
+    async def async_get_status(self) -> str:
+        """GET /api/status — Return current machine status string."""
+        data = await self._request("GET", "/api/status")
+        status = str(data.get("status") or "").strip()
+        if not status:
+            raise MaroLocalApiError("Local API /api/status returned empty status")
+        return status
+
+    async def async_send_action(self, action: str) -> str:
+        """POST /api/action — Send `preheat` or `sleep` and return new machine status."""
+        normalized = action.strip().lower()
+        if normalized not in LOCAL_ACTIONS:
+            raise ValueError(f"Unsupported local action '{action}'; expected one of {LOCAL_ACTIONS}")
+        data = await self._request("POST", "/api/action", json_data={"action": normalized})
+        status = str(data.get("status") or "").strip()
+        if not status:
+            raise MaroLocalApiError("Local API /api/action returned empty status")
+        return status
+
+    async def async_preheat(self) -> str:
+        """Wake the machine from sleep and start preheating."""
+        return await self.async_send_action(LOCAL_ACTION_PREHEAT)
+
+    async def async_sleep(self) -> str:
+        """Send the idle machine to sleep and switch off the display."""
+        return await self.async_send_action(LOCAL_ACTION_SLEEP)
+
+    async def async_get_profiles(self) -> LocalProfilesResponse:
+        """GET /api/profiles — Fetch all diary brew profiles and the active profile ID."""
+        data = await self._request("GET", "/api/profiles")
+        return _parse_profiles_response(data)
+
+    async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
+        """POST /api/profiles — Select the active brew profile (`roaster/coffee/profile`)."""
+        pid = profile_id.strip()
+        if not PROFILE_ID_RE.match(pid):
+            raise ValueError(
+                f"Invalid profile ID '{profile_id}'; expected format 'roaster/coffee/profile' (e.g. '0/0/0')"
+            )
+        data = await self._request("POST", "/api/profiles", json_data={"active": pid})
+        return _parse_profiles_response(data)
+
+    async def async_test_connection(self) -> tuple[str, LocalProfilesResponse]:
+        """Validate connectivity and Bearer token by fetching status and profiles."""
+        status = await self.async_get_status()
+        profiles = await self.async_get_profiles()
+        return status, profiles
+
+
+def _parse_profiles_response(data: dict[str, Any]) -> LocalProfilesResponse:
+    """Parse GET/POST /api/profiles JSON response into LocalProfilesResponse."""
+    raw_active = data.get("active")
+    active = str(raw_active).strip() if isinstance(raw_active, str) and raw_active.strip() else None
+    raw_profiles = data.get("profiles")
+    profiles: list[LocalProfile] = []
+    if isinstance(raw_profiles, list):
+        for item in raw_profiles:
+            if isinstance(item, dict) and item.get("id") is not None:
+                profiles.append(LocalProfile.from_dict(item))
+    return LocalProfilesResponse(active=active, profiles=profiles)

@@ -1,3 +1,40 @@
+preheat:
+  fields:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+sleep:
+  fields:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+select_profile:
+  fields:
+    profile_id:
+      required: true
+      example: "0/0/0"
+      selector:
+        text:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
+get_local_profiles:
+  fields:
+    refresh:
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      advanced: true
+      selector:
+        text:
+
 share_shot:
   fields:
     shot_id:

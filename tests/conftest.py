@@ -18,8 +18,15 @@ from custom_components.maro_model_1.const import (
     CONF_EMAIL,
     CONF_EXPIRES_AT,
     CONF_ID_TOKEN,
+    CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_HOST,
+    CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
     CONF_REFRESH_TOKEN,
+)
+from custom_components.maro_model_1.local_api import (
+    LocalProfile,
+    LocalProfilesResponse,
 )
 
 
@@ -31,6 +38,21 @@ def make_jwt(claims: dict[str, Any]) -> str:
 
 
 SAMPLE_MACHINE_ID = "12345678"
+SAMPLE_LOCAL_HOST = "172.23.10.157"
+SAMPLE_LOCAL_TOKEN = "test-local-bearer-token-32chars"
+
+SAMPLE_LOCAL_PROFILES_LIST: list[LocalProfile] = [
+    LocalProfile(id="0/0/0", name="Espresso", coffee="Startup Sip", roaster="MARO", mode="explorer"),
+    LocalProfile(id="0/0/1", name="Espresso", coffee="Startup Sip", roaster="MARO", mode="expert"),
+    LocalProfile(id="0/0/2", name="Espresso", coffee="Startup Sip", roaster="MARO", mode="extreme"),
+    LocalProfile(id="0/1/1", name="KURZ UND KNACKIG", coffee="MIX MIX", roaster="MARO", mode="expert"),
+    LocalProfile(id="0/1/2", name="KARACHO", coffee="MIX MIX", roaster="MARO", mode="expert"),
+]
+
+SAMPLE_LOCAL_PROFILES = LocalProfilesResponse(
+    active="0/0/0",
+    profiles=list(SAMPLE_LOCAL_PROFILES_LIST),
+)
 
 SAMPLE_ID_TOKEN = make_jwt(
     {
@@ -234,7 +256,7 @@ SAMPLE_VIDEO: dict[str, Any] = {
 
 
 def make_config_entry_data() -> dict[str, Any]:
-    """Build valid ConfigEntry.data for MARO Model 1."""
+    """Build valid cloud-only ConfigEntry.data for MARO Model 1."""
     return {
         CONF_ACCESS_TOKEN: SAMPLE_ACCESS_TOKEN,
         CONF_REFRESH_TOKEN: "refresh-token-valid",
@@ -245,6 +267,65 @@ def make_config_entry_data() -> dict[str, Any]:
         CONF_DISPLAY_NAME: "Barista Test",
         CONF_MACHINE_IDS: [SAMPLE_MACHINE_ID],
     }
+
+
+def make_local_config_entry_data() -> dict[str, Any]:
+    """Build valid local-only ConfigEntry.data for MARO Model 1 Firmware 2.2+."""
+    return {
+        CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST,
+        CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+        CONF_LOCAL_VERIFY_SSL: False,
+    }
+
+
+def make_hybrid_config_entry_data() -> dict[str, Any]:
+    """Build valid hybrid (Local + Cloud) ConfigEntry.data for MARO Model 1."""
+    return {
+        **make_local_config_entry_data(),
+        **make_config_entry_data(),
+    }
+
+
+@pytest.fixture
+def mock_maro_local_api() -> MagicMock:
+    """Create a fully mocked MaroLocalApiClient returning live-verified Firmware 2.2 payloads."""
+    state = {"status": "idle", "active": "0/0/0"}
+    api = MagicMock()
+    api.host = SAMPLE_LOCAL_HOST
+    api.base_url = f"https://{SAMPLE_LOCAL_HOST}"
+    api.verify_ssl = False
+
+    async def _get_status() -> str:
+        return state["status"]
+
+    async def _send_action(action: str) -> str:
+        state["status"] = "preheating" if action == "preheat" else "sleeping"
+        return state["status"]
+
+    async def _get_profiles() -> LocalProfilesResponse:
+        return LocalProfilesResponse(
+            active=state["active"],
+            profiles=list(SAMPLE_LOCAL_PROFILES_LIST),
+        )
+
+    async def _select_profile(profile_id: str) -> LocalProfilesResponse:
+        state["active"] = profile_id
+        return LocalProfilesResponse(
+            active=profile_id,
+            profiles=list(SAMPLE_LOCAL_PROFILES_LIST),
+        )
+
+    api._state = state
+    api.async_get_status = AsyncMock(side_effect=_get_status)
+    api.async_send_action = AsyncMock(side_effect=_send_action)
+    api.async_preheat = AsyncMock(side_effect=lambda: _send_action("preheat"))
+    api.async_sleep = AsyncMock(side_effect=lambda: _send_action("sleep"))
+    api.async_get_profiles = AsyncMock(side_effect=_get_profiles)
+    api.async_select_profile = AsyncMock(side_effect=_select_profile)
+    api.async_test_connection = AsyncMock(
+        side_effect=lambda: ("idle", SAMPLE_LOCAL_PROFILES)
+    )
+    return api
 
 
 @pytest.fixture

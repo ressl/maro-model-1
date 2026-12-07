@@ -1,4 +1,4 @@
-"""Tests for MARO Model 1 Home Assistant Services and WebSocket API."""
+"""Tests for MARO Model 1 Home Assistant Services (Local & Cloud) and WebSocket API."""
 
 from __future__ import annotations
 
@@ -13,32 +13,122 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.maro_model_1.const import CONF_ENABLE_WRITE_ACTIONS, DOMAIN
 
-from .conftest import make_config_entry_data
+from .conftest import (
+    SAMPLE_LOCAL_HOST,
+    make_config_entry_data,
+    make_hybrid_config_entry_data,
+    make_local_config_entry_data,
+)
 
 
 async def _setup_entry(
     hass: HomeAssistant,
-    mock_maro_api: MagicMock,
+    mock_maro_api: MagicMock | None = None,
+    mock_maro_local_api: MagicMock | None = None,
     *,
+    mode: str = "cloud",
     options: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
+    if mode == "local":
+        data = make_local_config_entry_data()
+        unique_id = f"local_{SAMPLE_LOCAL_HOST}"
+    elif mode == "hybrid":
+        data = make_hybrid_config_entry_data()
+        unique_id = "user-sub-001"
+    else:
+        data = make_config_entry_data()
+        unique_id = "user-sub-001"
+
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="user-sub-001",
-        data=make_config_entry_data(),
+        unique_id=unique_id,
+        data=data,
         options=options or {},
     )
     entry.add_to_hass(hass)
-    with patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api):
+    with (
+        patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api),
+        patch(
+            "custom_components.maro_model_1.MaroLocalApiClient",
+            return_value=mock_maro_local_api,
+        ),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
 
 
+async def test_local_services_and_cloud_guard(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock
+) -> None:
+    """Verify local preheat/sleep/select_profile/get_local_profiles services & cloud-only guard."""
+    await _setup_entry(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+
+    # 1. preheat & sleep
+    res_sleep = await hass.services.async_call(
+        DOMAIN, "sleep", {}, blocking=True, return_response=True
+    )
+    assert res_sleep == {"status": "sleeping"}
+
+    res_preheat = await hass.services.async_call(
+        DOMAIN, "preheat", {}, blocking=True, return_response=True
+    )
+    assert res_preheat == {"status": "preheating"}
+
+    # 2. select_profile by ID and by formatted label
+    res_prof = await hass.services.async_call(
+        DOMAIN, "select_profile", {"profile_id": "0/1/2"}, blocking=True, return_response=True
+    )
+    assert res_prof["active"] == "0/1/2"
+    assert res_prof["active_profile"]["name"] == "KARACHO"
+
+    res_prof_label = await hass.services.async_call(
+        DOMAIN,
+        "select_profile",
+        {"profile_id": "MARO · Startup Sip — Espresso (Extreme)"},
+        blocking=True,
+        return_response=True,
+    )
+    assert res_prof_label["active"] == "0/0/2"
+
+    # Invalid profile_id raises ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "select_profile", {"profile_id": "nonexistent"}, blocking=True, return_response=True
+        )
+
+    # 3. get_local_profiles
+    profiles = await hass.services.async_call(
+        DOMAIN, "get_local_profiles", {"refresh": True}, blocking=True, return_response=True
+    )
+    assert profiles["status"] == "preheating"
+    assert profiles["active"] == "0/0/2"
+    assert len(profiles["profiles"]) == 5
+
+    # 4. Cloud services fail cleanly with ServiceValidationError in Local-only mode
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "list_shots", {}, blocking=True, return_response=True
+        )
+
+
+async def test_local_services_fail_on_cloud_only_entry(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """Verify local services raise ServiceValidationError when local API is not configured."""
+    await _setup_entry(hass, mock_maro_api=mock_maro_api, mode="cloud")
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "preheat", {}, blocking=True, return_response=True)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "select_profile", {"profile_id": "0/0/0"}, blocking=True, return_response=True
+        )
+
+
 async def test_read_only_default_blocks_writes_and_omits_destructive_services(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:
-    """Verify destructive services do not exist and write services are blocked in read-only mode."""
+    """Verify destructive services do not exist and cloud write services are blocked in read-only mode."""
     await _setup_entry(hass, mock_maro_api)
 
     # Destructive services MUST NOT be registered
@@ -69,7 +159,7 @@ async def test_read_only_default_blocks_writes_and_omits_destructive_services(
 async def test_write_and_query_services_require_opt_in_and_admin(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:
-    """Test opt-in MARO Model 1 write services enforce HA admin role and query services work."""
+    """Test opt-in MARO Model 1 cloud write services enforce HA admin role and query services work."""
     entry = await _setup_entry(hass, mock_maro_api, options={CONF_ENABLE_WRITE_ACTIONS: True})
     entry.runtime_data.auth.async_get_valid_access_token = AsyncMock(return_value="tok")
 
@@ -166,18 +256,31 @@ async def test_write_and_query_services_require_opt_in_and_admin(
     assert len(coffees["coffees"]) == 1
 
 
-async def test_websocket_commands(
-    hass: HomeAssistant, hass_ws_client: MagicMock, mock_maro_api: MagicMock
+async def test_websocket_commands_hybrid(
+    hass: HomeAssistant,
+    hass_ws_client: MagicMock,
+    mock_maro_api: MagicMock,
+    mock_maro_local_api: MagicMock,
 ) -> None:
-    """Test all WebSocket API endpoints powering the custom Lovelace cards."""
-    await _setup_entry(hass, mock_maro_api)
+    """Test all WebSocket API endpoints in Hybrid mode (local live state + cloud telemetry)."""
+    await _setup_entry(
+        hass,
+        mock_maro_api=mock_maro_api,
+        mock_maro_local_api=mock_maro_local_api,
+        mode="hybrid",
+    )
     client = await hass_ws_client(hass)
 
-    # 1. get_state
+    # 1. get_state (includes both local and cloud payloads!)
     await client.send_json({"id": 1, "type": f"{DOMAIN}/get_state"})
     msg = await client.receive_json()
     assert msg["success"] is True
     assert msg["result"]["ready"] is True
+    assert msg["result"]["cloud_enabled"] is True
+    assert msg["result"]["local_enabled"] is True
+    assert msg["result"]["local"]["status"] == "idle"
+    assert msg["result"]["local"]["active_profile_id"] == "0/0/0"
+    assert len(msg["result"]["local"]["profiles"]) == 5
     assert msg["result"]["write_actions_enabled"] is False
     assert msg["result"]["latest_shot"]["shotId"] == "geiwacu"
     assert len(msg["result"]["latest_shot"]["pressure"]) == 60
@@ -225,3 +328,27 @@ async def test_websocket_commands(
     msg = await client.receive_json()
     assert msg["success"] is True
     assert msg["result"]["maro_year"] is None
+
+
+async def test_websocket_local_only_mode(
+    hass: HomeAssistant,
+    hass_ws_client: MagicMock,
+    mock_maro_local_api: MagicMock,
+) -> None:
+    """Verify WebSocket get_state works in Local-only mode and cloud commands fail cleanly."""
+    await _setup_entry(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/get_state"})
+    msg = await client.receive_json()
+    assert msg["success"] is True
+    assert msg["result"]["ready"] is True
+    assert msg["result"]["local_enabled"] is True
+    assert msg["result"]["cloud_enabled"] is False
+    assert msg["result"]["local"]["status"] == "idle"
+    assert msg["result"]["machines"] == []
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/shots_list"})
+    err_msg = await client.receive_json()
+    assert err_msg["success"] is False
+    assert err_msg["error"]["code"] == "cloud_not_configured"

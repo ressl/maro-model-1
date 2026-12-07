@@ -1,4 +1,4 @@
-"""Binary sensor platform for MARO Model 1 (maintenance alerts & shot flags)."""
+"""Binary sensor platform for MARO Model 1 (local live status alerts & cloud maintenance/shot flags)."""
 
 from __future__ import annotations
 
@@ -15,8 +15,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
-from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroMachineEntity
+from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
+from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class MaroLocalBinarySensorDescription(BinarySensorEntityDescription):
+    """Describe a Firmware 2.2+ local REST API binary sensor."""
+
+    is_on_fn: Callable[[MaroLocalData], bool]
+    attr_fn: Callable[[MaroLocalData], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -33,6 +41,43 @@ class MaroAccountBinarySensorDescription(BinarySensorEntityDescription):
 
     is_on_fn: Callable[[MaroDataUpdateCoordinator], bool]
 
+
+LOCAL_BINARY_SENSORS: tuple[MaroLocalBinarySensorDescription, ...] = (
+    MaroLocalBinarySensorDescription(
+        key="water_tank_empty",
+        translation_key="water_tank_empty",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:water-alert-outline",
+        is_on_fn=lambda d: d.status == "water_empty",
+        attr_fn=lambda d: {
+            "status": d.status,
+            "waiting_confirmation": d.status == "water_full",
+        },
+    ),
+    MaroLocalBinarySensorDescription(
+        key="machine_fault",
+        translation_key="machine_fault",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:alert-octagon",
+        is_on_fn=lambda d: d.status == "panic",
+        attr_fn=lambda d: {"status": d.status},
+    ),
+    MaroLocalBinarySensorDescription(
+        key="brewing",
+        translation_key="brewing",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        icon="mdi:coffee",
+        is_on_fn=lambda d: d.is_brewing,
+        attr_fn=lambda d: {"status": d.status},
+    ),
+    MaroLocalBinarySensorDescription(
+        key="ready",
+        translation_key="ready",
+        icon="mdi:check-circle-outline",
+        is_on_fn=lambda d: d.is_ready,
+        attr_fn=lambda d: {"status": d.status},
+    ),
+)
 
 MACHINE_BINARY_SENSORS: tuple[MaroMachineBinarySensorDescription, ...] = (
     MaroMachineBinarySensorDescription(
@@ -95,18 +140,49 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 binary sensors."""
+    """Set up MARO Model 1 binary sensors (local and/or cloud)."""
     coordinator = entry.runtime_data
     entities: list[BinarySensorEntity] = []
 
-    for machine_id in coordinator.data.machine_ids if coordinator.data else []:
-        for desc in MACHINE_BINARY_SENSORS:
-            entities.append(MaroMachineBinarySensor(coordinator, machine_id, desc))
+    if coordinator.local_enabled:
+        for local_desc in LOCAL_BINARY_SENSORS:
+            entities.append(MaroLocalBinarySensor(coordinator, local_desc))
 
-    for desc in ACCOUNT_BINARY_SENSORS:
-        entities.append(MaroAccountBinarySensor(coordinator, desc))
+    if coordinator.cloud_enabled:
+        for machine_id in coordinator.data.machine_ids if coordinator.data else []:
+            for desc in MACHINE_BINARY_SENSORS:
+                entities.append(MaroMachineBinarySensor(coordinator, machine_id, desc))
+
+        for desc in ACCOUNT_BINARY_SENSORS:
+            entities.append(MaroAccountBinarySensor(coordinator, desc))
 
     async_add_entities(entities)
+
+
+class MaroLocalBinarySensor(MaroLocalEntity, BinarySensorEntity):
+    """Local Firmware 2.2+ status binary sensor."""
+
+    entity_description: MaroLocalBinarySensorDescription
+
+    def __init__(
+        self,
+        hub: MaroDataUpdateCoordinator,
+        description: MaroLocalBinarySensorDescription,
+    ) -> None:
+        super().__init__(hub, f"binary_{description.key}")
+        self.entity_description = description
+
+    @property
+    def is_on(self) -> bool | None:
+        if self.local_data is None:
+            return None
+        return self.entity_description.is_on_fn(self.local_data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if not self.entity_description.attr_fn or self.local_data is None:
+            return None
+        return self.entity_description.attr_fn(self.local_data)
 
 
 class MaroMachineBinarySensor(MaroMachineEntity, BinarySensorEntity):

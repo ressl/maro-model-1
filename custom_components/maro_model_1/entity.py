@@ -8,7 +8,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
-from .coordinator import MaroDataUpdateCoordinator
+from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator, MaroLocalData
 
 
 async def async_require_write_access(
@@ -16,7 +16,7 @@ async def async_require_write_access(
     coordinator: MaroDataUpdateCoordinator,
     context: Context | None,
 ) -> None:
-    """Enforce read-only-by-default mode and HA admin permissions for MARO write actions."""
+    """Enforce read-only-by-default mode and HA admin permissions for MARO cloud write actions."""
     if not coordinator.write_actions_enabled:
         raise ServiceValidationError(
             "MARO Model 1 is in read-only mode. Enable 'Allow write actions (admin only)' "
@@ -43,6 +43,7 @@ def build_machine_device_info(
     short_id = machine_id[-4:] if len(machine_id) > 4 else machine_id
     multi = coordinator.data is not None and len(coordinator.data.machine_ids) > 1
     name = f"MARO Model 1 ({short_id})" if multi else "MARO Model 1"
+    config_url = coordinator.local_api.base_url if coordinator.local_api else HOME_BASE_URL
 
     return DeviceInfo(
         identifiers={(DOMAIN, machine_id)},
@@ -51,15 +52,24 @@ def build_machine_device_info(
         model=MODEL,
         serial_number=machine_id,
         sw_version=str(sw_version) if sw_version else None,
-        configuration_url=HOME_BASE_URL,
+        configuration_url=config_url,
     )
 
 
 def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceInfo:
-    """Attach account/shot entities to the sole machine when 1 machine exists, else Account hub."""
+    """Attach entities to the sole machine (Hybrid/Local/1-machine Cloud), else Account hub."""
     machine_ids = coordinator.data.machine_ids if coordinator.data else []
     if len(machine_ids) == 1:
         return build_machine_device_info(coordinator, machine_ids[0])
+
+    if coordinator.local_enabled and not machine_ids:
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"local_{coordinator.config_entry.entry_id}")},
+            name="MARO Model 1",
+            manufacturer=MANUFACTURER,
+            model=MODEL,
+            configuration_url=coordinator.local_api.base_url if coordinator.local_api else None,
+        )
 
     display = (coordinator.data.display_name if coordinator.data else "") or "Account"
     return DeviceInfo(
@@ -72,7 +82,7 @@ def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceI
 
 
 class MaroBaseEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):
-    """Shared base entity for MARO Model 1."""
+    """Shared base entity for MARO Model 1 cloud/account entities."""
 
     _attr_has_entity_name = True
 
@@ -87,8 +97,32 @@ class MaroBaseEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):
         self._attr_device_info = build_primary_device_info(coordinator)
 
 
+class MaroLocalEntity(CoordinatorEntity[MaroLocalCoordinator]):
+    """Base entity backed by the fast Firmware 2.2+ local REST API coordinator."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        hub: MaroDataUpdateCoordinator,
+        unique_suffix: str,
+    ) -> None:
+        """Initialize local entity bound to the local coordinator."""
+        if hub.local_coordinator is None:
+            raise ValueError("Cannot initialize MaroLocalEntity without local_coordinator")
+        super().__init__(hub.local_coordinator)
+        self._hub = hub
+        self._attr_unique_id = f"{hub.config_entry.entry_id}_local_{unique_suffix}"
+        self._attr_device_info = build_primary_device_info(hub)
+
+    @property
+    def local_data(self) -> MaroLocalData | None:
+        """Return latest local coordinator snapshot."""
+        return self.coordinator.data
+
+
 class MaroMachineEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):
-    """Base entity bound to a specific MARO Model 1 machine ID."""
+    """Base entity bound to a specific MARO Model 1 cloud machine ID."""
 
     _attr_has_entity_name = True
 

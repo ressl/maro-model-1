@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "1.2.0"
+INTEGRATION_VERSION = "2.0.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -25,7 +25,13 @@ SHARE_BASE_URL = "https://share.maro.coffee"
 FORUM_BASE_URL = "https://community.maro.coffee"
 HOME_BASE_URL = "https://home.maro.coffee"
 
-# Config entry keys
+# Config entry keys — Local REST API (Firmware 2.2+)
+CONF_LOCAL_HOST = "local_host"
+CONF_LOCAL_API_TOKEN = "local_api_token"
+CONF_LOCAL_VERIFY_SSL = "local_verify_ssl"
+CONF_ADD_CLOUD = "add_cloud"
+
+# Config entry keys — MARO Home Cloud (Optional)
 CONF_ACCESS_TOKEN = "access_token"
 CONF_REFRESH_TOKEN = "refresh_token"
 CONF_ID_TOKEN = "id_token"
@@ -43,6 +49,7 @@ AUTH_METHOD_CREDENTIALS = "credentials"
 AUTH_METHOD_PKCE_SPA = "pkce_spa"
 
 # Options keys
+CONF_LOCAL_SCAN_INTERVAL = "local_scan_interval"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_STATS_SCAN_INTERVAL = "stats_scan_interval"
 CONF_BACKFLUSH_THRESHOLD = "backflush_threshold"
@@ -51,8 +58,16 @@ CONF_SMART_PLUG_SWITCH = "smart_plug_switch"
 CONF_SMART_PLUG_POWER = "smart_plug_power"
 CONF_ENABLE_WRITE_ACTIONS = "enable_write_actions"
 
-# Defaults & server-friendly polling limits
-MIN_SCAN_INTERVAL = 60  # seconds (never poll faster than once per minute)
+# Defaults & polling limits
+MIN_LOCAL_SCAN_INTERVAL = 2  # seconds (LAN local REST API status poll)
+DEFAULT_LOCAL_SCAN_INTERVAL = 10  # seconds
+MAX_LOCAL_SCAN_INTERVAL = 300  # seconds
+LOCAL_PROFILES_REFRESH_INTERVAL = 60  # seconds between background /api/profiles refreshes
+LOCAL_REQUEST_TIMEOUT_SECONDS = 8
+LOCAL_SLEEP_CLOUD_GRACE_SECONDS = 180  # grace period after sleeping before cloud poll throttles
+POST_BREW_CLOUD_SYNC_DELAYS: tuple[int, ...] = (8, 22)  # seconds after brewing ends to check cloud
+
+MIN_SCAN_INTERVAL = 60  # seconds (never poll cloud faster than once per minute)
 DEFAULT_SCAN_INTERVAL = 300  # seconds (5 min lightweight change-detection probe)
 MIN_STATS_SCAN_INTERVAL = 900  # seconds (15 min minimum for lifetime stats)
 DEFAULT_STATS_SCAN_INTERVAL = 3600  # seconds (1 hour: machine stats refresh when idle)
@@ -73,6 +88,53 @@ REQUEST_TIMEOUT_SECONDS = 20
 
 # Events
 EVENT_NEW_SHOT = f"{DOMAIN}_new_shot"
+EVENT_STATUS_CHANGED = f"{DOMAIN}_status_changed"
+
+# Local REST API v1 constants (Firmware 2.2+)
+LOCAL_ACTION_PREHEAT = "preheat"
+LOCAL_ACTION_SLEEP = "sleep"
+LOCAL_ACTIONS: tuple[str, ...] = (LOCAL_ACTION_PREHEAT, LOCAL_ACTION_SLEEP)
+
+LOCAL_MACHINE_STATUSES: tuple[str, ...] = (
+    "sleeping",
+    "starting",
+    "idle",
+    "circulating",
+    "brewing",
+    "cleaning",
+    "hotwater",
+    "steaming",
+    "cooling",
+    "flushing",
+    "water_empty",
+    "water_full",
+    "preheating",
+    "preheated",
+    "panic",
+    "shutting_down",
+    "service",
+)
+LOCAL_PROFILE_MODES: tuple[str, ...] = ("explorer", "expert", "extreme")
+LOCAL_ASLEEP_STATUSES: frozenset[str] = frozenset({"sleeping", "shutting_down"})
+LOCAL_READY_STATUSES: frozenset[str] = frozenset({"idle", "preheated"})
+LOCAL_BREWING_STATUSES: frozenset[str] = frozenset({"brewing", "circulating"})
+LOCAL_CONTROLLABLE_STATUSES: frozenset[str] = frozenset(
+    {"idle", "sleeping", "preheating", "preheated"}
+)
+LOCAL_BUSY_STATUSES: frozenset[str] = frozenset(
+    {
+        "starting",
+        "circulating",
+        "brewing",
+        "cleaning",
+        "hotwater",
+        "steaming",
+        "cooling",
+        "flushing",
+        "shutting_down",
+        "service",
+    }
+)
 
 # Frontend resource
 FRONTEND_URL_BASE = f"/{DOMAIN}"
