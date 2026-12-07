@@ -1,8 +1,8 @@
 # =============================================================================
-# Espresso Bar Dashboard — MARO Model 1 + Mahlkönig E64 WS (Closed-Loop GbS)
+# Espresso Bar Dashboard — MARO Model 1 (Firmware 2.2+ Lokal/Hybrid) + Mahlkönig E64 WS
 # =============================================================================
 # Voraussetzung: Beide HACS-Integrationen installiert:
-#   - https://github.com/ressl/maro-model-1
+#   - https://github.com/ressl/maro-model-1 (v2.0.0+ mit lokaler Firmware-2.2-API)
 #   - https://github.com/ressl/mahlkoenig-e64-ws
 #
 # Installation in Home Assistant:
@@ -22,7 +22,7 @@
 title: Espresso Bar (MARO Model 1 + Mahlkönig E64 WS)
 views:
   # ---------------------------------------------------------------------------
-  # VIEW 1: ESPRESSO-BAR COCKPIT (MARO Shot + E64 WS Micrometer + Closed-Loop GbS)
+  # VIEW 1: ESPRESSO-BAR COCKPIT (MARO Lokal-Cockpit + E64 WS + Closed-Loop GbS)
   # ---------------------------------------------------------------------------
   - title: Espresso-Bar
     path: cockpit
@@ -31,10 +31,32 @@ views:
     max_columns: 3
     badges:
       - type: entity
-        entity: sensor.maro_model_1_shots_today
-        name: Shots heute
+        entity: sensor.maro_model_1_machine_status
+        name: MARO Status
       - type: entity
-        entity: sensor.maro_model_1_coffee_used_today
+        entity: binary_sensor.maro_model_1_ready
+        name: MARO Bereit
+      - type: entity
+        entity: binary_sensor.maro_model_1_water_tank_empty
+        name: Wassertank leer
+        color: red
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_water_tank_empty
+            state: "on"
+      - type: entity
+        entity: binary_sensor.maro_model_1_machine_fault
+        name: MARO Störung
+        color: red
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_machine_fault
+            state: "on"
+      - type: entity
+        entity: sensor.mahlkonig_e64_ws_grinds_today
+        name: Mahlungen heute
+      - type: entity
+        entity: sensor.mahlkonig_e64_ws_coffee_ground_today
         name: Kaffee heute
       - type: entity
         entity: sensor.mahlkonig_e64_ws_grind_setting
@@ -42,25 +64,116 @@ views:
       - type: entity
         entity: binary_sensor.mahlkonig_e64_ws_gbs_grinder_connected
         name: E64 GbS
-      - type: entity
-        entity: binary_sensor.maro_model_1_backflush_due
-        name: Rückspülen
     sections:
       - type: grid
         column_span: 2
         cards:
           - type: heading
-            heading: MARO Model 1 — Letzter Bezug & 10-Hz-Analyse
-            icon: mdi:chart-bell-curve-cumulative
-          - type: custom:maro-shot-card
+            heading: MARO Model 1 — Lokales Cockpit (Firmware 2.2)
+            icon: mdi:coffee-maker
+          - type: custom:maro-maintenance-card
+            title: MARO Model 1
             grid_options:
               columns: full
+
+          - type: heading
+            heading: MARO Steuerung & Aktives Brühprofil
+            icon: mdi:tune-variant
+          - type: tile
+            entity: switch.maro_model_1_power
+            name: Betrieb / Vorheizen
+            color: purple
+            features:
+              - type: toggle
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: sensor.maro_model_1_machine_status
+            name: Maschinenstatus
+            color: amber
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: button.maro_model_1_preheat
+            name: Vorheizen
+            color: orange
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: button.maro_model_1_sleep
+            name: Standby
+            color: indigo
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: select.maro_model_1_active_brew_profile
+            name: Aktives Brühprofil
+            color: purple
+            features:
+              - type: select-options
+            grid_options:
+              columns: full
+          - type: tile
+            entity: sensor.maro_model_1_active_roaster
+            name: Röster
+            color: teal
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: sensor.maro_model_1_active_coffee
+            name: Kaffee
+            color: amber
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: sensor.maro_model_1_active_profile
+            name: Profil
+            color: blue
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: sensor.maro_model_1_active_mode
+            name: Modus
+            color: indigo
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: binary_sensor.maro_model_1_brewing
+            name: Bezug aktiv
+            color: green
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: binary_sensor.maro_model_1_ready
+            name: Betriebsbereit
+            color: green
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: binary_sensor.maro_model_1_water_tank_empty
+            name: Wassertank leer
+            color: red
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: binary_sensor.maro_model_1_machine_fault
+            name: Maschinenstörung
+            color: red
+            grid_options:
+              columns: 6
 
           - type: heading
             heading: Closed-Loop Grind-by-Sync (MARO Model 1 ↔ Mahlkönig E64 WS)
             icon: mdi:sync-circle
           - type: custom:mahlkoenig-e64-ws-gbs-card
             title: MARO ↔ E64 WS Grind-by-Sync
+            grid_options:
+              columns: full
+
+          - type: heading
+            heading: MARO Model 1 — Letzter Bezug & 10-Hz-Analyse (Optional Cloud/Hybrid)
+            icon: mdi:chart-bell-curve-cumulative
+          - type: custom:maro-shot-card
             grid_options:
               columns: full
 
@@ -76,24 +189,12 @@ views:
               columns: full
 
           - type: heading
-            heading: MARO Maschine & Wartung
-            icon: mdi:coffee-maker-check
-          - type: custom:maro-maintenance-card
-            title: MARO Model 1
-            grid_options:
-              columns: full
-
-          - type: heading
             heading: Schnellaktionen
             icon: mdi:gesture-tap-button
           - type: tile
             entity: switch.mahlkonig_e64_ws_maro_model_1_auto_sync
             name: MARO → E64 Auto-Sync
             color: purple
-          - type: tile
-            entity: binary_sensor.maro_model_1_last_shot_shared
-            name: Letzter Shot geteilt
-            color: indigo
           - type: tile
             entity: button.maro_model_1_force_refresh
             name: MARO aktualisieren
@@ -102,6 +203,14 @@ views:
             entity: button.mahlkonig_e64_ws_force_refresh
             name: E64 aktualisieren
             color: amber
+          - type: tile
+            entity: switch.mahlkonig_e64_ws_gbs_machine_ready
+            name: Maschine bereit (GbS)
+            color: green
+          - type: tile
+            entity: switch.mahlkonig_e64_ws_gbs_water_tank_full
+            name: Wassertank voll (GbS)
+            color: blue
 
   # ---------------------------------------------------------------------------
   # VIEW 2: MÜHLE & DIAL-IN (Live WSS, Mahlgrad-Verlauf, Cloud-Rezepte)
@@ -162,6 +271,34 @@ views:
             color: orange
 
           - type: heading
+            heading: Aktuelles Rezept & Ziele
+            icon: mdi:bullseye-arrow
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_dose_target
+            name: Ziel-Dosis
+            color: amber
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_dose_deviation
+            name: Dosisabweichung
+            color: orange
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_grind_setting_target
+            name: Ziel-Mahlgrad
+            color: purple
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_brew_time_target
+            name: Ziel-Bezugszeit
+            color: teal
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_recipe_mode
+            name: Rezept-Modus
+            color: blue
+          - type: tile
+            entity: sensor.mahlkonig_e64_ws_recipe_slot
+            name: Rezept-Slot
+            color: indigo
+
+          - type: heading
             heading: Mahlkönig Sync Rezepte
             icon: mdi:book-open-variant
           - type: custom:mahlkoenig-e64-ws-recipes-card
@@ -170,7 +307,7 @@ views:
               columns: full
 
   # ---------------------------------------------------------------------------
-  # VIEW 3: STATISTIKEN, ENERGIE & WASSER (MARO + E64 WS)
+  # VIEW 3: STATISTIKEN, ENERGIE & WASSER (Optional Cloud/Hybrid)
   # ---------------------------------------------------------------------------
   - title: Statistiken
     path: statistics
@@ -182,7 +319,7 @@ views:
         column_span: 2
         cards:
           - type: heading
-            heading: MARO Bezugs- & Bohnen-Statistiken
+            heading: MARO Bezugs- & Bohnen-Statistiken (Cloud/Hybrid)
             icon: mdi:chart-areaspline
           - type: custom:maro-stats-card
             grid_options:
@@ -242,7 +379,7 @@ views:
         column_span: 2
         cards:
           - type: heading
-            heading: MARO Bezugsdatenbank, Profile & Röster
+            heading: MARO Bezugsdatenbank, Profile & Röster (Cloud/Hybrid)
             icon: mdi:database-search
           - type: custom:maro-explore-card
             grid_options:
@@ -252,8 +389,43 @@ views:
         column_span: 1
         cards:
           - type: heading
-            heading: MARO Einstellungen
+            heading: MARO Model 1 (Lokale API)
             icon: mdi:coffee-maker-outline
+          - type: entities
+            title: MARO Lokal-Status & Steuerung
+            entities:
+              - entity: sensor.maro_model_1_machine_status
+                name: Maschinenstatus
+              - entity: switch.maro_model_1_power
+                name: Betrieb / Vorheizen
+              - entity: select.maro_model_1_active_brew_profile
+                name: Aktives Brühprofil
+              - entity: sensor.maro_model_1_active_roaster
+                name: Aktiver Röster
+              - entity: sensor.maro_model_1_active_coffee
+                name: Aktiver Kaffee
+              - entity: sensor.maro_model_1_active_profile
+                name: Aktives Profil
+              - entity: sensor.maro_model_1_active_mode
+                name: Aktiver Modus
+              - entity: binary_sensor.maro_model_1_ready
+                name: Betriebsbereit
+              - entity: binary_sensor.maro_model_1_brewing
+                name: Bezug aktiv
+              - entity: binary_sensor.maro_model_1_water_tank_empty
+                name: Wassertank leer
+              - entity: binary_sensor.maro_model_1_machine_fault
+                name: Maschinenstörung
+              - entity: button.maro_model_1_preheat
+                name: Aufwecken & Vorheizen
+              - entity: button.maro_model_1_sleep
+                name: Standby (Schlafen)
+              - entity: button.maro_model_1_force_refresh
+                name: Status & Profile aktualisieren
+
+          - type: heading
+            heading: MARO Cloud-Wartung (Optional Hybrid)
+            icon: mdi:cloud-check-outline
           - type: entities
             entities:
               # Optional (nur bei aktivierten Schreibfunktionen in den MARO-Optionen):

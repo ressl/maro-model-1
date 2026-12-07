@@ -295,8 +295,11 @@ async def test_hybrid_setup_single_device_dashboard_post_brew_sync_and_sleep(
     assert len(devices) == 1
     assert devices[0].name == "MARO Model 1"
 
-    # Verify every active entity ID in the Hybrid dashboard exists
+    # Verify every active entity ID in the Hybrid dashboards exists
     await _assert_dashboard_entities_exist(hass, "dashboards/maro_model_1_dashboard.yaml")
+    await _assert_dashboard_entities_exist(
+        hass, "dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml"
+    )
 
     # Local brewing -> idle transition schedules post-brew cloud shot sync
     mock_maro_local_api._state["status"] = "brewing"
