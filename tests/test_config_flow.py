@@ -262,13 +262,13 @@ async def test_user_config_flow_manual_pkce_and_errors(hass: HomeAssistant) -> N
     state = parse_qs(urlparse(auth_url).query)["state"][0]
 
     bad_res = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {CONF_CALLBACK_URL: "http://localhost:4200/?foo=bar"}
+        form["flow_id"], {CONF_CALLBACK_URL: "https://home.maro.coffee/redirect.html?foo=bar"}
     )
     assert bad_res["errors"] == {"base": "invalid_callback"}
 
     stale_res = await hass.config_entries.flow.async_configure(
         form["flow_id"],
-        {CONF_CALLBACK_URL: "http://localhost:4200/?code=0.AbMA_stale&state=wrong"},
+        {CONF_CALLBACK_URL: "https://home.maro.coffee/redirect.html?code=0.AbMA_stale&state=wrong"},
     )
     assert stale_res["errors"] == {"base": "state_mismatch"}
 
@@ -278,7 +278,7 @@ async def test_user_config_flow_manual_pkce_and_errors(hass: HomeAssistant) -> N
     ):
         ex_err = await hass.config_entries.flow.async_configure(
             form["flow_id"],
-            {CONF_CALLBACK_URL: f"http://localhost:4200/?code=0.AbMA_exp&state={state}"},
+            {CONF_CALLBACK_URL: f"https://home.maro.coffee/redirect.html?code=0.AbMA_exp&state={state}"},
         )
     assert ex_err["errors"] == {"base": "invalid_auth"}
 
@@ -305,7 +305,7 @@ async def test_user_config_flow_manual_pkce_and_errors(hass: HomeAssistant) -> N
     ):
         ok = await hass.config_entries.flow.async_configure(
             ex_err["flow_id"],
-            {CONF_CALLBACK_URL: f"http://localhost:4200/?code=0.AbMA_ok&state={new_state}"},
+            {CONF_CALLBACK_URL: f"https://home.maro.coffee/redirect.html?code=0.AbMA_ok&state={new_state}"},
         )
     assert ok["type"] is FlowResultType.CREATE_ENTRY
     assert ok["data"]["refresh_token"] == "rt-pkce"

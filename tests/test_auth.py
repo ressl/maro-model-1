@@ -28,6 +28,8 @@ from custom_components.maro_model_1.auth import (
 )
 from custom_components.maro_model_1.const import (
     AUTH_METHOD_CREDENTIALS,
+    ENTRA_REDIRECT_URI,
+    ENTRA_SPA_ORIGIN,
     ENTRA_TOKEN_URL,
 )
 
@@ -46,7 +48,9 @@ def test_pkce_auth_request_generation() -> None:
     qs = parse_qs(urlparse(req.authorize_url).query)
     assert qs["code_challenge"] == [expected_challenge]
     assert qs["code_challenge_method"] == ["S256"]
-    assert qs["redirect_uri"] == ["http://localhost:4200"]
+    assert qs["redirect_uri"] == [ENTRA_REDIRECT_URI]
+    assert ENTRA_REDIRECT_URI == "https://home.maro.coffee/redirect.html"
+    assert ENTRA_SPA_ORIGIN == "https://home.maro.coffee"
     assert "offline_access" in qs["scope"][0]
 
 
@@ -62,15 +66,15 @@ def test_extract_entra_config_parses_nested_json() -> None:
 
 def test_extract_code_from_callback_variants() -> None:
     """Test extracting OAuth code from query URL, fragment URL, raw code, and error cases."""
-    assert extract_code_from_callback("http://localhost:4200/?code=0.AbMA_test_code_123&state=xyz", "xyz") == "0.AbMA_test_code_123"
-    assert extract_code_from_callback("http://localhost:4200/#code=0.AbMA_frag_code_456&state=abc", "abc") == "0.AbMA_frag_code_456"
+    assert extract_code_from_callback(f"{ENTRA_REDIRECT_URI}?code=0.AbMA_test_code_123&state=xyz", "xyz") == "0.AbMA_test_code_123"
+    assert extract_code_from_callback(f"{ENTRA_REDIRECT_URI}#code=0.AbMA_frag_code_456&state=abc", "abc") == "0.AbMA_frag_code_456"
     assert extract_code_from_callback("0.AbMA_raw_code_789") == "0.AbMA_raw_code_789"
 
     with pytest.raises(MaroAuthInvalidCallbackError, match="state mismatch"):
-        extract_code_from_callback("http://localhost:4200/?code=0.AbMA_code&state=wrong", "expected")
+        extract_code_from_callback(f"{ENTRA_REDIRECT_URI}?code=0.AbMA_code&state=wrong", "expected")
 
     with pytest.raises(MaroAuthInvalidCallbackError, match="OAuth error"):
-        extract_code_from_callback("http://localhost:4200/?error=access_denied&error_description=Cancelled")
+        extract_code_from_callback(f"{ENTRA_REDIRECT_URI}?error=access_denied&error_description=Cancelled")
 
     with pytest.raises(MaroAuthInvalidCallbackError):
         extract_code_from_callback("   ")
@@ -196,7 +200,7 @@ async def test_credential_login_with_kmsi_and_24h_auto_relogin() -> None:
         st = captured_state[-1]
         return CallbackResult(
             status=302,
-            headers={"Location": f"http://localhost:4200/?code=0.AbMA_live_code&state={st}"},
+            headers={"Location": f"{ENTRA_REDIRECT_URI}?code=0.AbMA_live_code&state={st}"},
         )
 
     with aioresponses() as mocked:
@@ -283,6 +287,35 @@ async def test_credential_login_rejects_wrong_password() -> None:
             auth = MaroAuthClient(session)
             with pytest.raises(MaroAuthInvalidCredentialsError, match="incorrect"):
                 await auth.async_login_with_credentials("barista@example.com", "wrong")
+
+
+async def test_credential_login_surfaces_entra_service_exception_detail() -> None:
+    """Verify Entra AADSTS error pages combine strMainMessage and strServiceExceptionMessage."""
+    auth_cfg = {
+        "sFT": "ft-1",
+        "sCtx": "ctx-1",
+        "canary": "can-1",
+        "urlPost": "/32828e10-8c3c-45ed-af58-2f28ae89214d/login",
+    }
+    err_cfg = {
+        "strMainMessage": "We received a bad request.",
+        "strServiceExceptionMessage": "AADSTS50011: The redirect URI does not match.",
+    }
+    with aioresponses() as mocked:
+        mocked.get(
+            re.compile(r"https://maroverse\.ciamlogin\.com/.*/oauth2/v2\.0/authorize.*"),
+            status=200,
+            body=f"<script>$Config={json.dumps(auth_cfg)};</script>",
+        )
+        mocked.post(
+            "https://maroverse.ciamlogin.com/32828e10-8c3c-45ed-af58-2f28ae89214d/login",
+            status=200,
+            body=f"<script>$Config={json.dumps(err_cfg)};</script>",
+        )
+        async with aiohttp.ClientSession() as session:
+            auth = MaroAuthClient(session)
+            with pytest.raises(MaroAuthError, match="AADSTS50011"):
+                await auth.async_login_with_credentials("barista@example.com", "secret")
 
 
 async def test_exchange_code_failure_raises_auth_error() -> None:

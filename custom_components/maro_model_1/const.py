@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "2.0.0"
+INTEGRATION_VERSION = "2.0.1"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -15,8 +15,8 @@ ENTRA_AUTHORITY = f"https://maroverse.ciamlogin.com/{ENTRA_TENANT_ID}"
 ENTRA_CLIENT_ID = "1b1e71d6-adb5-428d-95c4-31eb8aa32cf8"
 ENTRA_AUTHORIZE_URL = f"{ENTRA_AUTHORITY}/oauth2/v2.0/authorize"
 ENTRA_TOKEN_URL = f"{ENTRA_AUTHORITY}/oauth2/v2.0/token"
-ENTRA_REDIRECT_URI = "http://localhost:4200"
-ENTRA_SPA_ORIGIN = "http://localhost:4200"
+ENTRA_REDIRECT_URI = "https://home.maro.coffee/redirect.html"
+ENTRA_SPA_ORIGIN = "https://home.maro.coffee"
 ENTRA_API_SCOPE = f"api://{ENTRA_CLIENT_ID}/Shots.Read"
 ENTRA_SCOPES = f"{ENTRA_API_SCOPE} openid profile offline_access"
 

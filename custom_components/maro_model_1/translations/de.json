@@ -65,9 +65,9 @@
       },
       "pkce": {
         "title": "MARO Home — Manueller Browser-Login (PKCE)",
-        "description": "MAROs Login-Server erlaubt als Rücksprung-Adresse nur `http://localhost:4200` — **auf localhost soll gar nichts laufen**. Wir nutzen diese Seite nur, um den Einmal-Code zu kopieren:\n\n1. Öffne den Login-Link in einem **neuen Browser-Tab** (dieses Fenster offen lassen!): [Bei MARO Home anmelden]({auth_url})\n2. Nach der Anmeldung stoppt der neue Tab absichtlich auf `http://localhost:4200/?code=...` („Website nicht erreichbar“).\n3. Kopiere die **komplette `http://localhost:4200/?code=...`-URL** aus der Adresszeile, füge sie unten ein und klicke auf **Absenden**.\n\n*(Hinweis: Ohne gespeicherte Zugangsdaten laufen Microsoft-Entra-SPA-Tokens nach 24 Stunden ab.)*",
+        "description": "MARO Home leitet nach dem Login auf `https://home.maro.coffee/redirect.html` weiter, wobei die MSAL-Bridge `?code=...` sofort aus der Adresszeile entfernt.\n\n1. Öffne einen **neuen Browser-Tab**, drücke **F12** (Entwicklertools) → Tab **Netzwerk** und aktiviere **Protokoll beibehalten** (*Preserve log*).\n2. Lasse dieses Home-Assistant-Fenster offen und öffne dort den Link: [Bei MARO Home anmelden]({auth_url})\n3. Klicke nach dem Login im Netzwerk-Tab auf den Eintrag **`redirect.html?code=...`**, kopiere die vollständige **Request-URL**, füge sie unten ein und klicke auf **Absenden**.\n\n*(Tipp: Für eine einfachere Cloud-Einrichtung mit automatischer 24h-Erneuerung nutze **E-Mail & Passwort** – oder die **Lokale API (Firmware 2.2+)** ganz ohne Cloud.)*",
         "data": {
-          "callback_url": "Komplette http://localhost:4200/?code=... URL aus dem neuen Tab einfügen"
+          "callback_url": "Komplette https://home.maro.coffee/redirect.html?code=... URL (oder reinen Code) einfügen"
         }
       }
     },
@@ -76,7 +76,7 @@
       "invalid_host": "Ungültige IP-Adresse oder ungültiger Hostname. Gib z. B. 192.168.1.50 ein.",
       "invalid_token": "Die MARO Model 1 hat das API-Token abgelehnt (HTTP 401). Prüfe Einstellungen → System → API-Token an der Maschine.",
       "invalid_credentials": "Ungültige E-Mail oder falsches Passwort (oder Anmeldung von MARO Home abgelehnt). Details siehe oben.",
-      "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige http://localhost:4200/?code=... URL aus der Adresszeile.",
+      "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige https://home.maro.coffee/redirect.html?code=... URL aus dem Netzwerk-Tab (oder den reinen Code).",
       "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue URL ein.",
       "invalid_auth": "Anmeldung fehlgeschlagen. Details siehe oben oder versuche den manuellen Browser-Login (PKCE).",
       "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."

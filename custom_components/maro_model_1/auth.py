@@ -193,7 +193,7 @@ def extract_code_from_callback(
 
     if "://" in raw or "?" in raw or "#" in raw or raw.startswith("code="):
         if raw.startswith("code="):
-            raw = f"http://localhost:4200/?{raw}"
+            raw = f"{ENTRA_REDIRECT_URI}?{raw}"
         parsed = urlparse(raw)
         query_params = parse_qs(parsed.query)
         if not query_params and parsed.fragment:
@@ -494,13 +494,19 @@ class MaroAuthClient:
                         step_html = await step_resp.text()
 
                     step_cfg = extract_entra_config(step_html)
-                    err_txt = (
-                        step_cfg.get("sErrTxt")
-                        or step_cfg.get("strMainMessage")
-                        or step_cfg.get("strServiceExceptionMessage")
-                    )
+                    err_txt = step_cfg.get("sErrTxt")
                     if err_txt:
                         raise MaroAuthInvalidCredentialsError(str(err_txt))
+
+                    main_msg = str(step_cfg.get("strMainMessage") or "").strip()
+                    svc_msg = str(step_cfg.get("strServiceExceptionMessage") or "").strip()
+                    if main_msg or svc_msg:
+                        combined = (
+                            f"{main_msg} ({svc_msg})"
+                            if (main_msg and svc_msg and svc_msg not in main_msg)
+                            else (svc_msg or main_msg)
+                        )
+                        raise MaroAuthError(combined)
 
                     next_post = str(step_cfg.get("urlPost") or "")
                     if next_post and "kmsi" in next_post.lower():
