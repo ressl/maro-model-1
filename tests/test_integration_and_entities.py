@@ -23,12 +23,15 @@ from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maro_model_1.api import MaroApiError
 from custom_components.maro_model_1.const import (
     CONF_ENABLE_WRITE_ACTIONS,
+    CONF_LOCAL_CERTIFICATE,
     CONF_SMART_PLUG_SWITCH,
     DOMAIN,
     EVENT_NEW_SHOT,
     EVENT_STATUS_CHANGED,
+    LOCAL_MIN_OFFLINE_SECONDS,
     LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
@@ -38,6 +41,8 @@ from custom_components.maro_model_1.local_api import (
     MaroLocalConnectionError,
     MaroLocalNotFoundError,
 )
+from custom_components.maro_model_1.select import MaroActiveBrewProfileSelect
+from custom_components.maro_model_1.tls import KNOWN_MARO_CERTIFICATES
 
 from .conftest import (
     SAMPLE_LOCAL_HOST,
@@ -58,11 +63,11 @@ async def _setup_integration(
     options: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     if mode == "local":
-        data = make_local_config_entry_data()
+        data = {**make_local_config_entry_data(), CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0]}
         unique_id = f"local_{SAMPLE_LOCAL_HOST}"
         title = f"MARO Model 1 ({SAMPLE_LOCAL_HOST})"
     elif mode == "hybrid":
-        data = make_hybrid_config_entry_data()
+        data = {**make_hybrid_config_entry_data(), CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0]}
         unique_id = "user-sub-001"
         title = "MARO Model 1 (Barista Test)"
     else:
@@ -324,29 +329,71 @@ async def test_hybrid_setup_single_device_dashboard_post_brew_sync_and_sleep(
     mock_maro_api.async_get_shots_list.assert_not_awaited()
 
     # Graceful offline & transient fault tolerance:
-    # - 1st & 2nd transient connection failures keep last known status (no flapping!)
-    # - 3rd consecutive failure transitions cleanly to `offline` while cloud stays online
-    mock_maro_local_api._state["status_error"] = MaroLocalConnectionError("unplugged")
-    await coordinator.local_coordinator.async_refresh()
-    assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
-    await coordinator.local_coordinator.async_refresh()
-    assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
+    # - 1st, 2nd & 3rd transient connection failures keep last known status (3 polls tolerated!)
+    # - 4th failure past LOCAL_MIN_OFFLINE_SECONDS transitions cleanly to `offline` & fires event
+    # - Cloud stays online and is NOT throttled by `offline` (only by `sleeping` / `shutting_down`)
+    status_events: list[Event] = []
+    hass.bus.async_listen(EVENT_STATUS_CHANGED, status_events.append)
 
+    mock_maro_local_api._state["status_error"] = MaroLocalConnectionError("unplugged")
+    for _ in range(3):
+        await coordinator.local_coordinator.async_refresh()
+        assert hass.states.get("sensor.maro_model_1_machine_status").state == "sleeping"
+
+    coordinator.local_coordinator._unreachable_since = (
+        time.monotonic() - LOCAL_MIN_OFFLINE_SECONDS - 1
+    )
     await coordinator.local_coordinator.async_refresh()
+    await hass.async_block_till_done()
     assert hass.states.get("sensor.maro_model_1_machine_status").state == "offline"
     assert hass.states.get("switch.maro_model_1_power").state == STATE_OFF
     assert hass.states.get("select.maro_model_1_active_brew_profile").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.maro_model_1_total_shots").state == "124"
     assert hass.states.get("sensor.maro_model_1_last_shot").state == "MARO – Startup Sip"
+    assert any(ev.data["new_status"] == "offline" for ev in status_events)
 
-    # Recovery when machine comes back online: status recovers and profiles re-fetch
+    # `offline` MUST NOT throttle cloud polling (M12)
+    mock_maro_api.async_get_shots_list.reset_mock()
+    await coordinator.async_refresh()
+    mock_maro_api.async_get_shots_list.assert_awaited()
+
+    # Recovery when machine comes back online: status recovers, event fires, and profiles re-fetch
     mock_maro_local_api._state["status_error"] = None
     mock_maro_local_api._state["status"] = "idle"
     await coordinator.local_coordinator.async_refresh()
+    await hass.async_block_till_done()
     assert hass.states.get("sensor.maro_model_1_machine_status").state == "idle"
     assert hass.states.get("switch.maro_model_1_power").state == STATE_ON
     assert hass.states.get("select.maro_model_1_active_brew_profile").state != STATE_UNAVAILABLE
+    assert any(
+        ev.data["old_status"] == "offline" and ev.data["new_status"] == "idle"
+        for ev in status_events
+    )
 
+    # Recorder safety: large `profiles` attribute is excluded from Recorder DB (M14)
+    assert "profiles" in MaroActiveBrewProfileSelect._unrecorded_attributes
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_hybrid_startup_succeeds_locally_when_cloud_outage(
+    hass: HomeAssistant,
+    mock_maro_api: MagicMock,
+    mock_maro_local_api: MagicMock,
+) -> None:
+    """In Hybrid mode, a transient cloud outage at HA startup does not block local LAN controls."""
+    mock_maro_api.async_get_stats.side_effect = MaroApiError("cloud outage")
+    mock_maro_api.async_get_shots_list.side_effect = MaroApiError("cloud outage")
+    mock_maro_api.async_get_latest_shot.side_effect = MaroApiError("cloud outage")
+
+    entry = await _setup_integration(
+        hass,
+        mock_maro_api=mock_maro_api,
+        mock_maro_local_api=mock_maro_local_api,
+        mode="hybrid",
+    )
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "idle"
+    assert hass.states.get("switch.maro_model_1_power").state == STATE_ON
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

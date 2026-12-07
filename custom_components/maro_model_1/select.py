@@ -195,6 +195,12 @@ async def _async_apply_local_profile(
     """Apply a brew profile via POST /api/profiles with translated HA errors & 404 refresh."""
     try:
         await entity.coordinator.async_select_profile(profile_id)
+    except ValueError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_profile",
+            translation_placeholders={"option": profile_id},
+        ) from err
     except MaroLocalBusyError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -284,7 +290,7 @@ class MaroActiveBrewProfileSelect(_MaroLocalProfileSelectBase):
     """Select the active diary brew profile (flat list) via local POST /api/profiles."""
 
     _attr_translation_key = "active_brew_profile"
-    _attr_icon = "mdi:coffee-maker-check"
+    _unrecorded_attributes = frozenset({"profiles"})
 
     def __init__(
         self, hub: MaroDataUpdateCoordinator, browser: LocalProfileBrowser
@@ -350,7 +356,6 @@ class MaroProfileRoasterSelect(_MaroLocalProfileSelectBase):
     """Step 1 of cascading profile browser: filter brew profiles by roaster."""
 
     _attr_translation_key = "profile_roaster"
-    _attr_icon = "mdi:store"
 
     def __init__(
         self, hub: MaroDataUpdateCoordinator, browser: LocalProfileBrowser
@@ -379,7 +384,6 @@ class MaroProfileCoffeeSelect(_MaroLocalProfileSelectBase):
     """Step 2 of cascading profile browser: filter brew profiles by coffee."""
 
     _attr_translation_key = "profile_coffee"
-    _attr_icon = "mdi:seed-outline"
 
     def __init__(
         self, hub: MaroDataUpdateCoordinator, browser: LocalProfileBrowser
@@ -408,7 +412,6 @@ class MaroProfileNameSelect(_MaroLocalProfileSelectBase):
     """Step 3 of cascading profile browser: activate a brew profile for the selected coffee."""
 
     _attr_translation_key = "profile_name"
-    _attr_icon = "mdi:coffee-outline"
 
     def __init__(
         self, hub: MaroDataUpdateCoordinator, browser: LocalProfileBrowser
@@ -446,7 +449,6 @@ class MaroInspectedShotSelect(MaroBaseEntity, SelectEntity):
     """Select one of the recent MARO cloud shots to inspect in the dashboard or automations."""
 
     _attr_translation_key = "inspected_shot"
-    _attr_icon = "mdi:playlist-play"
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "select_inspected_shot")

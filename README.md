@@ -40,9 +40,9 @@ Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinn
 
 ![MARO Model 1 100% Local Firmware 2.2 Cockpit and Cascading Profile Browser](docs/images/local-cockpit.png)
 
-- **Automatic LAN Discovery (DHCP):** MARO Model 1 machines advertising `mm1-*` hostnames are discovered automatically in Home Assistant (*Settings → Devices & Services*). Just paste the API token from your machine screen.
-- **Strict TLS 1.3 Certificate Pinning & TOFU:** Automatically verifies MARO's Firmware 2.2 leaf certificate (`DNS:maro-api`) over TLS 1.3 without disabling SSL verification. If a future firmware rotates the certificate, Home Assistant inspects it without sending credentials and shows Subject, Issuer, Validity, and SHA-256 Fingerprint for Trust-On-First-Use confirmation, plus creates a **Home Assistant Repair warning** 30 days before expiry.
-- **Graceful `offline` State & Glitch Resilience:** Tolerates short Wi-Fi hiccups (3 consecutive failed polls) without flapping Recorder history or automations. When the machine is switched off at the main switch or a smart plug, status transitions cleanly to **`offline`**, the power switch reads **`off`**, profile polling pauses, and Home Assistant starts up cleanly even while the machine is powered off.
+- **Automatic LAN Discovery (DHCP):** MARO Model 1 machines advertising `mm1-*` hostnames are discovered automatically in Home Assistant (*Settings → Devices & Services*) and tracked by MAC address across DHCP IP changes in both Local-only and Hybrid modes.
+- **Strict TLS 1.3 Certificate Pinning & TOFU:** Automatically verifies MARO's Firmware 2.2 leaf certificate (`DNS:maro-api`) over TLS 1.3 and auto-migrates existing v2.0.x installs on startup (note: MARO ships a shared leaf certificate across Firmware 2.2 units, so pinning prevents unverified `ssl=False` and rejects non-MARO proxies/endpoints rather than distinguishing individual units). If a future firmware rotates the certificate, Home Assistant inspects it without transmitting credentials, displays old & new SHA-256 fingerprints for confirmation, keeps polling safely in `offline` mode, and checks daily for expiring certificates with a 30-day **Home Assistant Repair warning**.
+- **Graceful `offline` State & Glitch Resilience:** Tolerates up to 3 consecutive transient connection errors before transitioning cleanly to **`offline`** (preventing Recorder/Logbook flapping on Wi-Fi hiccups). The power switch reads **`off`**, profile polling pauses, and Home Assistant starts cleanly even when the machine is powered off or the cloud is temporarily unreachable in Hybrid mode.
 - **Remote Preheat, Sleep & Live Status:**
   - `sensor.maro_model_1_machine_status` across all 18 states (`sleeping`, `starting`, `idle`, `circulating`, `brewing`, `cleaning`, `hotwater`, `steaming`, `cooling`, `flushing`, `water_empty`, `water_full`, `preheating`, `preheated`, `panic`, `shutting_down`, `service`, `offline`) with native `icons.json` state icons.
   - `switch.maro_model_1_power`, `button.maro_model_1_preheat`, and `button.maro_model_1_sleep`.
@@ -57,7 +57,7 @@ Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinn
 ### 2. Optional MARO Home Cloud & Hybrid Synergy
 
 - **Instant Post-Brew Sync (Hybrid):** When the local API detects `brewing` finishing, the integration automatically schedules a lightweight cloud check (+8 s / +22 s) so your new 10 Hz curve, grind feedback, and `maro_model_1_new_shot` event arrive seconds after extraction.
-- **Sleep-Aware Throttling & Independent Availability:** Drops cloud background polling to an hourly heartbeat while the machine is `sleeping`, `offline`, or its linked Smart Plug is OFF, while keeping cloud history, Energy/Water sensors, and 30-day stats online.
+- **Sleep-Aware Throttling & Independent Availability:** Drops cloud background polling to an hourly heartbeat while the machine is confirmed `sleeping` / `shutting_down` or its linked Smart Plug is OFF (without stalling cloud polling if the local IP becomes unreachable), while keeping cloud history, Energy/Water sensors, and 30-day stats online.
 - **Home Assistant Energy & Water Dashboards:** Native `TOTAL_INCREASING` sensors for total energy (`kWh`) and water usage (`L`), plus lifetime shot counts, on-time, steam time, configurable Backflush/Descale thresholds, and a `update.maro_model_1_firmware` changelog entity.
 - **10 Hz Local Extraction Analytics:** Computes brew ratio & style (`Ristretto` / `Normale` / `Lungo` / `Allongé`), peak pressure, peak flow, first drip time, average puck resistance, profile adherence, 5-zone grind feedback, and **channeling score & detection** entirely locally in Python without bloating the HA Recorder database.
 - **Safe by Default:** Destructive cloud actions are never exposed; non-destructive writes (`share_shot`, `mark_as_recipe`, `create_coffee`, `change_display_name`) require explicit opt-in and **HA Admin** privileges.
@@ -121,7 +121,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
   - Upgrade a v1.x Cloud entry to **Hybrid** (all existing Recorder history stays intact on one unified **MARO Model 1** device).
   - Update the machine's IP/hostname (leave the API token field blank to keep your saved token) or trust a rotated TLS certificate.
   - Connect or disconnect MARO Home Cloud or Local API at any time.
-- Open **⋮ → Download diagnostics** on the integration page to export a **secret-redacted** JSON snapshot (tokens, passwords, email, and host are automatically stripped) when reporting issues.
+- Open **⋮ → Download diagnostics** on the integration page to export a **secret-redacted** JSON snapshot (host, MAC, tokens, passwords, email, display name, account sub, machine IDs, and shot IDs are automatically stripped) when reporting issues.
 
 ---
 

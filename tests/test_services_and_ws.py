@@ -11,7 +11,12 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.maro_model_1.const import CONF_ENABLE_WRITE_ACTIONS, DOMAIN
+from custom_components.maro_model_1.const import (
+    CONF_ENABLE_WRITE_ACTIONS,
+    CONF_LOCAL_CERTIFICATE,
+    DOMAIN,
+)
+from custom_components.maro_model_1.tls import KNOWN_MARO_CERTIFICATES
 
 from .conftest import (
     SAMPLE_LOCAL_HOST,
@@ -30,10 +35,10 @@ async def _setup_entry(
     options: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     if mode == "local":
-        data = make_local_config_entry_data()
+        data = {**make_local_config_entry_data(), CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0]}
         unique_id = f"local_{SAMPLE_LOCAL_HOST}"
     elif mode == "hybrid":
-        data = make_hybrid_config_entry_data()
+        data = {**make_hybrid_config_entry_data(), CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0]}
         unique_id = "user-sub-001"
     else:
         data = make_config_entry_data()

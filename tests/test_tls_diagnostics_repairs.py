@@ -13,20 +13,25 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maro_model_1 import async_remove_entry
 from custom_components.maro_model_1.const import (
     CONF_ACCESS_TOKEN,
+    CONF_ACCOUNT_SUB,
+    CONF_DISPLAY_NAME,
     CONF_EMAIL,
+    CONF_ID_TOKEN,
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
+    CONF_LOCAL_MAC,
+    CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
     DOMAIN,
@@ -303,13 +308,14 @@ async def test_certificate_expiry_repair_issues(
     assert await hass.config_entries.async_unload(entry_ok.entry_id)
 
 
-async def test_runtime_certificate_mismatch_triggers_reauth(
+async def test_runtime_certificate_mismatch_reports_offline_repair_and_recovers(
     hass: HomeAssistant, mock_maro_local_api: MagicMock
 ) -> None:
-    """A TLS certificate mismatch during polling raises ConfigEntryAuthFailed."""
+    """A runtime TLS mismatch reports offline, creates a Repair issue, starts reauth once, and auto-recovers."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=f"local_{SAMPLE_LOCAL_HOST}",
+        title="MARO Pin Test",
         data={**make_local_config_entry_data(), CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0]},
     )
     entry.add_to_hass(hass)
@@ -317,10 +323,133 @@ async def test_runtime_certificate_mismatch_triggers_reauth(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    mock_maro_local_api.async_get_status.side_effect = MaroLocalCertificateError("cert changed")
+    issue_reg = ir.async_get(hass)
+    mock_maro_local_api._state["status_error"] = MaroLocalCertificateError("cert changed")
+    with patch.object(entry, "async_start_reauth") as mock_reauth:
+        await entry.runtime_data.local_coordinator.async_refresh()
+        await entry.runtime_data.local_coordinator.async_refresh()
+        # Reauth triggered ONCE (never spammed on every poll) and coordinator keeps polling in offline state
+        mock_reauth.assert_called_once_with(hass)
+
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "offline"
+    assert entry.runtime_data.local_coordinator.last_update_success is True
+    mismatch_issue = issue_reg.async_get_issue(DOMAIN, f"certificate_mismatch_{entry.entry_id}")
+    assert mismatch_issue is not None
+    assert mismatch_issue.translation_key == "certificate_mismatch"
+
+    # When the real machine answers again, status recovers and Repair issue clears automatically
+    mock_maro_local_api._state["status_error"] = None
+    mock_maro_local_api._state["status"] = "idle"
     await entry.runtime_data.local_coordinator.async_refresh()
-    assert isinstance(entry.runtime_data.local_coordinator.last_exception, ConfigEntryAuthFailed)
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "idle"
+    assert issue_reg.async_get_issue(DOMAIN, f"certificate_mismatch_{entry.entry_id}") is None
+
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_legacy_unpinned_entry_auto_migrates_and_repairs_when_offline(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock
+) -> None:
+    """Legacy v2.0.x entries auto-pin known MARO certs or raise an unpinned Repair issue."""
+    # 1. Reachable machine serving known MARO cert -> auto-pinned silently!
+    entry_auto = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="local_legacy_auto",
+        title="MARO Legacy Auto",
+        data=make_local_config_entry_data(),
+    )
+    entry_auto.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.maro_model_1.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch("custom_components.maro_model_1.MaroLocalApiClient", return_value=mock_maro_local_api),
+    ):
+        assert await hass.config_entries.async_setup(entry_auto.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry_auto.data[CONF_LOCAL_CERTIFICATE] == KNOWN_MARO_CERTIFICATES[0]
+    issue_reg = ir.async_get(hass)
+    assert issue_reg.async_get_issue(DOMAIN, f"local_tls_unpinned_{entry_auto.entry_id}") is None
+    assert await hass.config_entries.async_unload(entry_auto.entry_id)
+
+    # 2. Unreachable machine -> creates local_tls_unpinned Repair issue, cleaned up on remove
+    entry_warn = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="local_legacy_warn",
+        title="MARO Legacy Warn",
+        data=make_local_config_entry_data(),
+    )
+    entry_warn.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.maro_model_1.async_fetch_server_certificate",
+            new=AsyncMock(side_effect=TimeoutError("offline")),
+        ),
+        patch("custom_components.maro_model_1.MaroLocalApiClient", return_value=mock_maro_local_api),
+    ):
+        assert await hass.config_entries.async_setup(entry_warn.entry_id)
+        await hass.async_block_till_done()
+
+    unpinned_issue = issue_reg.async_get_issue(DOMAIN, f"local_tls_unpinned_{entry_warn.entry_id}")
+    assert unpinned_issue is not None
+    assert unpinned_issue.translation_key == "local_tls_unpinned"
+
+    # Deleting entry even without unload clears Repair issues via async_remove_entry
+    await async_remove_entry(hass, entry_warn)
+    assert issue_reg.async_get_issue(DOMAIN, f"local_tls_unpinned_{entry_warn.entry_id}") is None
+    assert await hass.config_entries.async_unload(entry_warn.entry_id)
+
+
+async def test_reauth_certificate_changed_shows_old_and_new_fingerprints(
+    hass: HomeAssistant,
+) -> None:
+    """When an existing pinned certificate changes, reauth shows dedicated `certificate_changed` step."""
+    old_pem = KNOWN_MARO_CERTIFICATES[0]
+    new_pem, _ = _generate_test_cert(cn="MARO Firmware 2.4")
+    old_fp = parse_certificate_info(old_pem).fingerprint
+    new_fp = parse_certificate_info(new_pem).fingerprint
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"local_{SAMPLE_LOCAL_HOST}",
+        data={**make_local_config_entry_data(), CONF_LOCAL_CERTIFICATE: old_pem},
+    )
+    entry.add_to_hass(hass)
+
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert form["step_id"] == "local"
+
+    with patch(
+        "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+        new=AsyncMock(return_value=new_pem),
+    ):
+        changed_form = await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {CONF_LOCAL_HOST: SAMPLE_LOCAL_HOST},  # blank token keeps existing!
+        )
+    assert changed_form["type"] is FlowResultType.FORM
+    assert changed_form["step_id"] == "certificate_changed"
+    assert changed_form["description_placeholders"]["old_fingerprint"] == old_fp
+    assert changed_form["description_placeholders"]["fingerprint"] == new_fp
+
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        res = await hass.config_entries.flow.async_configure(changed_form["flow_id"], {})
+    assert res["type"] is FlowResultType.ABORT
+    assert res["reason"] == "reauth_successful"
+    assert entry.data[CONF_LOCAL_CERTIFICATE] == new_pem
+    assert entry.data[CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
 
 
 async def test_diagnostics_redacts_secrets_and_exposes_safe_metadata(
@@ -328,11 +457,12 @@ async def test_diagnostics_redacts_secrets_and_exposes_safe_metadata(
     mock_maro_api: MagicMock,
     mock_maro_local_api: MagicMock,
 ) -> None:
-    """Diagnostics redact tokens, passwords, email, host, and machine IDs while keeping metadata."""
+    """Diagnostics redact tokens, passwords, email, host, MAC, display name, and shot/machine IDs."""
     data = {
         **make_hybrid_config_entry_data(),
         CONF_PASSWORD: "super-secret-password",
         CONF_LOCAL_CERTIFICATE: KNOWN_MARO_CERTIFICATES[0],
+        CONF_LOCAL_MAC: "aa:bb:cc:dd:ee:ff",
     }
     entry = MockConfigEntry(domain=DOMAIN, unique_id="user-sub-001", data=data)
     entry.add_to_hass(hass)
@@ -346,17 +476,26 @@ async def test_diagnostics_redacts_secrets_and_exposes_safe_metadata(
 
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
-    # Secrets MUST be redacted
+    # Secrets & personal identifiers MUST be redacted
     redacted_data = diag["entry"]["data"]
     for secret_key in (
         CONF_LOCAL_HOST,
         CONF_LOCAL_API_TOKEN,
+        CONF_LOCAL_MAC,
         CONF_ACCESS_TOKEN,
         CONF_REFRESH_TOKEN,
+        CONF_ID_TOKEN,
         CONF_EMAIL,
         CONF_PASSWORD,
+        CONF_ACCOUNT_SUB,
+        CONF_DISPLAY_NAME,
+        CONF_MACHINE_IDS,
     ):
         assert redacted_data[secret_key] == "**REDACTED**"
+
+    # Publicly resolvable shot ID MUST NOT be exposed
+    assert "latest_shot_id" not in diag["cloud"]
+    assert diag["cloud"]["has_latest_shot"] is True
 
     # Safe certificate & runtime metadata MUST be present
     assert diag["certificate"]["is_known_maro_certificate"] is True

@@ -62,6 +62,7 @@ from .const import (
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
+    CONF_LOCAL_MAC,
     CONF_LOCAL_SCAN_INTERVAL,
     CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
@@ -120,6 +121,7 @@ _LOCAL_DATA_KEYS = (
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_VERIFY_SSL,
     CONF_LOCAL_CERTIFICATE,
+    CONF_LOCAL_MAC,
 )
 
 
@@ -155,6 +157,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pending_tofu: dict[str, Any] | None = None
         self._discovered_host: str | None = None
         self._discovered_hostname: str | None = None
+        self._discovered_mac: str | None = None
 
     @staticmethod
     @callback
@@ -170,11 +173,33 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         hostname = (discovery_info.hostname or "").strip()
         mac = format_mac(discovery_info.macaddress)
 
-        # Avoid duplicate discovery if an existing manual/hybrid entry already uses this IP or hostname
+        # 1. Match existing Hybrid or Local entries by saved MAC address (handles IP changes)
+        for existing in self._async_current_entries():
+            existing_mac = str(existing.data.get(CONF_LOCAL_MAC) or "").strip()
+            if existing_mac and format_mac(existing_mac) == mac:
+                current_host = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
+                if current_host and _host_without_port(current_host) != ip.lower():
+                    # Preserve custom port if one was configured
+                    new_host = ip
+                    if ":" in current_host and not current_host.startswith("["):
+                        new_host = f"{ip}:{current_host.rsplit(':', 1)[1]}"
+                    return self.async_update_reload_and_abort(
+                        existing,
+                        data={**existing.data, CONF_LOCAL_HOST: new_host},
+                        reason="already_configured",
+                    )
+                return self.async_abort(reason="already_configured")
+
+        # 2. Match existing manual/hybrid entries by IP or hostname and link their MAC
         candidate_hosts = {h.lower() for h in (ip, hostname) if h}
         for existing in self._async_current_entries():
             configured = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
             if configured and _host_without_port(configured) in candidate_hosts:
+                if not existing.data.get(CONF_LOCAL_MAC):
+                    self.hass.config_entries.async_update_entry(
+                        existing,
+                        data={**existing.data, CONF_LOCAL_MAC: mac},
+                    )
                 return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(mac)
@@ -182,6 +207,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
 
         self._discovered_host = ip
         self._discovered_hostname = hostname or None
+        self._discovered_mac = mac
         self.context["title_placeholders"] = {"name": hostname or ip}
         return await self.async_step_local()
 
@@ -260,24 +286,50 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                         errors["base"] = "invalid_certificate"
                         error_detail = str(err)[:220]
                     else:
-                        if is_known_certificate(cert_pem):
-                            result, err_key, err_msg = await self._async_verify_and_save_local(
-                                host=normalized_host,
-                                api_token=api_token,
-                                cert_pem=cert_pem,
-                                add_cloud=add_cloud,
-                            )
-                            if result is not None:
-                                return result
-                            errors["base"] = err_key or "cannot_connect"
-                            error_detail = err_msg
+                        existing_pin = (
+                            str(target_entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
+                            if target_entry is not None
+                            else ""
+                        )
+                        try:
+                            cert_info = parse_certificate_info(cert_pem)
+                            validate_certificate(cert_info)
+                        except MaroCertificateError as err:
+                            errors["base"] = "invalid_certificate"
+                            error_detail = str(err)[:220]
                         else:
-                            try:
-                                cert_info = parse_certificate_info(cert_pem)
-                                validate_certificate(cert_info)
-                            except MaroCertificateError as err:
-                                errors["base"] = "invalid_certificate"
-                                error_detail = str(err)[:220]
+                            pin_changed = False
+                            old_fingerprint = ""
+                            if existing_pin:
+                                try:
+                                    old_info = parse_certificate_info(existing_pin)
+                                    old_fingerprint = old_info.fingerprint
+                                    pin_changed = old_info.fingerprint != cert_info.fingerprint
+                                except MaroCertificateError:
+                                    pin_changed = True
+
+                            if pin_changed:
+                                self._pending_tofu = {
+                                    "host": normalized_host,
+                                    "api_token": api_token,
+                                    "cert_pem": cert_pem,
+                                    "add_cloud": add_cloud,
+                                    "cert_info": cert_info,
+                                    "old_fingerprint": old_fingerprint,
+                                }
+                                return await self.async_step_certificate_changed()
+
+                            if is_known_certificate(cert_pem) or (existing_pin and not pin_changed):
+                                result, err_key, err_msg = await self._async_verify_and_save_local(
+                                    host=normalized_host,
+                                    api_token=api_token,
+                                    cert_pem=cert_pem,
+                                    add_cloud=add_cloud,
+                                )
+                                if result is not None:
+                                    return result
+                                errors["base"] = err_key or "cannot_connect"
+                                error_detail = err_msg
                             else:
                                 self._pending_tofu = {
                                     "host": normalized_host,
@@ -315,6 +367,20 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask the user to confirm an unknown MARO TLS certificate (Trust On First Use)."""
+        return await self._async_confirm_certificate("trust_certificate", user_input)
+
+    async def async_step_certificate_changed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Warn the user when an already-pinned MARO TLS certificate has changed."""
+        return await self._async_confirm_certificate("certificate_changed", user_input)
+
+    async def _async_confirm_certificate(
+        self,
+        step_id: str,
+        user_input: dict[str, Any] | None,
+    ) -> ConfigFlowResult:
+        """Shared TOFU / certificate-change confirmation handler."""
         if self._pending_tofu is None:
             return await self.async_step_local()
 
@@ -336,19 +402,21 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = err_key or "cannot_connect"
             error_detail = err_msg
 
+        placeholders = {
+            "host": pending["host"],
+            "subject": cert_info.subject,
+            "issuer": cert_info.issuer,
+            "not_before": cert_info.not_before.date().isoformat(),
+            "not_after": cert_info.not_after.date().isoformat(),
+            "fingerprint": cert_info.fingerprint,
+            "old_fingerprint": pending.get("old_fingerprint", ""),
+            "error_detail": error_detail,
+        }
         return self.async_show_form(
-            step_id="trust_certificate",
+            step_id=step_id,
             data_schema=vol.Schema({}),
             errors=errors,
-            description_placeholders={
-                "host": pending["host"],
-                "subject": cert_info.subject,
-                "issuer": cert_info.issuer,
-                "not_before": cert_info.not_before.date().isoformat(),
-                "not_after": cert_info.not_after.date().isoformat(),
-                "fingerprint": cert_info.fingerprint,
-                "error_detail": error_detail,
-            },
+            description_placeholders=placeholders,
         )
 
     async def _async_verify_and_save_local(
@@ -395,6 +463,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_LOCAL_VERIFY_SSL: True,
             CONF_LOCAL_CERTIFICATE: cert_pem,
         }
+        if self._discovered_mac:
+            local_data[CONF_LOCAL_MAC] = self._discovered_mac
 
         if self._reauth_entry is not None:
             merged = {**self._reauth_entry.data, **local_data}
@@ -420,11 +490,13 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 "",
             )
 
+        # Prevent duplicate entries for the same host before branching to Cloud or creating
+        self._async_abort_entries_match({CONF_LOCAL_HOST: host})
+
         if add_cloud:
             self._pending_local_data = local_data
             return await self.async_step_cloud_menu(), None, ""
 
-        self._async_abort_entries_match({CONF_LOCAL_HOST: host})
         if self.unique_id is None:
             await self.async_set_unique_id(f"local_{host.lower()}")
             self._abort_if_unique_id_configured()
@@ -714,7 +786,7 @@ class MaroModel1OptionsFlow(OptionsFlow):
         if user_input is not None:
             cleaned = {**self.config_entry.options, **user_input}
             for opt_key in (CONF_SMART_PLUG_SWITCH, CONF_SMART_PLUG_POWER):
-                if not cleaned.get(opt_key):
+                if not user_input.get(opt_key):
                     cleaned.pop(opt_key, None)
             return self.async_create_entry(title="", data=cleaned)
 

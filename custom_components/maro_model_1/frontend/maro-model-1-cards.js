@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.1.0";
+  const VERSION = "2.1.1";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -64,9 +64,11 @@
       backflush: "Rückspülen",
       descale: "Entkalken",
       water_total: "Wasser gesamt",
-      water_descale: "Wasser s. Entkalk.",
+      water_descale: "Seit Entkalk.",
       energy_total: "Energie gesamt",
       on_time: "Betriebszeit",
+      cockpit_title: "Maschinen-Cockpit",
+      coffees_label: "Kaffees",
       firmware_ok: "Aktuell",
       firmware_update: "Update",
       power_on: "Eingeschaltet",
@@ -144,7 +146,7 @@
       duration: "Duration",
       temp: "Temp",
       grind: "Grind",
-      peak_pressure: "Peak Press.",
+      peak_pressure: "Peak Bar",
       peak_flow: "Peak Flow",
       first_drip: "First Drip",
       grind_feedback: "Grind Feedback",
@@ -172,9 +174,11 @@
       backflush: "Backflush",
       descale: "Descale",
       water_total: "Total Water",
-      water_descale: "Water s. Descale",
+      water_descale: "Since Descale",
       energy_total: "Total Energy",
       on_time: "On-Time",
+      cockpit_title: "Machine Cockpit",
+      coffees_label: "Coffees",
       firmware_ok: "Up to date",
       firmware_update: "Update",
       power_on: "Powered On",
@@ -254,6 +258,19 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function safeHttpUrl(raw) {
+    if (!raw) return null;
+    try {
+      const parsed = new URL(String(raw));
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+    } catch {
+      return null;
+    }
+    return null;
   }
 
   function fmtNum(v, digits = 1) {
@@ -591,7 +608,7 @@
       gap: 6px;
       align-items: center;
     }
-    button.btn, select.sel, input.inp {
+    button.btn, a.btn, select.sel, input.inp {
       font: inherit;
       font-size: 0.82rem;
       border-radius: 999px;
@@ -601,6 +618,10 @@
       padding: 6px 12px;
       cursor: pointer;
       transition: all 0.16s ease;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
     select.sel, input.inp {
       border-radius: 10px;
@@ -608,7 +629,7 @@
       max-width: 100%;
     }
     select.sel { cursor: pointer; }
-    button.btn:hover {
+    button.btn:hover, a.btn:hover {
       border-color: var(--maro-accent-bright);
       background: rgba(144, 33, 138, 0.18);
     }
@@ -677,6 +698,9 @@
 
     setConfig(config) {
       this._config = { ...(config || {}) };
+      if (this._hass && this._state) {
+        this._render();
+      }
     }
 
     set hass(hass) {
@@ -1032,7 +1056,7 @@
         <style>
           ${BASE_STYLES}
           .shot-selectors { display: flex; gap: 6px; flex-wrap: wrap; }
-          .shot-selectors select { max-width: 210px; }
+          .shot-selectors select { max-width: 260px; }
           .grind-bar-wrap {
             margin: 10px 0;
             padding: 10px 12px;
@@ -1470,10 +1494,18 @@
     }
 
     setConfig(config) {
-      super.setConfig(config);
+      const prevDays = this._days;
+      this._config = { ...(config || {}) };
       const d = Number(this._config.default_days);
       if (d === 7 || d === 30 || d === 90) {
         this._days = d;
+      }
+      if (this._hass && this._state) {
+        if (this._days !== prevDays) {
+          this._loadRange(this._days);
+        } else {
+          this._render();
+        }
       }
     }
 
@@ -1513,9 +1545,11 @@
       const out = [];
       const today = new Date();
       for (let i = this._days - 1; i >= 0; i--) {
-        const d = new Date(today);
-        d.setDate(today.getDate() - i);
-        const iso = d.toISOString().slice(0, 10);
+        const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const dd = String(d.getDate()).padStart(2, "0");
+        const iso = `${yyyy}-${mm}-${dd}`;
         const row = byDate.get(iso);
         out.push({
           date: iso,
@@ -1610,7 +1644,7 @@
           <div class="kpi-grid">
             <div class="kpi"><div class="kpi-label">${esc(t(h, "shots"))}</div><div class="kpi-val">${totalShots}</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "coffee_used"))}</div><div class="kpi-val">${totalDose >= 1000 ? `${fmtNum(totalDose / 1000, 2)} kg` : `${fmtNum(totalDose, 0)} g`}</div></div>
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "output_yield"))}</div><div class="kpi-val">${totalOut >= 1000 ? `${fmtNum(totalOut / 1000, 2)} l` : `${fmtNum(totalOut, 0)} ml`}</div></div>
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "output_yield"))}</div><div class="kpi-val">${totalOut >= 1000 ? `${fmtNum(totalOut / 1000, 2)} L` : `${fmtNum(totalOut, 0)} ml`}</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "avg_day"))}</div><div class="kpi-val">${fmtNum(avgDay, 1)}</div></div>
           </div>
 
@@ -1655,24 +1689,28 @@
       const padL = 32, padR = 14, padT = 14, padB = 24;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
-      const maxShots = Math.max(4, ...daily.map((d) => d.recordCount)) + 1;
+      const rawMax = Math.max(4, ...daily.map((d) => d.recordCount));
+      const yStep = Math.max(1, Math.ceil(rawMax / 4));
+      const maxShots = yStep * 4;
 
       ctx.strokeStyle = "rgba(128,128,128,0.16)";
       ctx.font = "11px -apple-system, sans-serif";
       ctx.fillStyle = "rgba(168,158,176,0.85)";
-      for (let g = 0; g <= 3; g++) {
-        const y = padT + (plotH * g) / 3;
+      for (let g = 0; g <= 4; g++) {
+        const val = maxShots - g * yStep;
+        const y = padT + (plotH * g) / 4;
         ctx.beginPath();
         ctx.moveTo(padL, y);
         ctx.lineTo(padL + plotW, y);
         ctx.stroke();
         ctx.textAlign = "right";
-        ctx.fillText(Math.round(maxShots * (1 - g / 3)), padL - 6, y + 4);
+        ctx.fillText(String(val), padL - 6, y + 4);
       }
 
       const step = plotW / daily.length;
       const barW = Math.max(3, Math.min(20, step * 0.68));
       const labelEvery = Math.max(1, Math.ceil(daily.length / 8));
+      let lastLabelX = -Infinity;
 
       daily.forEach((d, i) => {
         const cx = padL + i * step + step / 2;
@@ -1688,10 +1726,13 @@
           ctx.roundRect ? ctx.roundRect(x, y, barW, hBar, [4, 4, 0, 0]) : ctx.rect(x, y, barW, hBar);
           ctx.fill();
         }
-        if (i % labelEvery === 0 || i === daily.length - 1) {
+        const isLast = i === daily.length - 1;
+        const wantLabel = i % labelEvery === 0 || (isLast && cx - lastLabelX >= 42);
+        if (wantLabel && (cx - lastLabelX >= 42 || i === 0)) {
           ctx.fillStyle = "rgba(168,158,176,0.85)";
           ctx.textAlign = "center";
           ctx.fillText(`${d.date.slice(8, 10)}.${d.date.slice(5, 7)}`, cx, H - 6);
+          lastLabelX = cx;
         }
       });
     }
@@ -1713,6 +1754,7 @@
       super();
       this._localError = "";
       this._localBusy = false;
+      this._lastPlugStamp = "";
     }
 
     getCardSize() {
@@ -1723,8 +1765,22 @@
       return { columns: "full", min_columns: 6 };
     }
 
+    _computePlugStamp() {
+      const h = this._hass;
+      const swEntity = this._config.power_switch || this._state?.smart_plug?.switch_entity;
+      const pwEntity = this._config.power_sensor || this._state?.smart_plug?.power_entity;
+      const sw = swEntity ? h?.states?.[swEntity]?.state ?? "" : "";
+      const pw = pwEntity ? h?.states?.[pwEntity]?.state ?? "" : "";
+      return `${swEntity || ""}:${sw}|${pwEntity || ""}:${pw}`;
+    }
+
     _onHassUpdate() {
-      if (this._state) this._render();
+      if (!this._state) return;
+      const plugStamp = this._computePlugStamp();
+      if (plugStamp !== this._lastPlugStamp) {
+        this._lastPlugStamp = plugStamp;
+        this._render();
+      }
     }
 
     _statusBadgeClass(local) {
@@ -1776,6 +1832,7 @@
     }
 
     _render() {
+      this._lastPlugStamp = this._computePlugStamp();
       const h = this._hass;
       const lang = getLang(h);
       const machines = this._state?.machines || [];
@@ -1908,7 +1965,7 @@
           <div class="header-row">
             <div>
               <div class="kicker">MARO MODEL 1${kickerDetail ? ` · ${esc(kickerDetail)}` : ""}</div>
-              <h2 class="title">${esc(this._config.title || "Maschinen-Cockpit")}</h2>
+              <h2 class="title">${esc(this._config.title || t(h, "cockpit_title"))}</h2>
             </div>
             <div class="controls">
               ${hasLocal ? `<span class="badge ${statusBadgeClass}">● ${esc(statusLabel)}</span>` : ""}
@@ -1977,10 +2034,24 @@
     }
 
     setConfig(config) {
-      super.setConfig(config);
+      const prevTab = this._tab;
+      this._config = { ...(config || {}) };
       const tab = this._config.default_tab;
       if (tab === "library" || tab === "profiles" || tab === "roasters") {
         this._tab = tab;
+      }
+      if (this._hass && this._state) {
+        if (this._tab !== prevTab) {
+          if (this._tab === "roasters" && !this._coffees.length) {
+            this._loadCoffees();
+            return;
+          }
+          if (this._tab === "profiles" && !this._profResults) {
+            this._searchProfiles();
+            return;
+          }
+        }
+        this._render();
       }
     }
 
@@ -2000,6 +2071,13 @@
           totalCount: this._state.total_shots_library || this._state.recent_shots.length,
           totalPages: Math.max(1, Math.ceil((this._state.total_shots_library || 1) / 10)),
         };
+      }
+      if (this._state?.cloud_enabled !== false) {
+        if (this._tab === "roasters" && !this._coffees.length) {
+          await this._loadCoffees();
+        } else if (this._tab === "profiles" && !this._profResults) {
+          await this._searchProfiles();
+        }
       }
     }
 
@@ -2142,7 +2220,7 @@
         const canWrite = this._canWrite();
         body = `
           <div class="controls" style="justify-content:space-between;margin-bottom:10px;">
-            <span class="subtitle">${this._coffees.length} Kaffees</span>
+            <span class="subtitle">${this._coffees.length} ${esc(t(h, "coffees_label"))}</span>
             <div class="controls">
               ${this._coffeeSavedMsg ? `<span class="badge ok">${esc(t(h, "saved"))}</span>` : ""}
               ${canWrite ? `<button class="btn active" id="btn-add-coffee">${esc(t(h, "add_coffee"))}</button>` : ""}
@@ -2178,7 +2256,7 @@
                       ${c.origin ? `<div class="subtitle">${esc(c.origin)}</div>` : ""}
                       ${c.description ? `<div class="subtitle" style="margin-top:3px;">${esc(c.description)}</div>` : ""}
                     </div>
-                    ${c.url ? `<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener" style="text-decoration:none;">Shop ↗</a>` : ""}
+                    ${safeHttpUrl(c.url) ? `<a class="btn" href="${esc(safeHttpUrl(c.url))}" target="_blank" rel="noopener noreferrer">Shop ↗</a>` : ""}
                   </div>
                   ${codes ? `<div class="controls" style="margin-top:8px;">${codes}</div>` : ""}
                   ${qrMatch ? `<div style="margin-top:10px;display:flex;align-items:center;gap:12px;">${QR.toSvg(`${SHARE_BASE}/${qrMatch.code}`, 116)}<div><strong>${esc(qrMatch.name)}</strong><div class="subtitle">${esc(`${SHARE_BASE}/${qrMatch.code}`)}</div></div></div>` : ""}
@@ -2300,6 +2378,7 @@
         this._config = {};
         this._hass = null;
         this._form = null;
+        this._schemaLang = null;
       }
 
       setConfig(config) {
@@ -2352,7 +2431,10 @@
         if (!this._form) return;
         const lang = getLang(this._hass);
         this._form.hass = this._hass;
-        this._form.schema = schemaFactory(lang);
+        if (this._schemaLang !== lang) {
+          this._schemaLang = lang;
+          this._form.schema = schemaFactory(lang);
+        }
         const data = { ...this._config };
         if (data.default_days !== undefined) {
           data.default_days = String(data.default_days);
@@ -2366,23 +2448,26 @@
     "maro-shot-card-editor": () => [
       { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
     ],
-    "maro-stats-card-editor": () => [
-      { name: "title", selector: { text: {} } },
-      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
-      {
-        name: "default_days",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: [
-              { value: "7", label: "7 Tage / Days" },
-              { value: "30", label: "30 Tage / Days" },
-              { value: "90", label: "90 Tage / Days" },
-            ],
+    "maro-stats-card-editor": (lang) => {
+      const unit = lang === "de" ? "Tage" : "Days";
+      return [
+        { name: "title", selector: { text: {} } },
+        { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+        {
+          name: "default_days",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "7", label: `7 ${unit}` },
+                { value: "30", label: `30 ${unit}` },
+                { value: "90", label: `90 ${unit}` },
+              ],
+            },
           },
         },
-      },
-    ],
+      ];
+    },
     "maro-maintenance-card-editor": () => [
       { name: "title", selector: { text: {} } },
       { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },

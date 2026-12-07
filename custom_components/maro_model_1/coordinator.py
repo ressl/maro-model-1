@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -52,10 +54,12 @@ from .const import (
     LOCAL_BREWING_STATUSES,
     LOCAL_BUSY_STATUSES,
     LOCAL_CONTROLLABLE_STATUSES,
+    LOCAL_MIN_OFFLINE_SECONDS,
     LOCAL_OFFLINE_AFTER_SECONDS,
     LOCAL_PROFILES_REFRESH_INTERVAL,
     LOCAL_READY_STATUSES,
     LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
+    LOCAL_SLEEP_THROTTLE_STATUSES,
     LOCAL_TOLERATED_FAILURES,
     MANUAL_REFRESH_COOLDOWN_SECONDS,
     MAX_LOCAL_SCAN_INTERVAL,
@@ -165,11 +169,57 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         self._on_brew_finished: Callable[[], None] | None = None
         self._consecutive_failures: int = 0
         self._unreachable_since: float | None = None
+        self._cert_reauth_started: bool = False
+        self._lock = asyncio.Lock()
 
     @property
     def consecutive_failures(self) -> int:
         """Return consecutive transient/unreachable poll failures (for diagnostics)."""
         return self._consecutive_failures
+
+    def _cert_mismatch_issue_id(self) -> str:
+        return f"certificate_mismatch_{self.config_entry.entry_id}"
+
+    def _handle_certificate_mismatch(
+        self,
+        prev: MaroLocalData | None,
+        now_dt: datetime,
+    ) -> MaroLocalData:
+        """Report offline, create a Repair issue, start reauth once, and keep polling safely."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._cert_mismatch_issue_id(),
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="certificate_mismatch",
+            translation_placeholders={
+                "name": self.config_entry.title,
+                "host": self.local_api.host,
+            },
+        )
+        if not self._cert_reauth_started:
+            self._cert_reauth_started = True
+            self.config_entry.async_start_reauth(self.hass)
+
+        if prev is None:
+            self._last_status = "offline"
+            return MaroLocalData(status="offline", last_status_change=now_dt)
+
+        if prev.status == "offline":
+            return prev
+
+        prev_status = self._last_status
+        self._last_status = "offline"
+        offline_data = MaroLocalData(
+            status="offline",
+            active_profile_id=prev.active_profile_id,
+            profiles=list(prev.profiles),
+            last_status_change=now_dt,
+            last_profiles_update=prev.last_profiles_update,
+        )
+        self._handle_status_transition(prev_status, "offline", prev.active_profile_id)
+        return offline_data
 
     def set_on_brew_finished(self, callback: Callable[[], None] | None) -> None:
         """Register a callback fired whenever status transitions out of `brewing`."""
@@ -205,6 +255,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     async def _async_update_data(self) -> MaroLocalData:
         """Poll GET /api/status (every interval) and GET /api/profiles (periodically/on change)."""
+        async with self._lock:
+            return await self._async_update_data_locked()
+
+    async def _async_update_data_locked(self) -> MaroLocalData:
+        """Internal serialized poll implementation (protected by self._lock)."""
         prev = self.data
         now_mono = time.monotonic()
         now_dt = dt_util.utcnow()
@@ -218,11 +273,12 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 translation_placeholders={"host": self.local_api.host},
             ) from err
         except MaroLocalCertificateError as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN,
-                translation_key="certificate_mismatch",
-                translation_placeholders={"host": self.local_api.host},
-            ) from err
+            _LOGGER.warning(
+                "MARO Model 1 (%s) TLS certificate verification failed (no token sent): %s",
+                self.local_api.host,
+                err,
+            )
+            return self._handle_certificate_mismatch(prev, now_dt)
         except MaroLocalConnectionError as err:
             self._consecutive_failures += 1
             if self._unreachable_since is None:
@@ -242,10 +298,12 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 return prev
 
             elapsed_unreachable = now_mono - self._unreachable_since
-            if (
-                self._consecutive_failures < LOCAL_TOLERATED_FAILURES
-                and elapsed_unreachable < LOCAL_OFFLINE_AFTER_SECONDS
-            ):
+            should_go_offline = (
+                self._consecutive_failures > LOCAL_TOLERATED_FAILURES
+                and elapsed_unreachable >= LOCAL_MIN_OFFLINE_SECONDS
+            ) or elapsed_unreachable >= LOCAL_OFFLINE_AFTER_SECONDS
+
+            if not should_go_offline:
                 _LOGGER.debug(
                     "Transient connection failure #%d polling MARO Model 1 (%s): %s",
                     self._consecutive_failures,
@@ -257,9 +315,10 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             prev_status = self._last_status
             self._last_status = "offline"
             _LOGGER.info(
-                "MARO Model 1 (%s) unreachable after %d polls; marking offline",
+                "MARO Model 1 (%s) unreachable after %d polls (%.0fs); marking offline",
                 self.local_api.host,
                 self._consecutive_failures,
+                elapsed_unreachable,
             )
             offline_data = MaroLocalData(
                 status="offline",
@@ -272,7 +331,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             return offline_data
         except MaroLocalApiError as err:
             self._consecutive_failures += 1
-            if prev is not None and self._consecutive_failures < LOCAL_TOLERATED_FAILURES:
+            if prev is not None and self._consecutive_failures <= LOCAL_TOLERATED_FAILURES:
                 _LOGGER.debug(
                     "Transient API error #%d polling MARO Model 1 (%s): %s",
                     self._consecutive_failures,
@@ -288,6 +347,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
         self._consecutive_failures = 0
         self._unreachable_since = None
+        if self._cert_reauth_started:
+            self._cert_reauth_started = False
+            ir.async_delete_issue(self.hass, DOMAIN, self._cert_mismatch_issue_id())
 
         prev_status = self._last_status
         status_changed = prev_status is not None and status != prev_status
@@ -326,11 +388,12 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     translation_placeholders={"host": self.local_api.host},
                 ) from err
             except MaroLocalCertificateError as err:
-                raise ConfigEntryAuthFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="certificate_mismatch",
-                    translation_placeholders={"host": self.local_api.host},
-                ) from err
+                _LOGGER.warning(
+                    "MARO Model 1 (%s) TLS certificate verification failed during profiles fetch: %s",
+                    self.local_api.host,
+                    err,
+                )
+                return self._handle_certificate_mismatch(prev, now_dt)
             except MaroLocalApiError as err:
                 if prev is None:
                     raise UpdateFailed(
@@ -356,30 +419,35 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     async def async_send_action(self, action: str) -> str:
         """Send `preheat` or `sleep` to POST /api/action and update coordinator state immediately."""
-        new_status = await self.local_api.async_send_action(action)
-        self._consecutive_failures = 0
-        self._unreachable_since = None
-        prev = self.data
-        prev_status = self._last_status
-        status_changed = prev_status is not None and new_status != prev_status
-        self._last_status = new_status
-        now_dt = dt_util.utcnow()
+        async with self._lock:
+            try:
+                new_status = await self.local_api.async_send_action(action)
+            except (MaroLocalAuthError, MaroLocalCertificateError):
+                self.config_entry.async_start_reauth(self.hass)
+                raise
+            self._consecutive_failures = 0
+            self._unreachable_since = None
+            prev = self.data
+            prev_status = self._last_status
+            status_changed = prev_status is not None and new_status != prev_status
+            self._last_status = new_status
+            now_dt = dt_util.utcnow()
 
-        updated = MaroLocalData(
-            status=new_status,
-            active_profile_id=prev.active_profile_id if prev else None,
-            profiles=list(prev.profiles) if prev else [],
-            last_status_change=(
-                now_dt
-                if (status_changed or prev is None or prev.last_status_change is None)
-                else prev.last_status_change
-            ),
-            last_profiles_update=prev.last_profiles_update if prev else None,
-        )
-        self.async_set_updated_data(updated)
-        if status_changed:
-            self._handle_status_transition(prev_status, new_status, updated.active_profile_id)
-        return new_status
+            updated = MaroLocalData(
+                status=new_status,
+                active_profile_id=prev.active_profile_id if prev else None,
+                profiles=list(prev.profiles) if prev else [],
+                last_status_change=(
+                    now_dt
+                    if (status_changed or prev is None or prev.last_status_change is None)
+                    else prev.last_status_change
+                ),
+                last_profiles_update=prev.last_profiles_update if prev else None,
+            )
+            self.async_set_updated_data(updated)
+            if status_changed:
+                self._handle_status_transition(prev_status, new_status, updated.active_profile_id)
+            return new_status
 
     async def async_preheat(self) -> str:
         """Wake the machine and start preheating."""
@@ -391,22 +459,27 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
         """Select a brew profile via POST /api/profiles and update coordinator state immediately."""
-        profiles_resp = await self.local_api.async_select_profile(profile_id)
-        self._consecutive_failures = 0
-        self._unreachable_since = None
-        prev = self.data
-        now_dt = dt_util.utcnow()
-        self._last_profiles_mono = time.monotonic()
+        async with self._lock:
+            try:
+                profiles_resp = await self.local_api.async_select_profile(profile_id)
+            except (MaroLocalAuthError, MaroLocalCertificateError):
+                self.config_entry.async_start_reauth(self.hass)
+                raise
+            self._consecutive_failures = 0
+            self._unreachable_since = None
+            prev = self.data
+            now_dt = dt_util.utcnow()
+            self._last_profiles_mono = time.monotonic()
 
-        updated = MaroLocalData(
-            status=prev.status if prev else (self._last_status or "idle"),
-            active_profile_id=profiles_resp.active,
-            profiles=profiles_resp.profiles,
-            last_status_change=prev.last_status_change if prev else now_dt,
-            last_profiles_update=now_dt,
-        )
-        self.async_set_updated_data(updated)
-        return profiles_resp
+            updated = MaroLocalData(
+                status=prev.status if prev else (self._last_status or "idle"),
+                active_profile_id=profiles_resp.active,
+                profiles=profiles_resp.profiles,
+                last_status_change=prev.last_status_change if prev else now_dt,
+                last_profiles_update=now_dt,
+            )
+            self.async_set_updated_data(updated)
+            return profiles_resp
 
     async def async_refresh_all(self) -> None:
         """Force immediate refresh of both local status and profiles."""
@@ -701,12 +774,13 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
                 return (now - self._last_poll_mono) < SMART_PLUG_OFF_POLL_INTERVAL
         self._smart_plug_off_since = None
 
-        # Hybrid optimization: throttle cloud polling while local API confirms machine is sleeping
+        # Hybrid optimization: throttle cloud polling ONLY when local API confirms machine
+        # is actively sleeping or shutting down (never on `offline`, e.g. stale IP).
         if (
             self.local_coordinator is not None
             and self.local_coordinator.last_update_success
             and self.local_coordinator.data is not None
-            and self.local_coordinator.data.status in LOCAL_ASLEEP_STATUSES
+            and self.local_coordinator.data.status in LOCAL_SLEEP_THROTTLE_STATUSES
         ):
             if self._local_asleep_since is None:
                 self._local_asleep_since = now

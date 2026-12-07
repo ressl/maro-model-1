@@ -24,6 +24,10 @@
         "title": "MARO Model 1 TLS-Zertifikat bestätigen",
         "description": "Die Maschine unter **{host}** hat ein TLS-Zertifikat geliefert, das noch nicht in der integrierten MARO-Liste hinterlegt ist (z. B. nach einem Firmware-Update). Prüfe und bestätige die Details, um es zu pinnen:\n\n- **Inhaber (Subject):** `{subject}`\n- **Aussteller (Issuer):** `{issuer}`\n- **Gültig:** `{not_before}` bis `{not_after}`\n- **SHA-256-Fingerprint:** `{fingerprint}`\n\n{error_detail}"
       },
+      "certificate_changed": {
+        "title": "TLS-Zertifikat der MARO Model 1 hat sich geändert",
+        "description": "**Sicherheitshinweis:** Die Maschine unter **{host}** liefert ein anderes TLS-Zertifikat als bisher gepinnt. Nach einem Firmware-Update ist das normal, es könnte aber auch ein anderes Gerät unter dieser IP antworten.\n\n- **Bisheriger SHA-256-Fingerprint:** `{old_fingerprint}`\n- **Neuer SHA-256-Fingerprint:** `{fingerprint}`\n- **Inhaber (Subject):** `{subject}`\n- **Aussteller (Issuer):** `{issuer}`\n- **Gültig:** `{not_before}` bis `{not_after}`\n\nBestätige nur, wenn du diesem Zertifikat vertraust.\n\n{error_detail}"
+      },
       "cloud_menu": {
         "title": "MARO Home Cloud verbinden (Optional)",
         "description": "Wähle deine Anmeldemethode für MARO Home (`home.maro.coffee`) für Bezugshistorie, 10-Hz-Extraktionskurven, Wasser-/Energiezähler und Wartungsstatistiken.",
@@ -89,7 +93,8 @@
     "abort": {
       "already_configured": "Diese MARO Model 1 oder dieses Konto ist bereits eingerichtet.",
       "reauth_successful": "Erneute Anmeldung bei MARO Model 1 erfolgreich.",
-      "reconfigure_successful": "MARO Model 1 Konfiguration erfolgreich aktualisiert."
+      "reconfigure_successful": "MARO Model 1 Konfiguration erfolgreich aktualisiert.",
+      "unknown": "Ein unerwarteter Fehler hat den Konfigurationsvorgang abgebrochen."
     }
   },
   "options": {
@@ -346,6 +351,9 @@
     "certificate_mismatch": {
       "message": "Das TLS-Zertifikat der MARO Model 1 unter {host} stimmt nicht mehr mit dem gepinnten Zertifikat überein. Bitte bestätige das neue Zertifikat über die erneute Anmeldung."
     },
+    "certificate_expired": {
+      "message": "Das gepinnte TLS-Zertifikat der MARO Model 1 unter {host} ist abgelaufen. Aktualisiere zuerst Firmware bzw. Zertifikat der Maschine und pinne das neue Zertifikat anschließend über Neu konfigurieren."
+    },
     "local_communication_error": {
       "message": "Fehler bei der Kommunikation mit der lokalen REST API der MARO Model 1 unter {host}."
     },
@@ -390,7 +398,15 @@
     },
     "certificate_expired": {
       "title": "TLS-Zertifikat der MARO Model 1 abgelaufen",
-      "description": "Das gepinnte TLS-Zertifikat für **{name}** ist am **{date}** abgelaufen. Öffne **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das aktualisierte Zertifikat zu prüfen und zu pinnen."
+      "description": "Das gepinnte TLS-Zertifikat für **{name}** ist am **{date}** abgelaufen. Aktualisiere zuerst Firmware bzw. Zertifikat an der Maschine und öffne dann **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das neue Zertifikat zu pinnen."
+    },
+    "certificate_mismatch": {
+      "title": "TLS-Zertifikat der MARO Model 1 stimmt nicht überein",
+      "description": "Die MARO Model 1 **{name}** unter `{host}` hat ein TLS-Zertifikat geliefert, das nicht zum gepinnten Zertifikat passt. Es wurde kein API-Token übertragen. Falls die Firmware aktualisiert wurde oder sich die IP geändert hat, bestätige das Zertifikat über die erneute Anmeldung oder **Neu konfigurieren**."
+    },
+    "local_tls_unpinned": {
+      "title": "Lokales TLS-Zertifikat der MARO Model 1 noch nicht gepinnt",
+      "description": "**{name}** wurde von einer älteren Version aktualisiert und verbindet sich derzeit ohne TLS-Zertifikat-Pinning. Öffne bei eingeschalteter Maschine **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren → Lokale REST API**, um das TLS-1.3-Zertifikat zu pinnen."
     }
   }
 }

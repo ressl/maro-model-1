@@ -49,7 +49,6 @@ LOCAL_BINARY_SENSORS: tuple[MaroLocalBinarySensorDescription, ...] = (
         key="water_tank_empty",
         translation_key="water_tank_empty",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        icon="mdi:water-alert-outline",
         is_on_fn=lambda d: d.status == "water_empty",
         attr_fn=lambda d: {
             "status": d.status,
@@ -60,7 +59,6 @@ LOCAL_BINARY_SENSORS: tuple[MaroLocalBinarySensorDescription, ...] = (
         key="machine_fault",
         translation_key="machine_fault",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        icon="mdi:alert-octagon",
         is_on_fn=lambda d: d.status == "panic",
         attr_fn=lambda d: {"status": d.status},
     ),
@@ -68,14 +66,12 @@ LOCAL_BINARY_SENSORS: tuple[MaroLocalBinarySensorDescription, ...] = (
         key="brewing",
         translation_key="brewing",
         device_class=BinarySensorDeviceClass.RUNNING,
-        icon="mdi:coffee",
         is_on_fn=lambda d: d.is_brewing,
         attr_fn=lambda d: {"status": d.status},
     ),
     MaroLocalBinarySensorDescription(
         key="ready",
         translation_key="ready",
-        icon="mdi:check-circle-outline",
         is_on_fn=lambda d: d.is_ready,
         attr_fn=lambda d: {"status": d.status},
     ),
@@ -86,7 +82,6 @@ MACHINE_BINARY_SENSORS: tuple[MaroMachineBinarySensorDescription, ...] = (
         key="backflush_due",
         translation_key="backflush_due",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        icon="mdi:shimmer",
         is_on_fn=lambda s, c: int(s.get("shots_since_backflush") or 0) >= c.backflush_threshold,
         attr_fn=lambda s, c: {
             "shots_since_backflush": int(s.get("shots_since_backflush") or 0),
@@ -97,7 +92,6 @@ MACHINE_BINARY_SENSORS: tuple[MaroMachineBinarySensorDescription, ...] = (
         key="descale_due",
         translation_key="descale_due",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        icon="mdi:water-alert",
         is_on_fn=lambda s, c: int(s.get("shots_since_descale") or 0) >= c.descale_threshold,
         attr_fn=lambda s, c: {
             "shots_since_descale": int(s.get("shots_since_descale") or 0),
@@ -111,7 +105,6 @@ ACCOUNT_BINARY_SENSORS: tuple[MaroAccountBinarySensorDescription, ...] = (
         key="last_shot_channeling",
         translation_key="last_shot_channeling",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        icon="mdi:alert-decagram-outline",
         is_on_fn=lambda c: bool(
             c.data
             and c.data.latest_shot_analytics
@@ -121,7 +114,6 @@ ACCOUNT_BINARY_SENSORS: tuple[MaroAccountBinarySensorDescription, ...] = (
     MaroAccountBinarySensorDescription(
         key="last_shot_shared",
         translation_key="last_shot_shared",
-        icon="mdi:share-variant",
         is_on_fn=lambda c: bool(
             c.data and c.data.latest_shot and c.data.latest_shot.get("shared")
         ),
@@ -129,7 +121,6 @@ ACCOUNT_BINARY_SENSORS: tuple[MaroAccountBinarySensorDescription, ...] = (
     MaroAccountBinarySensorDescription(
         key="last_shot_recipe",
         translation_key="last_shot_recipe",
-        icon="mdi:book-open-variant",
         is_on_fn=lambda c: bool(
             c.data and c.data.latest_shot and c.data.latest_shot.get("markedAsRecipe")
         ),

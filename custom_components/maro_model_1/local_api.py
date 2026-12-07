@@ -25,7 +25,7 @@ from .const import (
     LOCAL_ACTIONS,
     LOCAL_REQUEST_TIMEOUT_SECONDS,
 )
-from .tls import MARO_CERT_HOSTNAME
+from .tls import MARO_CERT_HOSTNAME, split_host_port
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ class LocalProfilesResponse:
 
 
 def normalize_local_host(raw_host: str) -> str:
-    """Normalize a user-entered IP, hostname, or URL to `host[:port]`."""
+    """Normalize and validate a user-entered IP, hostname, IPv6 literal, or URL to `host[:port]`."""
     cleaned = raw_host.strip()
     if not cleaned:
         raise ValueError("Host must not be empty")
@@ -163,8 +163,12 @@ def normalize_local_host(raw_host: str) -> str:
         netloc = (parsed.netloc or "").strip()
         if not netloc:
             raise ValueError(f"Invalid host URL: {raw_host}")
-        return netloc.rstrip("/")
-    return cleaned.split("/", 1)[0].strip()
+        candidate = netloc.rstrip("/")
+    else:
+        candidate = cleaned.split("/", 1)[0].strip()
+    # Validate host & optional port syntax (catches invalid ports and malformed IPv6)
+    split_host_port(candidate)
+    return candidate
 
 
 def build_local_base_url(host: str) -> str:
@@ -291,11 +295,11 @@ class MaroLocalApiClient:
                     )
                 return payload
 
-        except (aiohttp.ClientSSLError, ssl.SSLError) as err:
+        except (aiohttp.ClientConnectorCertificateError, ssl.SSLCertVerificationError) as err:
             raise MaroLocalCertificateError(
                 f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: {err}"
             ) from err
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except (aiohttp.ClientError, ssl.SSLError, TimeoutError) as err:
             raise MaroLocalConnectionError(
                 f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
             ) from err

@@ -11,11 +11,13 @@ from . import MaroConfigEntry
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_ACCOUNT_SUB,
+    CONF_DISPLAY_NAME,
     CONF_EMAIL,
     CONF_ID_TOKEN,
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
+    CONF_LOCAL_MAC,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -25,12 +27,14 @@ from .tls import MaroCertificateError, is_known_certificate, parse_certificate_i
 TO_REDACT: set[str] = {
     CONF_LOCAL_HOST,
     CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_MAC,
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
     CONF_ID_TOKEN,
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_ACCOUNT_SUB,
+    CONF_DISPLAY_NAME,
     CONF_MACHINE_IDS,
     "host",
     "machineId",
@@ -100,11 +104,7 @@ async def async_get_config_entry_diagnostics(
                     if isinstance(stats, dict) and stats.get("version")
                 ],
                 "total_shots_library": cdata.total_shots_library if cdata else 0,
-                "latest_shot_id": (
-                    cdata.latest_shot.get("shotId")
-                    if cdata and isinstance(cdata.latest_shot, dict)
-                    else None
-                ),
+                "has_latest_shot": bool(cdata and isinstance(cdata.latest_shot, dict)),
                 "latest_shot_timestamp": (
                     cdata.latest_shot_timestamp.isoformat()
                     if cdata and cdata.latest_shot_timestamp

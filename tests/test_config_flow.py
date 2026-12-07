@@ -28,6 +28,7 @@ from custom_components.maro_model_1.const import (
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
+    CONF_LOCAL_MAC,
     CONF_LOCAL_SCAN_INTERVAL,
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
@@ -69,12 +70,18 @@ async def test_user_config_flow_local_only_success_and_errors(hass: HomeAssistan
     assert form["type"] is FlowResultType.FORM
     assert form["step_id"] == "local"
 
-    # Invalid host
+    # Invalid host & invalid port
     err_host = await hass.config_entries.flow.async_configure(
         form["flow_id"],
         {CONF_LOCAL_HOST: "   ", CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN},
     )
     assert err_host["errors"] == {"base": "invalid_host"}
+
+    err_port = await hass.config_entries.flow.async_configure(
+        form["flow_id"],
+        {CONF_LOCAL_HOST: "192.168.1.5:abc", CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN},
+    )
+    assert err_port["errors"] == {"base": "invalid_host"}
 
     # Invalid Bearer token (401)
     with (
@@ -553,6 +560,22 @@ async def test_options_flow_with_smart_plug(hass: HomeAssistant) -> None:
     assert entry.options[CONF_SMART_PLUG_SWITCH] == "switch.maro_plug"
     assert entry.options[CONF_SMART_PLUG_POWER] == "sensor.maro_plug_power"
 
+    # Clearing smart plug fields in options removes them (omitted by HA frontend)
+    res_clear_init = await hass.config_entries.options.async_init(entry.entry_id)
+    res_clear = await hass.config_entries.options.async_configure(
+        res_clear_init["flow_id"],
+        {
+            CONF_ENABLE_WRITE_ACTIONS: True,
+            CONF_SCAN_INTERVAL: 120,
+            CONF_STATS_SCAN_INTERVAL: 1800,
+            CONF_BACKFLUSH_THRESHOLD: 80,
+            CONF_DESCALE_THRESHOLD: 400,
+        },
+    )
+    assert res_clear["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_SMART_PLUG_SWITCH not in entry.options
+    assert CONF_SMART_PLUG_POWER not in entry.options
+
 
 async def test_options_flow_local_only_and_hybrid(hass: HomeAssistant) -> None:
     """Test local_scan_interval option in Local-only and Hybrid modes."""
@@ -683,16 +706,83 @@ async def test_dhcp_discovery_prefills_host_and_deduplicates(hass: HomeAssistant
     assert dup["reason"] == "already_configured"
 
     # Same MAC with new IP updates existing entry host cleanly
-    moved = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_DHCP},
-        data=DhcpServiceInfo(
-            ip="192.168.1.88",
-            hostname="MM1-EG-3-0574-NEW",
-            macaddress="aabbccddeeff",
-        ),
-    )
+    with patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)):
+        moved = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.1.88",
+                hostname="mm1-eg-3-0574",
+                macaddress="aabbccddeeff",
+            ),
+        )
     assert moved["type"] is FlowResultType.ABORT
     assert moved["reason"] == "already_configured"
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert entry.data[CONF_LOCAL_HOST] == "192.168.1.88"
+    assert entry.data[CONF_LOCAL_MAC] == "aa:bb:cc:dd:ee:ff"
+
+
+async def test_dhcp_links_mac_to_manual_and_tracks_hybrid_ip_change(hass: HomeAssistant) -> None:
+    """DHCP links MAC onto existing manual/hybrid entries and updates Hybrid IP on change."""
+    manual_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_hybrid_config_entry_data(),
+    )
+    manual_entry.add_to_hass(hass)
+
+    # First DHCP match by IP links the MAC onto the existing Hybrid entry
+    linked = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip=SAMPLE_LOCAL_HOST,
+            hostname="mm1-eg-3-0574",
+            macaddress="112233445566",
+        ),
+    )
+    assert linked["type"] is FlowResultType.ABORT
+    assert linked["reason"] == "already_configured"
+    assert manual_entry.data[CONF_LOCAL_MAC] == "11:22:33:44:55:66"
+
+    # Subsequent DHCP IP change updates the Hybrid entry's local_host by MAC!
+    with patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)):
+        updated = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="172.23.10.200",
+                hostname="mm1-eg-3-0574",
+                macaddress="112233445566",
+            ),
+        )
+    assert updated["type"] is FlowResultType.ABORT
+    assert updated["reason"] == "already_configured"
+    assert manual_entry.data[CONF_LOCAL_HOST] == "172.23.10.200"
+
+    # Duplicate host check fires BEFORE add_cloud branches to cloud_menu
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    local_form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "local"}
+    )
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+            new=AsyncMock(return_value=KNOWN_MARO_CERTIFICATES[0]),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroLocalApiClient.async_test_connection",
+            new=AsyncMock(return_value=("idle", SAMPLE_LOCAL_PROFILES)),
+        ),
+    ):
+        dup = await hass.config_entries.flow.async_configure(
+            local_form["flow_id"],
+            {
+                CONF_LOCAL_HOST: "172.23.10.200",
+                CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN,
+                CONF_ADD_CLOUD: True,
+            },
+        )
+    assert dup["type"] is FlowResultType.ABORT
+    assert dup["reason"] == "already_configured"

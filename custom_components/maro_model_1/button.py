@@ -52,7 +52,6 @@ class MaroPreheatButton(MaroLocalEntity, ButtonEntity):
     """Wake the MARO Model 1 from sleep and start preheating via local POST /api/action."""
 
     _attr_translation_key = "preheat"
-    _attr_icon = "mdi:fire"
 
     def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
         super().__init__(hub, "button_preheat")
@@ -85,7 +84,6 @@ class MaroSleepButton(MaroLocalEntity, ButtonEntity):
     """Send the idle MARO Model 1 to sleep via local POST /api/action."""
 
     _attr_translation_key = "sleep"
-    _attr_icon = "mdi:power-sleep"
 
     def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
         super().__init__(hub, "button_sleep")
@@ -118,7 +116,6 @@ class MaroForceRefreshButton(MaroBaseEntity, ButtonEntity):
     """Force immediate refresh of local status/profiles and/or cloud shots & stats."""
 
     _attr_translation_key = "force_refresh"
-    _attr_icon = "mdi:refresh"
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "button_force_refresh")
@@ -131,7 +128,6 @@ class MaroRefreshSlowCatalogButton(MaroBaseEntity, ButtonEntity):
     """Force full cloud sync including coffees, roasters, changelog, events, and annual stats."""
 
     _attr_translation_key = "full_sync"
-    _attr_icon = "mdi:cloud-sync"
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
@@ -146,7 +142,6 @@ class MaroRefreshClaimsButton(MaroBaseEntity, ButtonEntity):
     """Force OAuth token refresh to pick up updated machine registrations or display name."""
 
     _attr_translation_key = "refresh_claims"
-    _attr_icon = "mdi:account-sync"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:

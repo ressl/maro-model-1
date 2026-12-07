@@ -29,7 +29,10 @@ from .const import LOCAL_REQUEST_TIMEOUT_SECONDS
 
 MARO_CERT_HOSTNAME = "maro-api"
 
-# Verified leaf certificate shipped on MARO Model 1 Firmware 2.2.x
+# Fleet-wide leaf certificate shipped on MARO Model 1 Firmware 2.2.x (verified across
+# multiple independent Firmware 2.2 units). Pinning it eliminates unverified SSL and
+# rejects non-MARO proxies/endpoints on the LAN; because MARO ships a shared certificate
+# across Firmware 2.2 devices, pinning does not isolate individual units from one another.
 # Subject: CN=MARO Model 1 REST API | Issuer: CN=MARO Root CA | SAN: DNS:maro-api
 KNOWN_MARO_CERTIFICATES: tuple[str, ...] = (
     """-----BEGIN CERTIFICATE-----
@@ -136,6 +139,11 @@ def is_known_certificate(pem: str) -> bool:
         return False
 
 
+def is_certificate_expired(info: CertificateInfo) -> bool:
+    """Return True if the certificate's validity window has ended."""
+    return datetime.now(UTC) > info.not_after
+
+
 def validate_certificate(info: CertificateInfo) -> None:
     """Validate that a fetched certificate is issued for `maro-api` and currently valid."""
     if MARO_CERT_HOSTNAME not in info.dns_names:
@@ -189,6 +197,7 @@ async def async_fetch_server_certificate(
         if writer is not None:
             writer.close()
             try:
-                await writer.wait_closed()
-            except OSError:
+                async with asyncio.timeout(2.0):
+                    await writer.wait_closed()
+            except (OSError, TimeoutError):
                 pass

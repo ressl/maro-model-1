@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ssl
+
 import aiohttp
 from aioresponses import aioresponses
 import pytest
@@ -14,6 +16,7 @@ from custom_components.maro_model_1.local_api import (
     MaroLocalAuthError,
     MaroLocalBadRequestError,
     MaroLocalBusyError,
+    MaroLocalCertificateError,
     MaroLocalConnectionError,
     MaroLocalNotFoundError,
     build_local_base_url,
@@ -42,6 +45,10 @@ def test_normalize_local_host_and_url_builder() -> None:
         normalize_local_host("   ")
     with pytest.raises(ValueError):
         normalize_local_host("https:///nohost")
+    with pytest.raises(ValueError):
+        normalize_local_host("192.168.1.5:abc")
+    with pytest.raises(ValueError):
+        normalize_local_host("[::1")
 
 
 def test_profiles_label_map_disambiguates_collisions() -> None:
@@ -115,6 +122,11 @@ async def test_local_api_error_status_mapping() -> None:
         mocked.post(f"{BASE}/api/action", status=409, body="brewing")
         mocked.get(f"{BASE}/api/status", status=500, body="oops")
         mocked.get(f"{BASE}/api/status", exception=aiohttp.ClientConnectionError("offline"))
+        mocked.get(f"{BASE}/api/status", exception=ssl.SSLError("tls alert"))
+        mocked.get(
+            f"{BASE}/api/status",
+            exception=ssl.SSLCertVerificationError(1, "cert mismatch"),
+        )
 
         async with aiohttp.ClientSession() as session:
             client = MaroLocalApiClient(session, "172.23.10.157", "bad-token")
@@ -130,4 +142,11 @@ async def test_local_api_error_status_mapping() -> None:
             with pytest.raises(MaroLocalApiError):
                 await client.async_get_status()
             with pytest.raises(MaroLocalConnectionError):
+                await client.async_get_status()
+            # Generic ssl.SSLError -> MaroLocalConnectionError (NOT MaroLocalCertificateError!)
+            with pytest.raises(MaroLocalConnectionError) as exc_info:
+                await client.async_get_status()
+            assert not isinstance(exc_info.value, MaroLocalCertificateError)
+            # Real cert verification error -> MaroLocalCertificateError
+            with pytest.raises(MaroLocalCertificateError):
                 await client.async_get_status()

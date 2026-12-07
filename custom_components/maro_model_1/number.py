@@ -28,7 +28,6 @@ async def async_setup_entry(
             MaroMaintenanceThresholdNumber(
                 coordinator,
                 key="backflush_interval",
-                icon="mdi:shimmer",
                 min_value=10,
                 max_value=500,
                 step=5,
@@ -37,7 +36,6 @@ async def async_setup_entry(
             MaroMaintenanceThresholdNumber(
                 coordinator,
                 key="descale_interval",
-                icon="mdi:water-alert",
                 min_value=50,
                 max_value=5000,
                 step=25,
@@ -59,7 +57,6 @@ class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):
         coordinator: MaroDataUpdateCoordinator,
         *,
         key: str,
-        icon: str,
         min_value: float,
         max_value: float,
         step: float,
@@ -67,7 +64,6 @@ class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):
     ) -> None:
         super().__init__(coordinator, f"number_{key}")
         self._attr_translation_key = key
-        self._attr_icon = icon
         self._attr_native_min_value = min_value
         self._attr_native_max_value = max_value
         self._attr_native_step = step

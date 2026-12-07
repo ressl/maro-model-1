@@ -62,7 +62,6 @@ class MaroMachinePowerSwitch(MaroLocalEntity, SwitchEntity):
 
     _attr_translation_key = "machine_power"
     _attr_device_class = SwitchDeviceClass.SWITCH
-    _attr_icon = "mdi:power"
 
     def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
         super().__init__(hub, "switch_machine_power")
@@ -134,7 +133,6 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
     """Switch to share or unshare the latest MARO shot via PATCH /api/v1/share/shots/{id}."""
 
     _attr_translation_key = "share_latest_shot"
-    _attr_icon = "mdi:share-variant"
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "switch_share_latest_shot")
@@ -195,7 +193,6 @@ class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
     """Switch to mark/unmark the latest MARO shot as a community recipe."""
 
     _attr_translation_key = "mark_latest_shot_recipe"
-    _attr_icon = "mdi:book-open-variant"
 
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "switch_mark_latest_shot_recipe")

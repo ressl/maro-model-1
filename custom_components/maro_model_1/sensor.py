@@ -52,35 +52,12 @@ def _nested_name(obj: Any) -> str | None:
     return None
 
 
-LOCAL_STATUS_ICONS: dict[str, str] = {
-    "sleeping": "mdi:power-sleep",
-    "starting": "mdi:power-cycle",
-    "idle": "mdi:coffee-maker",
-    "circulating": "mdi:thermometer-chevron-up",
-    "brewing": "mdi:coffee",
-    "cleaning": "mdi:shimmer",
-    "hotwater": "mdi:kettle-steam",
-    "steaming": "mdi:weather-fog",
-    "cooling": "mdi:snowflake-thermometer",
-    "flushing": "mdi:water-sync",
-    "water_empty": "mdi:water-alert-outline",
-    "water_full": "mdi:water-check-outline",
-    "preheating": "mdi:fire",
-    "preheated": "mdi:coffee-maker-check",
-    "panic": "mdi:alert-octagon",
-    "shutting_down": "mdi:power-standby",
-    "service": "mdi:wrench",
-    "offline": "mdi:power-plug-off-outline",
-}
-
-
 @dataclass(frozen=True, kw_only=True)
 class MaroLocalSensorDescription(SensorEntityDescription):
-    """Describe a Firmware 2.2+ local REST API sensor."""
+    """Describe a Firmware 2.2+ local REST API sensor (icons driven by icons.json)."""
 
     value_fn: Callable[[MaroLocalData], Any]
     attr_fn: Callable[[MaroLocalData, MaroDataUpdateCoordinator], dict[str, Any]] | None = None
-    icon_fn: Callable[[MaroLocalData], str] | None = None
 
 
 LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
@@ -89,9 +66,7 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         translation_key="machine_status",
         device_class=SensorDeviceClass.ENUM,
         options=list(LOCAL_MACHINE_STATUSES),
-        icon="mdi:coffee-maker",
         value_fn=lambda d: d.status,
-        icon_fn=lambda d: LOCAL_STATUS_ICONS.get(d.status, "mdi:coffee-maker"),
         attr_fn=lambda d, h: {
             "is_awake": d.is_awake,
             "is_ready": d.is_ready,
@@ -106,7 +81,6 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
     MaroLocalSensorDescription(
         key="active_profile",
         translation_key="active_profile",
-        icon="mdi:coffee-maker-outline",
         value_fn=lambda d: d.active_profile.name if d.active_profile else None,
         attr_fn=lambda d, _: {
             "profile_id": d.active_profile_id,
@@ -119,7 +93,6 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
     MaroLocalSensorDescription(
         key="active_coffee",
         translation_key="active_coffee",
-        icon="mdi:seed",
         value_fn=lambda d: d.active_profile.coffee if d.active_profile else None,
         attr_fn=lambda d, _: {
             "roaster": d.active_profile.roaster if d.active_profile else None,
@@ -131,13 +104,11 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
     MaroLocalSensorDescription(
         key="active_roaster",
         translation_key="active_roaster",
-        icon="mdi:store",
         value_fn=lambda d: d.active_profile.roaster if d.active_profile else None,
     ),
     MaroLocalSensorDescription(
         key="active_mode",
         translation_key="active_mode",
-        icon="mdi:speedometer",
         device_class=SensorDeviceClass.ENUM,
         options=list(LOCAL_PROFILE_MODES),
         value_fn=lambda d: d.active_profile.mode if d.active_profile else None,
@@ -821,13 +792,6 @@ class MaroLocalSensor(MaroLocalEntity, SensorEntity):
         """Initialize the local sensor."""
         super().__init__(hub, f"sensor_{description.key}")
         self.entity_description = description
-
-    @property
-    def icon(self) -> str | None:
-        """Return dynamic icon based on live status if defined."""
-        if self.entity_description.icon_fn and self.local_data is not None:
-            return self.entity_description.icon_fn(self.local_data)
-        return self.entity_description.icon
 
     @property
     def native_value(self) -> Any:

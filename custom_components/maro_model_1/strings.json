@@ -24,6 +24,10 @@
         "title": "Verify MARO Model 1 TLS Certificate",
         "description": "The machine at **{host}** presented a TLS certificate that is not yet in the built-in MARO list (for example after a firmware update). Confirm the certificate details below to pin and trust it:\n\n- **Subject:** `{subject}`\n- **Issuer:** `{issuer}`\n- **Valid:** `{not_before}` to `{not_after}`\n- **SHA-256 Fingerprint:** `{fingerprint}`\n\n{error_detail}"
       },
+      "certificate_changed": {
+        "title": "MARO Model 1 TLS Certificate Changed",
+        "description": "**Security warning:** The machine at **{host}** presented a different TLS certificate than the one previously pinned. This is expected after a firmware update or certificate rotation, but could also indicate another device answering at this IP address.\n\n- **Previous SHA-256 Fingerprint:** `{old_fingerprint}`\n- **New SHA-256 Fingerprint:** `{fingerprint}`\n- **Subject:** `{subject}`\n- **Issuer:** `{issuer}`\n- **Valid:** `{not_before}` to `{not_after}`\n\nOnly submit if you trust this certificate.\n\n{error_detail}"
+      },
       "cloud_menu": {
         "title": "Connect MARO Home Cloud (Optional)",
         "description": "Choose how to sign in to MARO Home (`home.maro.coffee`) for shot history, 10 Hz extraction curves, lifetime water/energy counters, and maintenance tracking.",
@@ -89,7 +93,8 @@
     "abort": {
       "already_configured": "This MARO Model 1 machine or account is already configured.",
       "reauth_successful": "Re-authentication with MARO Model 1 succeeded.",
-      "reconfigure_successful": "MARO Model 1 configuration updated successfully."
+      "reconfigure_successful": "MARO Model 1 configuration updated successfully.",
+      "unknown": "An unexpected error prevented the configuration flow from continuing."
     }
   },
   "options": {
@@ -346,6 +351,9 @@
     "certificate_mismatch": {
       "message": "The TLS certificate presented by the MARO Model 1 at {host} no longer matches the pinned certificate. Re-authenticate to verify and trust the new certificate."
     },
+    "certificate_expired": {
+      "message": "The pinned TLS certificate for the MARO Model 1 at {host} has expired. Update the machine firmware or certificate, then run Reconfigure to pin the new certificate."
+    },
     "local_communication_error": {
       "message": "Error communicating with the MARO Model 1 local REST API at {host}."
     },
@@ -390,7 +398,15 @@
     },
     "certificate_expired": {
       "title": "MARO Model 1 TLS certificate expired",
-      "description": "The pinned TLS certificate for **{name}** expired on **{date}**. Open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to inspect and trust the updated certificate."
+      "description": "The pinned TLS certificate for **{name}** expired on **{date}**. Update your machine's firmware or certificate first, then open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to inspect and pin the new certificate."
+    },
+    "certificate_mismatch": {
+      "title": "MARO Model 1 TLS certificate mismatch",
+      "description": "The MARO Model 1 **{name}** at `{host}` presented a TLS certificate that does not match the pinned certificate. No API token was transmitted. If you updated the firmware or the machine IP changed, complete the re-authentication prompt or open **Settings → Devices & Services → MARO Model 1 → Reconfigure**."
+    },
+    "local_tls_unpinned": {
+      "title": "MARO Model 1 local TLS certificate not yet pinned",
+      "description": "**{name}** was upgraded from an older version and is currently connecting without TLS certificate pinning. Open **Settings → Devices & Services → MARO Model 1 → Reconfigure → Local REST API** while the machine is powered on to pin its TLS 1.3 certificate."
     }
   }
 }

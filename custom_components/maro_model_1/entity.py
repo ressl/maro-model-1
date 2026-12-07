@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
+from .const import CONF_LOCAL_MAC, DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator, MaroLocalData
 
 
@@ -44,8 +44,12 @@ def build_machine_device_info(
     name = f"MARO Model 1 ({short_id})" if multi else "MARO Model 1"
     config_url = coordinator.local_api.base_url if coordinator.local_api else HOME_BASE_URL
 
+    mac = str(coordinator.config_entry.data.get(CONF_LOCAL_MAC) or "").strip()
+    connections = {(CONNECTION_NETWORK_MAC, mac)} if mac else set()
+
     return DeviceInfo(
         identifiers={(DOMAIN, machine_id)},
+        connections=connections,
         name=name,
         manufacturer=MANUFACTURER,
         model=MODEL,
@@ -62,8 +66,11 @@ def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceI
         return build_machine_device_info(coordinator, machine_ids[0])
 
     if coordinator.local_enabled and not machine_ids:
+        mac = str(coordinator.config_entry.data.get(CONF_LOCAL_MAC) or "").strip()
+        connections = {(CONNECTION_NETWORK_MAC, mac)} if mac else set()
         return DeviceInfo(
             identifiers={(DOMAIN, f"local_{coordinator.config_entry.entry_id}")},
+            connections=connections,
             name="MARO Model 1",
             manufacturer=MANUFACTURER,
             model=MODEL,

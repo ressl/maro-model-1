@@ -41,7 +41,6 @@ class MaroDisplayNameText(MaroBaseEntity, TextEntity):
     """Account display name in MARO Home & Community (PATCH /api/v1/users/my-displayname)."""
 
     _attr_translation_key = "display_name"
-    _attr_icon = "mdi:account-edit"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_native_min = 1
     _attr_native_max = 60

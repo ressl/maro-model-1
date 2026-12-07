@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
@@ -43,7 +44,13 @@ from .const import (
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
 from .local_api import MaroLocalApiClient
 from .services import async_register_services, async_unregister_services
-from .tls import MaroCertificateError, create_ssl_context, parse_certificate_info
+from .tls import (
+    MaroCertificateError,
+    async_fetch_server_certificate,
+    create_ssl_context,
+    is_known_certificate,
+    parse_certificate_info,
+)
 from .websocket_api import async_register_websocket_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -116,7 +123,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
         pinned_cert = str(entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
         verify_ssl = bool(entry.data.get(CONF_LOCAL_VERIFY_SSL, False))
         ssl_context: ssl.SSLContext | None = None
+
+        # Auto-migrate legacy v2.0.x unpinned entries when the built-in MARO cert is served
+        if not pinned_cert and not verify_ssl:
+            try:
+                fetched_pem = await async_fetch_server_certificate(local_host, timeout_seconds=4.0)
+            except (MaroCertificateError, OSError, TimeoutError, ValueError):
+                fetched_pem = ""
+            if fetched_pem and is_known_certificate(fetched_pem):
+                pinned_cert = fetched_pem
+                hass.config_entries.async_update_entry(
+                    entry,
+                    data={
+                        **entry.data,
+                        CONF_LOCAL_CERTIFICATE: pinned_cert,
+                        CONF_LOCAL_VERIFY_SSL: True,
+                    },
+                )
+                _LOGGER.info(
+                    "Auto-pinned built-in MARO Firmware 2.2 TLS 1.3 certificate for %s",
+                    local_host,
+                )
+
         if pinned_cert:
+            ir.async_delete_issue(hass, DOMAIN, _unpinned_issue_id(entry))
             try:
                 ssl_context = await hass.async_add_executor_job(create_ssl_context, pinned_cert)
                 async_check_certificate_repair(hass, entry)
@@ -130,6 +160,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
             verify_ssl = True
         else:
             ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+            if not verify_ssl:
+                _LOGGER.warning(
+                    "MARO Model 1 (%s) is still using legacy unverified TLS; "
+                    "open Reconfigure to pin the machine's TLS 1.3 certificate",
+                    local_host,
+                )
+                ir.async_create_issue(
+                    hass,
+                    DOMAIN,
+                    _unpinned_issue_id(entry),
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="local_tls_unpinned",
+                    translation_placeholders={"name": entry.title},
+                )
+            else:
+                ir.async_delete_issue(hass, DOMAIN, _unpinned_issue_id(entry))
             local_session = async_get_clientsession(hass, verify_ssl=verify_ssl)
 
         local_api = MaroLocalApiClient(
@@ -189,22 +236,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
         local_coordinator.set_on_brew_finished(coordinator.schedule_post_brew_cloud_sync)
 
     # Initial refresh strategy:
-    # - Local-only: require local API to respond (retries cleanly via ConfigEntryNotReady)
-    # - Cloud-only: require cloud API to respond (existing behavior)
-    # - Hybrid: fetch cloud + best-effort initial local refresh (propagating local 401 auth errors)
-    #   so cloud history/stats remain available even if the machine is switched off at a smart plug.
-    if has_cloud:
+    # - Local-only: starts cleanly even when machine is powered off (`offline` state)
+    # - Cloud-only: requires cloud API to respond (retries cleanly via ConfigEntryNotReady)
+    # - Hybrid: refresh local first, then best-effort initial cloud refresh so an internet
+    #   outage at HA startup never blocks local LAN control (cloud auth failures start reauth).
+    if has_cloud and local_coordinator is not None:
+        await local_coordinator.async_config_entry_first_refresh()
+        await coordinator.async_refresh()
+        if isinstance(coordinator.last_exception, ConfigEntryAuthFailed):
+            entry.async_start_reauth(hass)
+        elif not coordinator.last_update_success:
+            _LOGGER.warning(
+                "MARO Home Cloud unreachable on startup; local LAN controls are active "
+                "and cloud telemetry will recover automatically"
+            )
+    elif has_cloud:
         await coordinator.async_config_entry_first_refresh()
-        if local_coordinator is not None:
-            await local_coordinator.async_refresh()
-            if isinstance(local_coordinator.last_exception, ConfigEntryAuthFailed):
-                raise local_coordinator.last_exception
-            if not local_coordinator.last_update_success:
-                _LOGGER.warning(
-                    "MARO Model 1 local API (%s) unreachable on startup; "
-                    "cloud data loaded and local entities will recover automatically when online",
-                    local_host,
-                )
     elif local_coordinator is not None:
         await local_coordinator.async_config_entry_first_refresh()
 
@@ -214,6 +261,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_register_services(hass)
 
+    # Periodic daily certificate expiry re-check (for long-running HA instances)
+    if local_coordinator is not None:
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass,
+                lambda _now: async_check_certificate_repair(hass, entry),
+                timedelta(hours=24),
+            )
+        )
+
+    # Local midnight rollover so "today" cloud sensors reset to 0 even when always_update=False
+    if has_cloud:
+        entry.async_on_unload(
+            async_track_time_change(
+                hass,
+                lambda _now: coordinator.async_update_listeners(),
+                hour=0,
+                minute=0,
+                second=5,
+            )
+        )
+
     entry.async_on_unload(coordinator.cancel_pending_tasks)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
@@ -222,6 +291,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
 def _certificate_issue_id(entry: ConfigEntry) -> str:
     """Return the Repair issue ID for a config entry's pinned local TLS certificate."""
     return f"certificate_expiring_{entry.entry_id}"
+
+
+def _certificate_mismatch_issue_id(entry: ConfigEntry) -> str:
+    """Return the Repair issue ID for a runtime TLS certificate mismatch."""
+    return f"certificate_mismatch_{entry.entry_id}"
+
+
+def _unpinned_issue_id(entry: ConfigEntry) -> str:
+    """Return the Repair issue ID for a legacy v2.0.x unpinned local TLS entry."""
+    return f"local_tls_unpinned_{entry.entry_id}"
+
+
+def _clear_all_entry_issues(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete all Repair issues associated with a config entry."""
+    ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, _certificate_mismatch_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, _unpinned_issue_id(entry))
 
 
 def async_check_certificate_repair(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -270,7 +356,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> boo
         coordinator.cancel_pending_tasks()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+        _clear_all_entry_issues(hass, entry)
         coordinators: dict[str, MaroDataUpdateCoordinator] = hass.data.get(DOMAIN, {}).get(
             "coordinators", {}
         )
@@ -278,3 +364,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> boo
         if not coordinators:
             async_unregister_services(hass)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up any Repair issues even if an entry was removed while failed/unloaded."""
+    _clear_all_entry_issues(hass, entry)
