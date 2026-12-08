@@ -1,6 +1,6 @@
 [project]
 name = "maro-model-1-ha"
-version = "2.4.1"
+version = "2.4.2"
 description = "Home Assistant custom integration & Lovelace dashboard for MARO Model 1 espresso machines"
 readme = "README.md"
 license = { text = "MIT" }

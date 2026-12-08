@@ -372,8 +372,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 self.local_api.host, timeout_seconds=4.0
             )
         except (OSError, TimeoutError, ValueError) as err:
+            detail = f"{type(err).__name__}: {err}" if str(err).strip() else type(err).__name__
             raise MaroLocalConnectionError(
-                f"Cannot inspect TLS certificate for {self.local_api.host}: {err}"
+                f"Cannot inspect TLS certificate for {self.local_api.host}: {detail}"
             ) from err
         except MaroCertificateError as err:
             _LOGGER.warning(
@@ -680,6 +681,19 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     err,
                 )
                 return self._handle_certificate_mismatch(prev, now_dt)
+            except MaroLocalConnectionError as err:
+                if prev is None:
+                    _LOGGER.warning(
+                        "MARO Model 1 (%s) status loaded at startup, but initial profile fetch failed "
+                        "(will retry automatically on next poll): %s",
+                        self.local_api.host,
+                        err,
+                    )
+                else:
+                    _LOGGER.debug(
+                        "Transient connection error refreshing MARO local profiles (keeping cached list): %s",
+                        err,
+                    )
             except MaroLocalApiError as err:
                 if prev is None:
                     raise UpdateFailed(

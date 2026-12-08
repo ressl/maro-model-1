@@ -238,3 +238,76 @@ async def test_dhcp_matches_dot_local_hostname_and_links_mac(hass) -> None:
     assert res["reason"] == "already_configured"
     assert entry.data[CONF_LOCAL_MAC] == "aa:bb:cc:dd:ee:ff"
     mock_reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_local_api_empty_message_errors_include_exception_name() -> None:
+    """TimeoutError / empty ServerDisconnectedError include class name (never trailing ':')."""
+    async with aiohttp.ClientSession() as session:
+        client = MaroLocalApiClient(session, "192.168.178.96", "tok-123")
+        with aioresponses() as mocked:
+            mocked.get("https://192.168.178.96/api/status", exception=TimeoutError())
+            with pytest.raises(MaroLocalConnectionError) as exc_info:
+                await client.async_get_status()
+            msg = str(exc_info.value)
+            assert "TimeoutError" in msg
+            assert not msg.rstrip().endswith(":")
+
+        with aioresponses() as mocked:
+            mocked.get("https://192.168.178.96/api/status", exception=aiohttp.ServerDisconnectedError())
+            mocked.get("https://192.168.178.96/api/status", exception=aiohttp.ServerDisconnectedError())
+            with pytest.raises(MaroLocalConnectionError) as exc_info2:
+                await client.async_get_status()
+            msg2 = str(exc_info2.value)
+            assert "ServerDisconnectedError" in msg2
+            assert not msg2.rstrip().endswith(":")
+
+
+async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(hass) -> None:
+    """If GET /api/status succeeds at startup but /api/profiles hits a connection error, start cleanly and retry."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.maro_model_1.const import (
+        CONF_LOCAL_API_TOKEN,
+        CONF_LOCAL_HOST,
+        CONF_LOCAL_VERIFY_SSL,
+        DOMAIN,
+    )
+    from custom_components.maro_model_1.coordinator import MaroLocalCoordinator
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="startup-profiles-resilience",
+        data={
+            CONF_LOCAL_HOST: "192.168.178.96",
+            CONF_LOCAL_API_TOKEN: "tok-123",
+            CONF_LOCAL_VERIFY_SSL: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    local_api = MagicMock()
+    local_api.host = "192.168.178.96"
+    local_api.async_get_status = AsyncMock(return_value="idle")
+    local_api.async_get_profiles = AsyncMock(
+        side_effect=[
+            MaroLocalConnectionError("Cannot connect to MARO Model 1 at https://192.168.178.96/api/profiles: TimeoutError"),
+            LocalProfilesResponse(
+                active="0/0/0",
+                profiles=[LocalProfile(id="0/0/0", name="Espresso", coffee="House", roaster="MARO", mode="expert")],
+            ),
+        ]
+    )
+
+    coord = MaroLocalCoordinator(hass, entry, local_api)
+    first = await coord._async_update_data()
+    assert first.status == "idle"
+    assert first.profiles == []
+    coord.data = first
+
+    # Next poll automatically retries GET /api/profiles because profiles list is empty
+    second = await coord._async_update_data()
+    assert second.status == "idle"
+    assert len(second.profiles) == 1
+    assert second.active_profile_id == "0/0/0"

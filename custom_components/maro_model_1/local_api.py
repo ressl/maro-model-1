@@ -172,6 +172,13 @@ def normalize_local_host(raw_host: str) -> str:
     return candidate
 
 
+def _format_transport_error(err: BaseException) -> str:
+    """Format an exception with its class name so empty messages like TimeoutError are explicit."""
+    detail = str(err).strip()
+    name = type(err).__name__
+    return f"{name}: {detail}" if detail else name
+
+
 def build_local_base_url(host: str) -> str:
     """Build the HTTPS base URL for a normalized MARO Model 1 local host."""
     normalized = normalize_local_host(host)
@@ -320,7 +327,8 @@ class MaroLocalApiClient:
 
             except (aiohttp.ClientConnectorCertificateError, ssl.SSLCertVerificationError) as err:
                 raise MaroLocalCertificateError(
-                    f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: {err}"
+                    f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: "
+                    f"{_format_transport_error(err)}"
                 ) from err
             except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
                 if attempt < max_attempts:
@@ -333,11 +341,13 @@ class MaroLocalApiClient:
                     await asyncio.sleep(0.25)
                     continue
                 raise MaroLocalConnectionError(
-                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
+                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: "
+                    f"{_format_transport_error(err)}"
                 ) from err
             except (aiohttp.ClientError, ssl.SSLError, TimeoutError) as err:
                 raise MaroLocalConnectionError(
-                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
+                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: "
+                    f"{_format_transport_error(err)}"
                 ) from err
         raise MaroLocalConnectionError(
             f"Cannot connect to MARO Model 1 at {self._base_url}{path}"
