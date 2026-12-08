@@ -6,7 +6,7 @@
 [![Home Assistant](https://badgen.net/badge/Home%20Assistant/2024.12%2B/18BCF2)](https://www.home-assistant.io/)
 [![Validate](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml/badge.svg)](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml)
 [![License: MIT](https://badgen.net/badge/License/MIT/purple)](LICENSE)
-[![Buy Me a Coffee](https://badgen.net/badge/Buy%20Me%20a%20Coffee/ressl/FF813F)](https://buymeacoffee.com/ressl)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/ressl)
 
 Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Lovelace Custom Cards with visual UI editors**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine.
 
