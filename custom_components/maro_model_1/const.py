@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "2.1.1"
+INTEGRATION_VERSION = "2.2.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -52,6 +52,7 @@ AUTH_METHOD_PKCE_SPA = "pkce_spa"
 
 # Options keys
 CONF_LOCAL_SCAN_INTERVAL = "local_scan_interval"
+CONF_LOCAL_ADAPTIVE_POLLING = "local_adaptive_polling"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_STATS_SCAN_INTERVAL = "stats_scan_interval"
 CONF_BACKFLUSH_THRESHOLD = "backflush_threshold"
@@ -64,6 +65,8 @@ CONF_ENABLE_WRITE_ACTIONS = "enable_write_actions"
 MIN_LOCAL_SCAN_INTERVAL = 2  # seconds (LAN local REST API status poll)
 DEFAULT_LOCAL_SCAN_INTERVAL = 10  # seconds
 MAX_LOCAL_SCAN_INTERVAL = 300  # seconds
+LOCAL_FAST_SCAN_INTERVAL = 2  # seconds while brewing/preheating/active (adaptive polling)
+LOCAL_IDLE_SCAN_INTERVAL = 30  # seconds while sleeping/offline (adaptive polling)
 LOCAL_PROFILES_REFRESH_INTERVAL = 60  # seconds between background /api/profiles refreshes
 LOCAL_REQUEST_TIMEOUT_SECONDS = 8
 LOCAL_TOLERATED_FAILURES = 3  # consecutive failed polls tolerated before marking offline/unavailable
@@ -124,6 +127,19 @@ LOCAL_MACHINE_STATUSES: tuple[str, ...] = (
 LOCAL_PROFILE_MODES: tuple[str, ...] = ("explorer", "expert", "extreme")
 LOCAL_ASLEEP_STATUSES: frozenset[str] = frozenset({"sleeping", "shutting_down", "offline"})
 LOCAL_SLEEP_THROTTLE_STATUSES: frozenset[str] = frozenset({"sleeping", "shutting_down"})
+LOCAL_FAST_POLL_STATUSES: frozenset[str] = frozenset(
+    {
+        "brewing",
+        "circulating",
+        "preheating",
+        "starting",
+        "flushing",
+        "steaming",
+        "hotwater",
+        "cleaning",
+    }
+)
+LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES: frozenset[str] = frozenset({"idle", "preheated"})
 LOCAL_READY_STATUSES: frozenset[str] = frozenset({"idle", "preheated"})
 LOCAL_BREWING_STATUSES: frozenset[str] = frozenset({"brewing", "circulating"})
 LOCAL_CONTROLLABLE_STATUSES: frozenset[str] = frozenset(

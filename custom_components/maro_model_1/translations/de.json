@@ -104,6 +104,7 @@
         "description": "Konfiguriere Abfrageintervalle, Wartungserinnerungen, optionale Cloud-Schreibfunktionen und einen Smart Plug. Um Host/Token der lokalen API (Firmware 2.2+) oder MARO Home Cloud hinzuzufügen bzw. zu ändern, nutze **Neu konfigurieren** an der Integration.",
         "data": {
           "local_scan_interval": "Abfrageintervall der lokalen REST API (LAN)",
+          "local_adaptive_polling": "Adaptives lokales Polling (2 s beim Bezug/Vorheizen, 30 s im Standby/Offline)",
           "enable_write_actions": "Cloud-Schreibfunktionen aktivieren (nur HA-Admins: Bezüge teilen, Rezepte, Kaffee anlegen, Anzeigename)",
           "scan_interval": "Cloud-Prüfintervall auf neue Bezüge (leichtgewichtige Metadaten-Abfrage)",
           "stats_scan_interval": "Cloud-Aktualisierungsintervall für Maschinen-Zähler im Leerlauf",
@@ -151,6 +152,9 @@
           "extreme": "Extreme"
         }
       },
+      "last_brew_duration": { "name": "Letzte Bezugsdauer (Lokal)" },
+      "local_shots_total": { "name": "Lokaler Bezugszähler" },
+      "typical_first_shot": { "name": "Typischer erster Bezug" },
       "shots_total": { "name": "Bezüge gesamt" },
       "shots_since_backflush": { "name": "Bezüge seit Rückspülen" },
       "shots_since_descale": { "name": "Bezüge seit Entkalkung" },
@@ -272,8 +276,22 @@
       "display_name": { "name": "Anzeigename" }
     },
     "number": {
+      "auto_sleep_minutes": { "name": "Auto-Standby nach Leerlauf" },
       "backflush_interval": { "name": "Rückspül-Intervall" },
       "descale_interval": { "name": "Entkalkungs-Intervall" }
+    },
+    "event": {
+      "brew": {
+        "name": "Bezug",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "brew_started": "Bezug gestartet",
+              "brew_completed": "Bezug abgeschlossen"
+            }
+          }
+        }
+      }
     },
     "select": {
       "active_brew_profile": { "name": "Aktives Brühprofil" },
@@ -401,12 +419,42 @@
       "description": "Das gepinnte TLS-Zertifikat für **{name}** ist am **{date}** abgelaufen. Aktualisiere zuerst Firmware bzw. Zertifikat an der Maschine und öffne dann **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das neue Zertifikat zu pinnen."
     },
     "certificate_mismatch": {
-      "title": "TLS-Zertifikat der MARO Model 1 stimmt nicht überein",
-      "description": "Die MARO Model 1 **{name}** unter `{host}` hat ein TLS-Zertifikat geliefert, das nicht zum gepinnten Zertifikat passt. Es wurde kein API-Token übertragen. Falls die Firmware aktualisiert wurde oder sich die IP geändert hat, bestätige das Zertifikat über die erneute Anmeldung oder **Neu konfigurieren**."
+      "title": "TLS-Zertifikat der MARO Model 1 stimmt nicht überein ({name} unter {host})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Geändertes TLS-Zertifikat der MARO Model 1 prüfen",
+            "description": "**Sicherheitshinweis:** **{name}** unter `{host}` hat ein anderes TLS-Zertifikat als bisher gepinnt geliefert. Es wurde kein API-Token übertragen.\n\nNach einem Firmware-Update ist das normal, es könnte aber auch ein anderes Gerät unter dieser IP antworten.\n\n- **Bisheriger SHA-256-Fingerprint:** `{old_fingerprint}`\n- **Neuer SHA-256-Fingerprint:** `{fingerprint}`\n- **Inhaber (Subject):** `{subject}`\n- **Aussteller (Issuer):** `{issuer}`\n- **Gültig:** `{not_before}` bis `{not_after}`\n\nKlicke nur auf **Absenden**, wenn du diesem Zertifikat vertraust und es pinnen möchtest.\n\n{error_detail}"
+          }
+        },
+        "error": {
+          "cannot_connect": "Die lokale REST API der MARO Model 1 über HTTPS (Port 443) ist nicht erreichbar. Schalte die Maschine ein und klicke erneut auf Absenden.",
+          "invalid_certificate": "Die MARO Model 1 hat ein ungültiges oder abgelaufenes TLS-Zertifikat geliefert. Details siehe oben.",
+          "invalid_token": "Die MARO Model 1 hat das gespeicherte API-Token abgelehnt (HTTP 401). Aktualisiere das Token über Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren."
+        },
+        "abort": {
+          "entry_not_found": "Der zugehörige MARO-Model-1-Konfigurationseintrag existiert nicht mehr oder hat keinen lokalen API-Host konfiguriert."
+        }
+      }
     },
     "local_tls_unpinned": {
-      "title": "Lokales TLS-Zertifikat der MARO Model 1 noch nicht gepinnt",
-      "description": "**{name}** wurde von einer älteren Version aktualisiert und verbindet sich derzeit ohne TLS-Zertifikat-Pinning. Öffne bei eingeschalteter Maschine **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren → Lokale REST API**, um das TLS-1.3-Zertifikat zu pinnen."
+      "title": "Lokales TLS-Zertifikat der MARO Model 1 noch nicht gepinnt ({name})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "TLS-1.3-Zertifikat der MARO Model 1 prüfen & pinnen",
+            "description": "**Sicherheitshinweis:** **{name}** unter `{host}` hat noch kein gepinntes TLS-Zertifikat und der Endpunkt hat nicht das integrierte MARO-Firmware-2.2-Zertifikat geliefert (z. B. nach einem Firmware-Update oder wenn ein anderes Gerät unter dieser Adresse antwortet). Es wurde kein API-Token übertragen.\n\nPrüfe die Live-Zertifikatsdetails und klicke nur auf **Absenden**, wenn du diesem Zertifikat vertraust und es pinnen möchtest:\n\n- **Inhaber (Subject):** `{subject}`\n- **Aussteller (Issuer):** `{issuer}`\n- **Gültig:** `{not_before}` bis `{not_after}`\n- **SHA-256-Fingerprint:** `{fingerprint}`\n\n{error_detail}"
+          }
+        },
+        "error": {
+          "cannot_connect": "Die lokale REST API der MARO Model 1 über HTTPS (Port 443) ist nicht erreichbar. Schalte die Maschine ein und klicke erneut auf Absenden.",
+          "invalid_certificate": "Die MARO Model 1 hat ein ungültiges oder abgelaufenes TLS-Zertifikat geliefert. Details siehe oben.",
+          "invalid_token": "Die MARO Model 1 hat das gespeicherte API-Token abgelehnt (HTTP 401). Aktualisiere das Token über Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren."
+        },
+        "abort": {
+          "entry_not_found": "Der zugehörige MARO-Model-1-Konfigurationseintrag existiert nicht mehr oder hat keinen lokalen API-Host konfiguriert."
+        }
+      }
     }
   }
 }

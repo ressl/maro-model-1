@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import ipaddress
 import logging
 from typing import Any
 
@@ -59,6 +60,7 @@ from .const import (
     CONF_ENABLE_WRITE_ACTIONS,
     CONF_EXPIRES_AT,
     CONF_ID_TOKEN,
+    CONF_LOCAL_ADAPTIVE_POLLING,
     CONF_LOCAL_API_TOKEN,
     CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
@@ -143,6 +145,28 @@ def _host_without_port(host: str) -> str:
     return cleaned.split(":", 1)[0]
 
 
+def _is_ipv4_literal(host_part: str) -> bool:
+    """Return True if host_part is a valid IPv4 literal (not a DNS hostname or IPv6)."""
+    try:
+        return isinstance(ipaddress.ip_address(host_part), ipaddress.IPv4Address)
+    except ValueError:
+        return False
+
+
+def _replace_host_preserving_port(current_host: str, new_ip: str) -> str:
+    """Replace the host portion of `host[:port]` or `[ipv6][:port]` while keeping any custom port."""
+    cleaned = current_host.strip()
+    port_suffix = ""
+    if cleaned.startswith("["):
+        rest = cleaned.split("]", 1)[1] if "]" in cleaned else ""
+        if rest.startswith(":"):
+            port_suffix = rest
+    elif cleaned.count(":") == 1:
+        port_suffix = f":{cleaned.rsplit(':', 1)[1]}"
+    formatted_ip = f"[{new_ip}]" if ":" in new_ip else new_ip
+    return f"{formatted_ip}{port_suffix}"
+
+
 class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle config, DHCP discovery, TOFU TLS pinning, reconfigure & reauth flows."""
 
@@ -178,11 +202,10 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             existing_mac = str(existing.data.get(CONF_LOCAL_MAC) or "").strip()
             if existing_mac and format_mac(existing_mac) == mac:
                 current_host = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
-                if current_host and _host_without_port(current_host) != ip.lower():
-                    # Preserve custom port if one was configured
-                    new_host = ip
-                    if ":" in current_host and not current_host.startswith("["):
-                        new_host = f"{ip}:{current_host.rsplit(':', 1)[1]}"
+                current_part = _host_without_port(current_host) if current_host else ""
+                # Only rewrite host when stored as an IPv4 literal (preserve DNS hostnames & IPv6)
+                if current_part and _is_ipv4_literal(current_part) and current_part != ip.lower():
+                    new_host = _replace_host_preserving_port(current_host, ip)
                     return self.async_update_reload_and_abort(
                         existing,
                         data={**existing.data, CONF_LOCAL_HOST: new_host},
@@ -200,6 +223,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                         existing,
                         data={**existing.data, CONF_LOCAL_MAC: mac},
                     )
+                    self.hass.config_entries.async_schedule_reload(existing.entry_id)
                 return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(mac)
@@ -804,6 +828,12 @@ class MaroModel1OptionsFlow(OptionsFlow):
                     int(opts.get(CONF_LOCAL_SCAN_INTERVAL, DEFAULT_LOCAL_SCAN_INTERVAL)),
                 ),
             )
+            schema_dict[
+                vol.Required(
+                    CONF_LOCAL_ADAPTIVE_POLLING,
+                    default=bool(opts.get(CONF_LOCAL_ADAPTIVE_POLLING, True)),
+                )
+            ] = BooleanSelector()
             schema_dict[
                 vol.Required(CONF_LOCAL_SCAN_INTERVAL, default=current_local_scan)
             ] = NumberSelector(

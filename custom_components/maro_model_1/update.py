@@ -7,14 +7,14 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
 from .analytics import compare_firmware_versions
 from .const import HOME_BASE_URL
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroMachineEntity
+from .entity import MaroMachineEntity, effective_machine_ids
 
 PARALLEL_UPDATES = 0
 
@@ -28,11 +28,25 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     if not coordinator.cloud_enabled:
         return
-    entities = [
-        MaroFirmwareUpdateEntity(coordinator, machine_id)
-        for machine_id in (coordinator.data.machine_ids if coordinator.data else [])
-    ]
+    added_machines: set[str] = set()
+    entities: list[UpdateEntity] = []
+    for machine_id in effective_machine_ids(coordinator):
+        added_machines.add(machine_id)
+        entities.append(MaroFirmwareUpdateEntity(coordinator, machine_id))
     async_add_entities(entities)
+
+    @callback
+    def _async_add_new_machines() -> None:
+        new_entities: list[UpdateEntity] = []
+        for machine_id in effective_machine_ids(coordinator):
+            if machine_id in added_machines:
+                continue
+            added_machines.add(machine_id)
+            new_entities.append(MaroFirmwareUpdateEntity(coordinator, machine_id))
+        if new_entities:
+            async_add_entities(new_entities)
+
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_machines))
 
 
 class MaroFirmwareUpdateEntity(MaroMachineEntity, UpdateEntity):

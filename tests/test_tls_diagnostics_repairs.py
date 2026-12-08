@@ -255,7 +255,7 @@ async def test_certificate_expiry_repair_issues(
     valid_pem, _ = _generate_test_cert(valid_days=365)
     issue_reg = ir.async_get(hass)
 
-    # 1. Expiring in 10 days -> WARNING, removed on unload
+    # 1. Expiring in 10 days -> WARNING, persists across unload/reload, removed on remove_entry
     entry_warn = MockConfigEntry(
         domain=DOMAIN,
         unique_id="local_warn",
@@ -273,6 +273,8 @@ async def test_certificate_expiry_repair_issues(
     assert issue.translation_key == "certificate_expiring"
 
     assert await hass.config_entries.async_unload(entry_warn.entry_id)
+    assert issue_reg.async_get_issue(DOMAIN, f"certificate_expiring_{entry_warn.entry_id}") is not None
+    await async_remove_entry(hass, entry_warn)
     assert issue_reg.async_get_issue(DOMAIN, f"certificate_expiring_{entry_warn.entry_id}") is None
 
     # 2. Expired -> ERROR
@@ -329,7 +331,7 @@ async def test_runtime_certificate_mismatch_reports_offline_repair_and_recovers(
         await entry.runtime_data.local_coordinator.async_refresh()
         await entry.runtime_data.local_coordinator.async_refresh()
         # Reauth triggered ONCE (never spammed on every poll) and coordinator keeps polling in offline state
-        mock_reauth.assert_called_once_with(hass)
+        mock_reauth.assert_called_once_with(hass, context={"maro_tls_reauth": True})
 
     assert hass.states.get("sensor.maro_model_1_machine_status").state == "offline"
     assert entry.runtime_data.local_coordinator.last_update_success is True
@@ -385,6 +387,10 @@ async def test_legacy_unpinned_entry_auto_migrates_and_repairs_when_offline(
     with (
         patch(
             "custom_components.maro_model_1.async_fetch_server_certificate",
+            new=AsyncMock(side_effect=TimeoutError("offline")),
+        ),
+        patch(
+            "custom_components.maro_model_1.coordinator.async_fetch_server_certificate",
             new=AsyncMock(side_effect=TimeoutError("offline")),
         ),
         patch("custom_components.maro_model_1.MaroLocalApiClient", return_value=mock_maro_local_api),

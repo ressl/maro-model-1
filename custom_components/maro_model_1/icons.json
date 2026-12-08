@@ -35,6 +35,20 @@
       },
       "active_mode": {
         "default": "mdi:speedometer"
+      },
+      "last_brew_duration": {
+        "default": "mdi:timer-outline"
+      },
+      "local_shots_total": {
+        "default": "mdi:counter"
+      },
+      "typical_first_shot": {
+        "default": "mdi:clock-outline"
+      }
+    },
+    "event": {
+      "brew": {
+        "default": "mdi:coffee"
       }
     },
     "binary_sensor": {
@@ -112,6 +126,9 @@
       }
     },
     "number": {
+      "auto_sleep_minutes": {
+        "default": "mdi:power-sleep"
+      },
       "backflush_interval": {
         "default": "mdi:shimmer"
       },

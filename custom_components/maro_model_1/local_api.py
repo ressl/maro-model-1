@@ -186,7 +186,7 @@ class MaroLocalApiClient:
         host: str,
         api_token: str,
         *,
-        verify_ssl: bool = False,
+        verify_ssl: bool = True,
         ssl_context: ssl.SSLContext | None = None,
         server_hostname: str | None = MARO_CERT_HOSTNAME,
         timeout_seconds: float = LOCAL_REQUEST_TIMEOUT_SECONDS,
@@ -216,6 +216,18 @@ class MaroLocalApiClient:
         """Return whether TLS certificate verification is enforced."""
         return self._verify_ssl
 
+    def set_ssl_context(
+        self,
+        ssl_context: ssl.SSLContext,
+        *,
+        session: aiohttp.ClientSession | None = None,
+    ) -> None:
+        """Upgrade this client in-place to pinned TLS 1.3 verification."""
+        self._ssl_context = ssl_context
+        self._verify_ssl = True
+        if session is not None:
+            self._session = session
+
     async def _request(
         self,
         method: str,
@@ -239,8 +251,12 @@ class MaroLocalApiClient:
             request_kwargs["ssl"] = self._ssl_context
             if self._server_hostname:
                 request_kwargs["server_hostname"] = self._server_hostname
+        elif self._verify_ssl:
+            request_kwargs["ssl"] = None
         else:
-            request_kwargs["ssl"] = None if self._verify_ssl else False
+            raise MaroLocalCertificateError(
+                "Refusing to send Bearer token over unverified TLS; pin the certificate first"
+            )
         try:
             async with self._session.request(
                 method,

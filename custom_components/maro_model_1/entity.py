@@ -7,7 +7,7 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_LOCAL_MAC, DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
+from .const import CONF_LOCAL_MAC, CONF_MACHINE_IDS, DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator, MaroLocalData
 
 
@@ -32,6 +32,16 @@ async def async_require_write_access(
             )
 
 
+def effective_machine_ids(coordinator: MaroDataUpdateCoordinator) -> list[str]:
+    """Return discovered cloud machine IDs, falling back to entry.data during a cloud outage."""
+    if coordinator.data and coordinator.data.machine_ids:
+        return list(coordinator.data.machine_ids)
+    raw = coordinator.config_entry.data.get(CONF_MACHINE_IDS)
+    if isinstance(raw, list):
+        return [str(m).strip() for m in raw if str(m).strip()]
+    return []
+
+
 def build_machine_device_info(
     coordinator: MaroDataUpdateCoordinator,
     machine_id: str,
@@ -40,28 +50,32 @@ def build_machine_device_info(
     stats = (coordinator.data.machine_stats.get(machine_id) if coordinator.data else None) or {}
     sw_version = stats.get("version")
     short_id = machine_id[-4:] if len(machine_id) > 4 else machine_id
-    multi = coordinator.data is not None and len(coordinator.data.machine_ids) > 1
+    all_ids = effective_machine_ids(coordinator)
+    multi = len(all_ids) > 1
     name = f"MARO Model 1 ({short_id})" if multi else "MARO Model 1"
     config_url = coordinator.local_api.base_url if coordinator.local_api else HOME_BASE_URL
 
     mac = str(coordinator.config_entry.data.get(CONF_LOCAL_MAC) or "").strip()
-    connections = {(CONNECTION_NETWORK_MAC, mac)} if mac else set()
+    # Attach MAC connection only on single-machine accounts so multi-machine devices never merge
+    connections = {(CONNECTION_NETWORK_MAC, mac)} if (mac and not multi) else set()
 
-    return DeviceInfo(
+    info = DeviceInfo(
         identifiers={(DOMAIN, machine_id)},
         connections=connections,
         name=name,
         manufacturer=MANUFACTURER,
         model=MODEL,
         serial_number=machine_id,
-        sw_version=str(sw_version) if sw_version else None,
         configuration_url=config_url,
     )
+    if sw_version:
+        info["sw_version"] = str(sw_version)
+    return info
 
 
 def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceInfo:
     """Attach entities to the sole machine (Hybrid/Local/1-machine Cloud), else Account hub."""
-    machine_ids = coordinator.data.machine_ids if coordinator.data else []
+    machine_ids = effective_machine_ids(coordinator)
     if len(machine_ids) == 1:
         return build_machine_device_info(coordinator, machine_ids[0])
 

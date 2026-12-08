@@ -11,12 +11,17 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
-from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
+from .entity import (
+    MaroBaseEntity,
+    MaroLocalEntity,
+    MaroMachineEntity,
+    effective_machine_ids,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -141,8 +146,10 @@ async def async_setup_entry(
         for local_desc in LOCAL_BINARY_SENSORS:
             entities.append(MaroLocalBinarySensor(coordinator, local_desc))
 
+    added_machines: set[str] = set()
     if coordinator.cloud_enabled:
-        for machine_id in coordinator.data.machine_ids if coordinator.data else []:
+        for machine_id in effective_machine_ids(coordinator):
+            added_machines.add(machine_id)
             for desc in MACHINE_BINARY_SENSORS:
                 entities.append(MaroMachineBinarySensor(coordinator, machine_id, desc))
 
@@ -150,6 +157,22 @@ async def async_setup_entry(
             entities.append(MaroAccountBinarySensor(coordinator, desc))
 
     async_add_entities(entities)
+
+    if coordinator.cloud_enabled:
+
+        @callback
+        def _async_add_new_machines() -> None:
+            new_entities: list[BinarySensorEntity] = []
+            for machine_id in effective_machine_ids(coordinator):
+                if machine_id in added_machines:
+                    continue
+                added_machines.add(machine_id)
+                for desc in MACHINE_BINARY_SENSORS:
+                    new_entities.append(MaroMachineBinarySensor(coordinator, machine_id, desc))
+            if new_entities:
+                async_add_entities(new_entities)
+
+        entry.async_on_unload(coordinator.async_add_listener(_async_add_new_machines))
 
 
 class MaroLocalBinarySensor(MaroLocalEntity, BinarySensorEntity):

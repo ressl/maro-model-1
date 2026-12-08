@@ -11,11 +11,12 @@ import logging
 import time
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import STATE_OFF
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -23,6 +24,7 @@ from homeassistant.util import dt as dt_util
 from .analytics import (
     ShotAnalytics,
     analyze_shot,
+    compute_typical_first_shot_time,
     extract_latest_changelog_version,
     parse_maro_timestamp,
 )
@@ -33,8 +35,11 @@ from .const import (
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_ENABLE_WRITE_ACTIONS,
+    CONF_LOCAL_ADAPTIVE_POLLING,
+    CONF_LOCAL_CERTIFICATE,
     CONF_LOCAL_HOST,
     CONF_LOCAL_SCAN_INTERVAL,
+    CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
     CONF_SCAN_INTERVAL,
     CONF_SMART_PLUG_POWER,
@@ -51,9 +56,13 @@ from .const import (
     LOCAL_ACTION_PREHEAT,
     LOCAL_ACTION_SLEEP,
     LOCAL_ASLEEP_STATUSES,
+    LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES,
     LOCAL_BREWING_STATUSES,
     LOCAL_BUSY_STATUSES,
     LOCAL_CONTROLLABLE_STATUSES,
+    LOCAL_FAST_POLL_STATUSES,
+    LOCAL_FAST_SCAN_INTERVAL,
+    LOCAL_IDLE_SCAN_INTERVAL,
     LOCAL_MIN_OFFLINE_SECONDS,
     LOCAL_OFFLINE_AFTER_SECONDS,
     LOCAL_PROFILES_REFRESH_INTERVAL,
@@ -80,8 +89,17 @@ from .local_api import (
     MaroLocalApiClient,
     MaroLocalApiError,
     MaroLocalAuthError,
+    MaroLocalBusyError,
     MaroLocalCertificateError,
     MaroLocalConnectionError,
+)
+from .tls import (
+    MaroCertificateError,
+    async_fetch_server_certificate,
+    create_ssl_context,
+    is_certificate_expired,
+    is_known_certificate,
+    parse_certificate_info,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,6 +114,9 @@ class MaroLocalData:
     profiles: list[LocalProfile] = field(default_factory=list)
     last_status_change: datetime | None = None
     last_profiles_update: datetime | None = None
+    last_brew_duration: float | None = None
+    session_brew_count: int = 0
+    idle_since: datetime | None = None
 
     @property
     def profiles_response(self) -> LocalProfilesResponse:
@@ -163,13 +184,29 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             always_update=False,
         )
         self.local_api = local_api
+        self._base_scan_interval: int = scan_interval
+        self._adaptive_polling: bool = bool(
+            config_entry.options.get(CONF_LOCAL_ADAPTIVE_POLLING, True)
+        )
+        self._unpinned_legacy: bool = not bool(
+            str(config_entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
+        ) and not bool(config_entry.data.get(CONF_LOCAL_VERIFY_SSL, False))
         self._last_profiles_mono: float = float("-inf")
         self._last_status: str | None = None
         self._force_profiles_next: bool = False
         self._on_brew_finished: Callable[[], None] | None = None
+        self._brew_event_listeners: list[Callable[[str, dict[str, Any]], None]] = []
+        self._brew_started_mono: float | None = None
+        self._brew_started_profile: LocalProfile | None = None
+        self._last_brew_duration: float | None = None
+        self._session_brew_count: int = 0
+        self.auto_sleep_minutes: int = 0
+        self._idle_since_mono: float | None = None
+        self._idle_since_dt: datetime | None = None
         self._consecutive_failures: int = 0
         self._unreachable_since: float | None = None
         self._cert_reauth_started: bool = False
+        self._tls_verified_once: bool = False
         self._lock = asyncio.Lock()
 
     @property
@@ -177,34 +214,122 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         """Return consecutive transient/unreachable poll failures (for diagnostics)."""
         return self._consecutive_failures
 
+    @property
+    def adaptive_polling_enabled(self) -> bool:
+        """Return True when adaptive local polling (2s / base / 60s) is active."""
+        return self._adaptive_polling
+
+    def add_brew_event_listener(
+        self, callback: Callable[[str, dict[str, Any]], None]
+    ) -> Callable[[], None]:
+        """Subscribe to local `brew_started` / `brew_completed` events."""
+        self._brew_event_listeners.append(callback)
+
+        def _remove() -> None:
+            if callback in self._brew_event_listeners:
+                self._brew_event_listeners.remove(callback)
+
+        return _remove
+
+    def _emit_brew_event(self, event_type: str, event_data: dict[str, Any]) -> None:
+        for listener in list(self._brew_event_listeners):
+            listener(event_type, event_data)
+
+    def _update_adaptive_interval(self, status: str) -> None:
+        """Adjust local polling interval dynamically based on live machine activity."""
+        if not self._adaptive_polling:
+            target_s = self._base_scan_interval
+        elif status in LOCAL_FAST_POLL_STATUSES:
+            target_s = min(self._base_scan_interval, LOCAL_FAST_SCAN_INTERVAL)
+        elif status in LOCAL_ASLEEP_STATUSES:
+            target_s = max(self._base_scan_interval, LOCAL_IDLE_SCAN_INTERVAL)
+        else:
+            target_s = self._base_scan_interval
+
+        target = timedelta(seconds=target_s)
+        if self.update_interval != target:
+            self.update_interval = target
+
     def _cert_mismatch_issue_id(self) -> str:
         return f"certificate_mismatch_{self.config_entry.entry_id}"
+
+    def _cert_expiring_issue_id(self) -> str:
+        return f"certificate_expiring_{self.config_entry.entry_id}"
+
+    def _unpinned_issue_id(self) -> str:
+        return f"local_tls_unpinned_{self.config_entry.entry_id}"
+
+    def _abort_open_reauth_flows(self) -> None:
+        """Abort any stale TLS-triggered reauth flow for this entry once TLS recovers."""
+        for flow in self.hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+            ctx = flow.get("context") or {}
+            if (
+                ctx.get("source") == SOURCE_REAUTH
+                and ctx.get("entry_id") == self.config_entry.entry_id
+                and ctx.get("maro_tls_reauth") is True
+            ):
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
     def _handle_certificate_mismatch(
         self,
         prev: MaroLocalData | None,
         now_dt: datetime,
     ) -> MaroLocalData:
-        """Report offline, create a Repair issue, start reauth once, and keep polling safely."""
-        ir.async_create_issue(
-            self.hass,
-            DOMAIN,
-            self._cert_mismatch_issue_id(),
-            is_fixable=False,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key="certificate_mismatch",
-            translation_placeholders={
-                "name": self.config_entry.title,
-                "host": self.local_api.host,
-            },
-        )
-        if not self._cert_reauth_started:
-            self._cert_reauth_started = True
-            self.config_entry.async_start_reauth(self.hass)
+        """Handle expired pin vs mismatch: report offline, raise Repair issue, and keep polling."""
+        pinned_cert = str(self.config_entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
+        pin_expired = False
+        if pinned_cert:
+            try:
+                info = parse_certificate_info(pinned_cert)
+                if is_certificate_expired(info):
+                    pin_expired = True
+                    ir.async_create_issue(
+                        self.hass,
+                        DOMAIN,
+                        self._cert_expiring_issue_id(),
+                        is_fixable=False,
+                        severity=ir.IssueSeverity.ERROR,
+                        translation_key="certificate_expired",
+                        translation_placeholders={
+                            "name": self.config_entry.title,
+                            "date": info.not_after.date().isoformat(),
+                        },
+                    )
+            except MaroCertificateError:
+                pass
+
+        if not pin_expired:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self._cert_mismatch_issue_id(),
+                is_fixable=True,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="certificate_mismatch",
+                translation_placeholders={
+                    "name": self.config_entry.title,
+                    "host": self.local_api.host,
+                },
+                data={"entry_id": self.config_entry.entry_id},
+            )
+            if not self._cert_reauth_started:
+                self._cert_reauth_started = True
+                self.config_entry.async_start_reauth(
+                    self.hass, context={"maro_tls_reauth": True}
+                )
+
+        self._update_adaptive_interval("offline")
+        self._idle_since_mono = None
+        self._idle_since_dt = None
 
         if prev is None:
             self._last_status = "offline"
-            return MaroLocalData(status="offline", last_status_change=now_dt)
+            return MaroLocalData(
+                status="offline",
+                last_status_change=now_dt,
+                last_brew_duration=self._last_brew_duration,
+                session_brew_count=self._session_brew_count,
+            )
 
         if prev.status == "offline":
             return prev
@@ -217,9 +342,97 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             profiles=list(prev.profiles),
             last_status_change=now_dt,
             last_profiles_update=prev.last_profiles_update,
+            last_brew_duration=self._last_brew_duration,
+            session_brew_count=self._session_brew_count,
         )
         self._handle_status_transition(prev_status, "offline", prev.active_profile_id)
         return offline_data
+
+    async def _async_ensure_pinned_before_auth(
+        self,
+        prev: MaroLocalData | None,
+        now_dt: datetime,
+    ) -> MaroLocalData | None:
+        """Auto-pin legacy v2.0.x entries before sending any Bearer token over unverified TLS.
+
+        Returns an offline MaroLocalData snapshot when pinning cannot complete yet, or None
+        when the client is pinned and ready for authenticated requests.
+        """
+        if not self._unpinned_legacy:
+            return None
+
+        try:
+            fetched_pem = await async_fetch_server_certificate(
+                self.local_api.host, timeout_seconds=4.0
+            )
+        except (OSError, TimeoutError, ValueError) as err:
+            raise MaroLocalConnectionError(
+                f"Cannot inspect TLS certificate for {self.local_api.host}: {err}"
+            ) from err
+        except MaroCertificateError as err:
+            _LOGGER.warning(
+                "Legacy MARO Model 1 (%s) TLS certificate inspection failed: %s",
+                self.local_api.host,
+                err,
+            )
+            return self._handle_unpinned_unknown_cert(prev, now_dt)
+
+        if is_known_certificate(fetched_pem):
+            ssl_ctx = await self.hass.async_add_executor_job(create_ssl_context, fetched_pem)
+            self.local_api.set_ssl_context(ssl_ctx, session=async_get_clientsession(self.hass))
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={
+                    **self.config_entry.data,
+                    CONF_LOCAL_CERTIFICATE: fetched_pem,
+                    CONF_LOCAL_VERIFY_SSL: True,
+                },
+            )
+            self._unpinned_legacy = False
+            ir.async_delete_issue(self.hass, DOMAIN, self._unpinned_issue_id())
+            self._abort_open_reauth_flows()
+            _LOGGER.info(
+                "Auto-pinned MARO Firmware 2.2 TLS 1.3 certificate for %s on reconnect",
+                self.local_api.host,
+            )
+            return None
+
+        return self._handle_unpinned_unknown_cert(prev, now_dt)
+
+    def _handle_unpinned_unknown_cert(
+        self,
+        prev: MaroLocalData | None,
+        now_dt: datetime,
+    ) -> MaroLocalData:
+        """Refuse sending Bearer token over unverified TLS when an unknown cert is served."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._unpinned_issue_id(),
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="local_tls_unpinned",
+            translation_placeholders={"name": self.config_entry.title},
+            data={"entry_id": self.config_entry.entry_id},
+        )
+        if not self._cert_reauth_started:
+            self._cert_reauth_started = True
+            self.config_entry.async_start_reauth(
+                self.hass, context={"maro_tls_reauth": True}
+            )
+        self._update_adaptive_interval("offline")
+        self._last_status = "offline"
+        if prev is not None and prev.status == "offline":
+            return prev
+        return MaroLocalData(
+            status="offline",
+            active_profile_id=prev.active_profile_id if prev else None,
+            profiles=list(prev.profiles) if prev else [],
+            last_status_change=now_dt,
+            last_profiles_update=prev.last_profiles_update if prev else None,
+            last_brew_duration=self._last_brew_duration,
+            session_brew_count=self._session_brew_count,
+        )
 
     def set_on_brew_finished(self, callback: Callable[[], None] | None) -> None:
         """Register a callback fired whenever status transitions out of `brewing`."""
@@ -265,6 +478,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         now_dt = dt_util.utcnow()
 
         try:
+            unpinned_snapshot = await self._async_ensure_pinned_before_auth(prev, now_dt)
+            if unpinned_snapshot is not None:
+                return unpinned_snapshot
             status = await self.local_api.async_get_status()
         except MaroLocalAuthError as err:
             raise ConfigEntryAuthFailed(
@@ -292,9 +508,16 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     self.local_api.host,
                 )
                 self._last_status = "offline"
-                return MaroLocalData(status="offline", last_status_change=now_dt)
+                self._update_adaptive_interval("offline")
+                return MaroLocalData(
+                    status="offline",
+                    last_status_change=now_dt,
+                    last_brew_duration=self._last_brew_duration,
+                    session_brew_count=self._session_brew_count,
+                )
 
             if prev.status == "offline":
+                self._update_adaptive_interval("offline")
                 return prev
 
             elapsed_unreachable = now_mono - self._unreachable_since
@@ -314,6 +537,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
             prev_status = self._last_status
             self._last_status = "offline"
+            self._idle_since_mono = None
+            self._idle_since_dt = None
+            self._brew_started_mono = None
+            self._brew_started_profile = None
+            self._update_adaptive_interval("offline")
             _LOGGER.info(
                 "MARO Model 1 (%s) unreachable after %d polls (%.0fs); marking offline",
                 self.local_api.host,
@@ -326,6 +554,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 profiles=list(prev.profiles),
                 last_status_change=now_dt,
                 last_profiles_update=prev.last_profiles_update,
+                last_brew_duration=self._last_brew_duration,
+                session_brew_count=self._session_brew_count,
             )
             self._handle_status_transition(prev_status, "offline", prev.active_profile_id)
             return offline_data
@@ -347,9 +577,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
         self._consecutive_failures = 0
         self._unreachable_since = None
-        if self._cert_reauth_started:
+        if not self._tls_verified_once or self._cert_reauth_started:
+            self._tls_verified_once = True
             self._cert_reauth_started = False
             ir.async_delete_issue(self.hass, DOMAIN, self._cert_mismatch_issue_id())
+            self._abort_open_reauth_flows()
 
         prev_status = self._last_status
         status_changed = prev_status is not None and status != prev_status
@@ -358,7 +590,50 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             if (status_changed or prev is None or prev.last_status_change is None)
             else prev.last_status_change
         )
+
+        # Auto-sleep check: when enabled and machine stays idle/preheated past configured minutes
+        if status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
+            if self._idle_since_mono is None:
+                self._idle_since_mono = now_mono
+                self._idle_since_dt = now_dt
+            elif (
+                self.auto_sleep_minutes > 0
+                and (now_mono - self._idle_since_mono) >= self.auto_sleep_minutes * 60
+            ):
+                _LOGGER.info(
+                    "MARO Model 1 (%s) idle for %d min; triggering local auto-sleep",
+                    self.local_api.host,
+                    self.auto_sleep_minutes,
+                )
+                try:
+                    status = await self.local_api.async_sleep()
+                    status_changed = prev_status is not None and status != prev_status
+                    last_status_change = now_dt
+                    self._idle_since_mono = None
+                    self._idle_since_dt = None
+                except MaroLocalAuthError as err:
+                    raise ConfigEntryAuthFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="invalid_local_token",
+                        translation_placeholders={"host": self.local_api.host},
+                    ) from err
+                except MaroLocalCertificateError as err:
+                    _LOGGER.warning(
+                        "MARO Model 1 (%s) TLS certificate error during auto-sleep: %s",
+                        self.local_api.host,
+                        err,
+                    )
+                    return self._handle_certificate_mismatch(prev, now_dt)
+                except (MaroLocalBusyError, MaroLocalApiError) as err:
+                    # Back off 60s before retrying auto-sleep so 409/5xx isn't spammed every poll
+                    self._idle_since_mono = now_mono - (self.auto_sleep_minutes * 60) + 60
+                    _LOGGER.debug("Auto-sleep skipped on MARO Model 1 (%s): %s", self.local_api.host, err)
+        else:
+            self._idle_since_mono = None
+            self._idle_since_dt = None
+
         self._last_status = status
+        self._update_adaptive_interval(status)
 
         active_profile_id = prev.active_profile_id if prev else None
         profiles = list(prev.profiles) if prev else []
@@ -406,24 +681,86 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     err,
                 )
 
+        # Local brew telemetry: track brewing start -> completion duration & local shot count
+        active_prof_obj = LocalProfilesResponse(active=active_profile_id, profiles=profiles).active_profile
+        brew_event_to_emit: tuple[str, dict[str, Any]] | None = None
+        if status == "brewing" and prev_status != "brewing":
+            self._brew_started_mono = now_mono
+            self._brew_started_profile = active_prof_obj
+            brew_event_to_emit = (
+                "brew_started",
+                {
+                    "profile": active_prof_obj.name if active_prof_obj else None,
+                    "coffee": active_prof_obj.coffee if active_prof_obj else None,
+                    "roaster": active_prof_obj.roaster if active_prof_obj else None,
+                    "mode": active_prof_obj.mode if active_prof_obj else None,
+                    "profile_id": active_profile_id,
+                },
+            )
+        elif prev_status == "brewing" and status != "brewing":
+            started_mono = self._brew_started_mono
+            started_prof = self._brew_started_profile or active_prof_obj
+            self._brew_started_mono = None
+            self._brew_started_profile = None
+            if status != "panic":
+                duration_s = round(max(0.0, now_mono - started_mono), 1) if started_mono is not None else None
+                if duration_s is not None:
+                    self._last_brew_duration = duration_s
+                self._session_brew_count += 1
+                brew_event_to_emit = (
+                    "brew_completed",
+                    {
+                        "duration_s": duration_s,
+                        "profile": started_prof.name if started_prof else None,
+                        "coffee": started_prof.coffee if started_prof else None,
+                        "roaster": started_prof.roaster if started_prof else None,
+                        "mode": started_prof.mode if started_prof else None,
+                        "profile_id": started_prof.id if started_prof else active_profile_id,
+                    },
+                )
+
         result = MaroLocalData(
             status=status,
             active_profile_id=active_profile_id,
             profiles=profiles,
             last_status_change=last_status_change,
             last_profiles_update=last_profiles_update,
+            last_brew_duration=self._last_brew_duration,
+            session_brew_count=self._session_brew_count,
+            idle_since=self._idle_since_dt,
         )
         if status_changed:
             self._handle_status_transition(prev_status, status, active_profile_id)
+        if brew_event_to_emit is not None:
+            # Schedule after coordinator publishes `result` so automations see updated entity states
+            self.hass.loop.call_soon(self._emit_brew_event, *brew_event_to_emit)
         return result
+
+    def set_auto_sleep_minutes(self, minutes: int) -> None:
+        """Update auto-sleep timeout and reset any running idle timer to start from now."""
+        self.auto_sleep_minutes = max(0, int(minutes))
+        if self.auto_sleep_minutes > 0 and self._last_status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
+            self._idle_since_mono = time.monotonic()
+            self._idle_since_dt = dt_util.utcnow()
 
     async def async_send_action(self, action: str) -> str:
         """Send `preheat` or `sleep` to POST /api/action and update coordinator state immediately."""
         async with self._lock:
+            now_dt = dt_util.utcnow()
+            unpinned_snapshot = await self._async_ensure_pinned_before_auth(self.data, now_dt)
+            if unpinned_snapshot is not None:
+                self.async_set_updated_data(unpinned_snapshot)
+                raise MaroLocalCertificateError(
+                    "TLS certificate is not pinned yet; confirm via Repairs or Reconfigure"
+                )
             try:
                 new_status = await self.local_api.async_send_action(action)
-            except (MaroLocalAuthError, MaroLocalCertificateError):
+            except MaroLocalAuthError:
                 self.config_entry.async_start_reauth(self.hass)
+                raise
+            except MaroLocalCertificateError:
+                offline_data = self._handle_certificate_mismatch(self.data, now_dt)
+                self.async_set_updated_data(offline_data)
                 raise
             self._consecutive_failures = 0
             self._unreachable_since = None
@@ -432,6 +769,16 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             status_changed = prev_status is not None and new_status != prev_status
             self._last_status = new_status
             now_dt = dt_util.utcnow()
+            now_mono = time.monotonic()
+
+            # Reset idle timer on manual preheat/sleep actions
+            if new_status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
+                self._idle_since_mono = now_mono
+                self._idle_since_dt = now_dt
+            else:
+                self._idle_since_mono = None
+                self._idle_since_dt = None
+            self._update_adaptive_interval(new_status)
 
             updated = MaroLocalData(
                 status=new_status,
@@ -443,6 +790,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     else prev.last_status_change
                 ),
                 last_profiles_update=prev.last_profiles_update if prev else None,
+                last_brew_duration=self._last_brew_duration,
+                session_brew_count=self._session_brew_count,
+                idle_since=self._idle_since_dt,
             )
             self.async_set_updated_data(updated)
             if status_changed:
@@ -460,16 +810,32 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
         """Select a brew profile via POST /api/profiles and update coordinator state immediately."""
         async with self._lock:
+            now_dt = dt_util.utcnow()
+            unpinned_snapshot = await self._async_ensure_pinned_before_auth(self.data, now_dt)
+            if unpinned_snapshot is not None:
+                self.async_set_updated_data(unpinned_snapshot)
+                raise MaroLocalCertificateError(
+                    "TLS certificate is not pinned yet; confirm via Repairs or Reconfigure"
+                )
             try:
                 profiles_resp = await self.local_api.async_select_profile(profile_id)
-            except (MaroLocalAuthError, MaroLocalCertificateError):
+            except MaroLocalAuthError:
                 self.config_entry.async_start_reauth(self.hass)
+                raise
+            except MaroLocalCertificateError:
+                offline_data = self._handle_certificate_mismatch(self.data, now_dt)
+                self.async_set_updated_data(offline_data)
                 raise
             self._consecutive_failures = 0
             self._unreachable_since = None
             prev = self.data
             now_dt = dt_util.utcnow()
-            self._last_profiles_mono = time.monotonic()
+            now_mono = time.monotonic()
+            self._last_profiles_mono = now_mono
+            if prev and prev.status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
+                # Active user interaction resets auto-sleep countdown
+                self._idle_since_mono = now_mono
+                self._idle_since_dt = now_dt
 
             updated = MaroLocalData(
                 status=prev.status if prev else (self._last_status or "idle"),
@@ -477,6 +843,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 profiles=profiles_resp.profiles,
                 last_status_change=prev.last_status_change if prev else now_dt,
                 last_profiles_update=now_dt,
+                last_brew_duration=self._last_brew_duration,
+                session_brew_count=self._session_brew_count,
+                idle_since=self._idle_since_dt,
             )
             self.async_set_updated_data(updated)
             return profiles_resp
@@ -511,6 +880,7 @@ class MaroCoordinatorData:
     events: list[dict[str, Any]] = field(default_factory=list)
     latest_video: dict[str, Any] | None = None
     forum_posts: list[dict[str, Any]] = field(default_factory=list)
+    typical_first_shot: dict[str, Any] | None = None
 
 
 class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
@@ -547,6 +917,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         )
         self.auth = auth
         self.api = api
+        self.last_options: dict[str, Any] = dict(config_entry.options)
 
         self._stats_interval_s = max(
             MIN_STATS_SCAN_INTERVAL,
@@ -1057,6 +1428,10 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             events=prev.events,
             latest_video=latest_video,
             forum_posts=prev.forum_posts,
+            typical_first_shot=compute_typical_first_shot_time(
+                recent_shots,
+                local_tz=dt_util.get_default_time_zone(),
+            ),
         )
 
     async def _async_fetch_slow_tier(self) -> dict[str, Any]:

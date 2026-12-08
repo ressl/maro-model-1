@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -22,7 +23,7 @@ from homeassistant.const import (
     UnitOfTime,
     UnitOfVolume,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
@@ -38,7 +39,12 @@ from .const import (
     UI_MODE_LABELS,
 )
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
-from .entity import MaroBaseEntity, MaroLocalEntity, MaroMachineEntity
+from .entity import (
+    MaroBaseEntity,
+    MaroLocalEntity,
+    MaroMachineEntity,
+    effective_machine_ids,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -112,6 +118,15 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=list(LOCAL_PROFILE_MODES),
         value_fn=lambda d: d.active_profile.mode if d.active_profile else None,
+    ),
+    MaroLocalSensorDescription(
+        key="last_brew_duration",
+        translation_key="last_brew_duration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda d: d.last_brew_duration,
     ),
 )
 
@@ -631,7 +646,7 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         translation_key="shots_today",
         icon="mdi:coffee-to-go",
         native_unit_of_measurement="shots",
-        state_class=SensorStateClass.TOTAL,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda c: c.get_today_stats()[0],
     ),
     MaroAccountSensorDescription(
@@ -640,7 +655,7 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:weight-gram",
         device_class=SensorDeviceClass.WEIGHT,
         native_unit_of_measurement=UnitOfMass.GRAMS,
-        state_class=SensorStateClass.TOTAL,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=1,
         value_fn=lambda c: c.get_today_stats()[1],
     ),
@@ -650,7 +665,7 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:cup-water",
         device_class=SensorDeviceClass.VOLUME,
         native_unit_of_measurement=UnitOfVolume.MILLILITERS,
-        state_class=SensorStateClass.TOTAL,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=1,
         value_fn=lambda c: c.get_today_stats()[2],
     ),
@@ -702,6 +717,18 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:chart-timeline-variant",
         value_fn=lambda c: _top_item(c.get_top_rankings()[2])[0],
         attr_fn=lambda c: _top_item(c.get_top_rankings()[2])[1],
+    ),
+    MaroAccountSensorDescription(
+        key="typical_first_shot",
+        translation_key="typical_first_shot",
+        value_fn=lambda c: (
+            c.data.typical_first_shot.get("typical_time")
+            if c.data and c.data.typical_first_shot
+            else None
+        ),
+        attr_fn=lambda c: dict(c.data.typical_first_shot)
+        if c.data and c.data.typical_first_shot
+        else {},
     ),
     MaroAccountSensorDescription(
         key="shots_library_total",
@@ -762,21 +789,75 @@ async def async_setup_entry(
     if coordinator.local_enabled:
         for local_desc in LOCAL_SENSORS:
             entities.append(MaroLocalSensor(coordinator, local_desc))
+        entities.append(MaroLocalShotCounterSensor(coordinator))
 
-    if coordinator.cloud_enabled:
-        machine_ids = coordinator.data.machine_ids if coordinator.data else []
-        for machine_id in machine_ids:
+    added_machine_sensors: set[tuple[str, str]] = set()
+
+    def _collect_machine_sensors() -> list[SensorEntity]:
+        collected: list[SensorEntity] = []
+        for machine_id in effective_machine_ids(coordinator):
             stats = coordinator.data.machine_stats.get(machine_id, {}) if coordinator.data else {}
             for desc in MACHINE_SENSORS:
-                # Skip optional telemetry fields not reported by this firmware version
+                sensor_key = (machine_id, desc.key)
+                if sensor_key in added_machine_sensors:
+                    continue
+                # Skip optional telemetry fields until reported by this firmware version
                 if desc.optional_field and desc.optional_field not in stats:
                     continue
-                entities.append(MaroMachineSensor(coordinator, machine_id, desc))
+                added_machine_sensors.add(sensor_key)
+                collected.append(MaroMachineSensor(coordinator, machine_id, desc))
+        return collected
+
+    if coordinator.cloud_enabled:
+        entities.extend(_collect_machine_sensors())
 
         for desc in ACCOUNT_SENSORS:
             entities.append(MaroAccountSensor(coordinator, desc))
 
     async_add_entities(entities)
+
+    if coordinator.cloud_enabled:
+
+        @callback
+        def _async_add_new_machines() -> None:
+            new_entities = _collect_machine_sensors()
+            if new_entities:
+                async_add_entities(new_entities)
+
+        entry.async_on_unload(coordinator.async_add_listener(_async_add_new_machines))
+
+
+class MaroLocalShotCounterSensor(MaroLocalEntity, RestoreSensor):
+    """Persistent local shot counter derived from Firmware 2.2+ brewing transitions."""
+
+    _attr_translation_key = "local_shots_total"
+    _attr_native_unit_of_measurement = "shots"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
+        super().__init__(hub, "sensor_local_shots_total")
+        self._base_count: int = 0
+        self._last_session_count: int = 0
+
+    async def async_added_to_hass(self) -> None:
+        """Restore persisted local shot counter across HA restarts."""
+        await super().async_added_to_hass()
+        last_data = await self.async_get_last_sensor_data()
+        if last_data and last_data.native_value is not None:
+            try:
+                self._base_count = max(0, int(float(last_data.native_value)))
+            except (TypeError, ValueError):
+                self._base_count = 0
+        if self.local_data is not None:
+            self._last_session_count = self.local_data.session_brew_count
+
+    @property
+    def native_value(self) -> int:
+        session_brews = self.local_data.session_brew_count if self.local_data is not None else 0
+        if session_brews >= self._last_session_count:
+            self._base_count += session_brews - self._last_session_count
+            self._last_session_count = session_brews
+        return self._base_count
 
 
 class MaroLocalSensor(MaroLocalEntity, SensorEntity):

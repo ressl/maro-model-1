@@ -6,7 +6,7 @@ Faithfully mirrors the extraction analysis algorithms from MARO Home (`chunk-QpO
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 import math
 import re
 from typing import Any
@@ -620,6 +620,67 @@ def strip_html(html: str) -> str:
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _format_minutes_hhmm(minutes_of_day: int) -> str:
+    """Format wrapped minutes-of-day (0..1439) as `HH:MM`."""
+    wrapped = minutes_of_day % (24 * 60)
+    return f"{wrapped // 60:02d}:{wrapped % 60:02d}"
+
+
+def compute_typical_first_shot_time(
+    recent_shots: list[dict[str, Any]],
+    *,
+    preheat_lead_minutes: int = 15,
+    local_tz: tzinfo | None = None,
+) -> dict[str, Any] | None:
+    """Estimate the barista's typical first morning shot time from recent shot timestamps.
+
+    Groups shots by local date, selects each day's earliest shot (preferring 04:00–14:00
+    to ignore late-night decaf/outliers), and returns the median `HH:MM` plus a suggested
+    preheat time once at least 2 distinct days are observed.
+    """
+    morning_by_day: dict[str, int] = {}
+
+    for shot in recent_shots:
+        if not isinstance(shot, dict):
+            continue
+        ts = parse_maro_timestamp(
+            shot.get("date") or shot.get("timestamp"),
+            shot.get("diaryId"),
+        )
+        if ts is None:
+            continue
+        if local_tz is not None:
+            ts = ts.astimezone(local_tz)
+        day_key = ts.date().isoformat()
+        minute_of_day = ts.hour * 60 + ts.minute
+        if 4 * 60 <= minute_of_day <= 14 * 60 and (
+            day_key not in morning_by_day or minute_of_day < morning_by_day[day_key]
+        ):
+            morning_by_day[day_key] = minute_of_day
+
+    # Drop the oldest boundary day when the 20-shot window is full (it may be truncated mid-day)
+    if len(recent_shots) >= 20 and len(morning_by_day) >= 3:
+        oldest_day = min(morning_by_day)
+        morning_by_day.pop(oldest_day, None)
+
+    samples = list(morning_by_day.values())
+    if len(samples) < 2:
+        return None
+
+    samples.sort()
+    mid = len(samples) // 2
+    median_min = samples[mid] if len(samples) % 2 == 1 else (samples[mid - 1] + samples[mid]) // 2
+
+    return {
+        "typical_time": _format_minutes_hhmm(median_min),
+        "suggested_preheat_time": _format_minutes_hhmm(median_min - preheat_lead_minutes),
+        "earliest": _format_minutes_hhmm(samples[0]),
+        "latest": _format_minutes_hhmm(samples[-1]),
+        "sample_days": len(samples),
+        "median_minutes_of_day": median_min,
+    }
 
 
 def extract_latest_changelog_version(changelog_entries: list[Any]) -> tuple[str | None, str]:

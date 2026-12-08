@@ -23,11 +23,13 @@ Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinn
 | :--- | :---: | :---: | :---: |
 | **Zero Cloud / 100 % LAN** | ✅ | Local controls + Cloud stats | ❌ |
 | **DHCP Auto-Discovery (`mm1-*`) & TLS 1.3 Pinning** | ✅ | ✅ | ❌ |
-| **Live Machine Status (18 states incl. `offline`)** | ✅ (10 s) | ✅ (10 s) | ❌ |
-| **Remote Preheat / Sleep & Power Switch** | ✅ | ✅ | ❌ |
+| **Live Machine Status (18 states incl. `offline`) & Adaptive Polling** | ✅ (2 s active / 10 s idle / 30 s sleep) | ✅ (2 s active / 10 s idle / 30 s sleep) | ❌ |
+| **Remote Preheat / Sleep, Auto-Sleep & Power Switch** | ✅ | ✅ | ❌ |
+| **Local Brew Events (`brew_started` / `brew_completed`), Duration & Shot Counter** | ✅ | ✅ | ❌ |
 | **Flat + Cascading Profile Browser (`Roaster → Coffee → Profile`)** | ✅ | ✅ | ❌ |
 | **Water Tank Empty / Machine Fault / Brewing / Ready Alerts** | ✅ | ✅ | ❌ |
 | **Instant Post-Brew Cloud Sync & Sleep-Aware Throttling** | — | ✅ | ❌ |
+| **Smart Morning Preheat Blueprint & Typical First Shot Time** | ✅ (fixed schedule) | ✅ (auto-learned) | Sensor only |
 | **10 Hz Extraction Curves, Channeling & Grind Feedback** | — | ✅ | ✅ |
 | **Backflush / Descale Rings, HA Energy & Water Dashboards** | — | ✅ | ✅ |
 | **30-Day Rankings, Shot Library & Community QR Explorer** | — | ✅ | ✅ |
@@ -41,12 +43,15 @@ Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinn
 ![MARO Model 1 100% Local Firmware 2.2 Cockpit and Cascading Profile Browser](docs/images/local-cockpit.png)
 
 - **Automatic LAN Discovery (DHCP):** MARO Model 1 machines advertising `mm1-*` hostnames are discovered automatically in Home Assistant (*Settings → Devices & Services*) and tracked by MAC address across DHCP IP changes in both Local-only and Hybrid modes.
-- **Strict TLS 1.3 Certificate Pinning & TOFU:** Automatically verifies MARO's Firmware 2.2 leaf certificate (`DNS:maro-api`) over TLS 1.3 and auto-migrates existing v2.0.x installs on startup (note: MARO ships a shared leaf certificate across Firmware 2.2 units, so pinning prevents unverified `ssl=False` and rejects non-MARO proxies/endpoints rather than distinguishing individual units). If a future firmware rotates the certificate, Home Assistant inspects it without transmitting credentials, displays old & new SHA-256 fingerprints for confirmation, keeps polling safely in `offline` mode, and checks daily for expiring certificates with a 30-day **Home Assistant Repair warning**.
-- **Graceful `offline` State & Glitch Resilience:** Tolerates up to 3 consecutive transient connection errors before transitioning cleanly to **`offline`** (preventing Recorder/Logbook flapping on Wi-Fi hiccups). The power switch reads **`off`**, profile polling pauses, and Home Assistant starts cleanly even when the machine is powered off or the cloud is temporarily unreachable in Hybrid mode.
-- **Remote Preheat, Sleep & Live Status:**
+- **Strict TLS 1.3 Certificate Pinning, Fixable Repairs & TOFU:** Automatically verifies MARO's Firmware 2.2 leaf certificate (`DNS:maro-api`) over TLS 1.3 and auto-migrates existing v2.0.x installs on startup or reconnect before ever sending credentials (note: MARO ships a shared leaf certificate across Firmware 2.2 units, so pinning prevents unverified `ssl=False` and rejects non-MARO proxies/endpoints rather than distinguishing individual units). If a future firmware rotates the certificate, Home Assistant keeps polling safely in `offline` mode without transmitting your API token, raises a **one-click Fixable Repair** with inline TOFU SHA-256 fingerprint inspection (`repairs.py`), and checks daily for expiring/expired certificates.
+- **Adaptive Local Polling & Glitch Resilience:** Automatically polls every **2 s** while `brewing`, `preheating`, `steaming`, `flushing`, `cleaning`, or `starting`, your configured base interval (default **10 s**) while `idle` / `preheated`, and **30 s** while `sleeping` / `offline` (configurable in Options). Tolerates up to 3 consecutive transient connection errors before transitioning cleanly to **`offline`** (preventing Recorder/Logbook flapping on Wi-Fi hiccups), and starts cleanly even when the machine is powered off or the cloud is temporarily unreachable in Hybrid mode.
+- **Remote Preheat, Sleep, Auto-Sleep & Live Status:**
   - `sensor.maro_model_1_machine_status` across all 18 states (`sleeping`, `starting`, `idle`, `circulating`, `brewing`, `cleaning`, `hotwater`, `steaming`, `cooling`, `flushing`, `water_empty`, `water_full`, `preheating`, `preheated`, `panic`, `shutting_down`, `service`, `offline`) with native `icons.json` state icons.
-  - `switch.maro_model_1_power`, `button.maro_model_1_preheat`, and `button.maro_model_1_sleep`.
+  - `switch.maro_model_1_power`, `button.maro_model_1_preheat`, `button.maro_model_1_sleep`, and configurable **`number.maro_model_1_auto_sleep_minutes`** (0–240 min; automatically sends the machine to sleep after idle/preheated timeout).
   - Live alert binary sensors: `water_tank_empty`, `machine_fault`, `brewing`, and `ready`.
+- **Local Brew Telemetry & Native `event` Entity (100 % LAN):**
+  - **`event.maro_model_1_brew`** fires native `brew_started` and `brew_completed` events with active profile/coffee/roaster/mode and measured duration for instant local automations (e.g. cup-warmer, music, kitchen light, smart plug).
+  - **`sensor.maro_model_1_last_brew_duration`** estimates the last local brew duration in seconds (± local polling interval), and **`sensor.maro_model_1_local_shots_total`** provides a persistent `TOTAL_INCREASING` local shot counter across Home Assistant restarts without needing the cloud.
 - **Two Ways to Switch Brew Profiles:**
   - **Direct Dropdown (`select.maro_model_1_active_brew_profile`):** Full diary list (`Roaster · Coffee — Profile (Mode)`) ideal for quick picks and automations.
   - **3-Step Cascading Profile Browser (`Roaster` → `Coffee` → `Brew Profile`):** Filter large diaries locally with zero machine API calls; only choosing the final brew profile sends `POST /api/profiles`. Automatically re-syncs when changed on the machine's touchscreen and refreshes on HTTP 404.
@@ -91,6 +96,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 
 ### Automation Blueprints ([`blueprints/automation/maro_model_1/`](blueprints/automation/maro_model_1/))
 - **`local_machine_alerts.yaml`** *(100 % local)* — Push notifications when preheated (`preheated`), water tank is empty (`water_empty`), or a fault (`panic`) occurs.
+- **`smart_morning_preheat.yaml`** *(Hybrid / Local)* — Automatically wakes & preheats your MARO Model 1 before your typical morning espresso time (`sensor.maro_model_1_typical_first_shot`, or a custom schedule), with optional presence & weekday gating.
 - **`barista_coach_notification.yaml`** *(Cloud/Hybrid)* — Post-shot notification with dose/yield/ratio, grind adjustment tip, and channeling alert.
 - **`maintenance_reminder.yaml`** *(Cloud/Hybrid)* — Daily reminder when Backflush or Descale reaches your configured shot threshold.
 
@@ -129,16 +135,17 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 <summary><strong>Entity, Service & Event Reference</strong></summary>
 
 ### Local REST API Entities (Firmware 2.2+)
-- **Sensors:** `machine_status` (18 states incl. `offline`), `active_profile`, `active_coffee`, `active_roaster`, `active_mode`
+- **Sensors:** `machine_status` (18 states incl. `offline`), `active_profile`, `active_coffee`, `active_roaster`, `active_mode`, `last_brew_duration`, `local_shots_total`
+- **Event:** `event.brew` (`brew_started`, `brew_completed`)
 - **Binary Sensors:** `water_tank_empty`, `machine_fault`, `brewing`, `ready`
-- **Switch:** `machine_power` (`turn_on` = preheat, `turn_off` = sleep)
+- **Switch & Number:** `machine_power` (`turn_on` = preheat, `turn_off` = sleep), `number.auto_sleep_minutes` (0–240 min)
 - **Buttons:** `preheat`, `sleep`, `force_refresh`
 - **Selects:** `active_brew_profile` (flat list), `profile_roaster`, `profile_coffee`, `profile_name` (3-step cascading browser)
 
 ### Optional MARO Home Cloud Entities
 - **Machine & Energy/Water Sensors:** `shots_total`, `shots_since_backflush`, `shots_since_descale`, `water_used_total` (`L`), `water_used_since_descale` (`L`), `shots_water_volume` (`L`), `hotwater_volume` (`L`), `energy_used_total` (`kWh`), `on_time_total` (`h`), `steam_time_total` (`h`), `firmware_version`
 - **Latest Shot & Analytics Sensors:** `last_shot`, `last_shot_roaster`, `last_shot_coffee`, `last_shot_profile`, `last_shot_timestamp`, `last_shot_dose`, `last_shot_yield`, `last_shot_ratio`, `last_shot_ratio_category`, `last_shot_duration`, `last_shot_brew_temp`, `last_shot_grind_size`, `last_shot_grind_feedback`, `last_shot_ui_mode`, `last_shot_peak_pressure`, `last_shot_peak_flow`, `last_shot_flow_category`, `last_shot_first_drip`, `last_shot_puck_resistance`, `last_shot_channeling_score`, `last_shot_channeling_level`, `last_shot_target_match`, `last_shot_share_url`
-- **Usage & Community Sensors:** `shots_today`, `coffee_dose_today`, `espresso_yield_today`, `shots_30d`, `coffee_dose_30d`, `espresso_yield_30d`, `favorite_roaster_30d`, `favorite_coffee_30d`, `favorite_profile_30d`, `shots_library_total`, `latest_video`, `latest_changelog`
+- **Usage & Community Sensors:** `shots_today`, `coffee_dose_today`, `espresso_yield_today`, `shots_30d`, `coffee_dose_30d`, `espresso_yield_30d`, `favorite_roaster_30d`, `favorite_coffee_30d`, `favorite_profile_30d`, `typical_first_shot`, `shots_library_total`, `latest_video`, `latest_changelog`
 - **Binary Sensors:** `backflush_due`, `descale_due`, `last_shot_channeling`, `last_shot_shared`, `last_shot_recipe`
 - **Controls & Update:** `update.firmware`, `number.backflush_interval`, `number.descale_interval`, `select.inspected_shot`, `button.full_sync`, `button.refresh_claims` (+ admin opt-in `switch.share_latest_shot`, `switch.mark_latest_shot_recipe`, `text.display_name`)
 

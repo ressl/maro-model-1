@@ -104,6 +104,7 @@
         "description": "Configure polling intervals, maintenance reminder intervals, optional cloud admin write mode, and an optional smart plug. To add or update Local API (Firmware 2.2+) host/token or MARO Home Cloud credentials, use **Reconfigure** on the integration.",
         "data": {
           "local_scan_interval": "Local REST API status polling interval (LAN)",
+          "local_adaptive_polling": "Adaptive local polling (2 s while brewing/preheating, 30 s while sleeping/offline)",
           "enable_write_actions": "Allow cloud write actions (HA admins only: share shots, mark recipes, add coffees, edit display name)",
           "scan_interval": "Cloud new-shot check interval (lightweight metadata probe)",
           "stats_scan_interval": "Cloud machine lifetime stats refresh interval when idle",
@@ -151,6 +152,9 @@
           "extreme": "Extreme"
         }
       },
+      "last_brew_duration": { "name": "Last brew duration" },
+      "local_shots_total": { "name": "Local shots total" },
+      "typical_first_shot": { "name": "Typical first shot" },
       "shots_total": { "name": "Total shots" },
       "shots_since_backflush": { "name": "Shots since backflush" },
       "shots_since_descale": { "name": "Shots since descale" },
@@ -272,8 +276,22 @@
       "display_name": { "name": "Account display name" }
     },
     "number": {
+      "auto_sleep_minutes": { "name": "Auto-sleep minutes" },
       "backflush_interval": { "name": "Backflush reminder interval" },
       "descale_interval": { "name": "Descale reminder interval" }
+    },
+    "event": {
+      "brew": {
+        "name": "Brew",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "brew_started": "Brew started",
+              "brew_completed": "Brew completed"
+            }
+          }
+        }
+      }
     },
     "select": {
       "active_brew_profile": { "name": "Active brew profile" },
@@ -401,12 +419,42 @@
       "description": "The pinned TLS certificate for **{name}** expired on **{date}**. Update your machine's firmware or certificate first, then open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to inspect and pin the new certificate."
     },
     "certificate_mismatch": {
-      "title": "MARO Model 1 TLS certificate mismatch",
-      "description": "The MARO Model 1 **{name}** at `{host}` presented a TLS certificate that does not match the pinned certificate. No API token was transmitted. If you updated the firmware or the machine IP changed, complete the re-authentication prompt or open **Settings → Devices & Services → MARO Model 1 → Reconfigure**."
+      "title": "MARO Model 1 TLS certificate mismatch ({name} at {host})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Verify changed MARO Model 1 TLS certificate",
+            "description": "**Security warning:** **{name}** at `{host}` presented a different TLS certificate than the one previously pinned. No API token was transmitted.\n\nThis is expected after a firmware update or certificate rotation, but could also indicate another device answering at this IP address.\n\n- **Previous SHA-256 Fingerprint:** `{old_fingerprint}`\n- **New SHA-256 Fingerprint:** `{fingerprint}`\n- **Subject:** `{subject}`\n- **Issuer:** `{issuer}`\n- **Valid:** `{not_before}` to `{not_after}`\n\nOnly click **Submit** if you trust this certificate and want to pin it.\n\n{error_detail}"
+          }
+        },
+        "error": {
+          "cannot_connect": "Could not reach the MARO Model 1 local REST API over HTTPS (port 443). Make sure the machine is powered on and click Submit again.",
+          "invalid_certificate": "The MARO Model 1 presented an invalid or expired TLS certificate. See details above.",
+          "invalid_token": "The MARO Model 1 rejected the saved API token (HTTP 401). Update the token via Settings → Devices & Services → MARO Model 1 → Reconfigure."
+        },
+        "abort": {
+          "entry_not_found": "The associated MARO Model 1 configuration entry no longer exists or has no local API host configured."
+        }
+      }
     },
     "local_tls_unpinned": {
-      "title": "MARO Model 1 local TLS certificate not yet pinned",
-      "description": "**{name}** was upgraded from an older version and is currently connecting without TLS certificate pinning. Open **Settings → Devices & Services → MARO Model 1 → Reconfigure → Local REST API** while the machine is powered on to pin its TLS 1.3 certificate."
+      "title": "MARO Model 1 local TLS certificate not yet pinned ({name})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Verify & pin MARO Model 1 TLS 1.3 certificate",
+            "description": "**Security notice:** **{name}** at `{host}` does not yet have a pinned TLS certificate, and the endpoint did not present the built-in MARO Firmware 2.2 certificate (for example after a firmware update, or if another device is answering at this address). No API token has been transmitted.\n\nVerify the live certificate details below and only click **Submit** if you trust this certificate and want to pin it:\n\n- **Subject:** `{subject}`\n- **Issuer:** `{issuer}`\n- **Valid:** `{not_before}` to `{not_after}`\n- **SHA-256 Fingerprint:** `{fingerprint}`\n\n{error_detail}"
+          }
+        },
+        "error": {
+          "cannot_connect": "Could not reach the MARO Model 1 local REST API over HTTPS (port 443). Make sure the machine is powered on and click Submit again.",
+          "invalid_certificate": "The MARO Model 1 presented an invalid or expired TLS certificate. See details above.",
+          "invalid_token": "The MARO Model 1 rejected the saved API token (HTTP 401). Update the token via Settings → Devices & Services → MARO Model 1 → Reconfigure."
+        },
+        "abort": {
+          "entry_not_found": "The associated MARO Model 1 configuration entry no longer exists or has no local API host configured."
+        }
+      }
     }
   }
 }

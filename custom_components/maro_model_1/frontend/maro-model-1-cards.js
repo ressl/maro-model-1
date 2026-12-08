@@ -12,7 +12,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.1.1";
+  const VERSION = "2.2.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -718,19 +718,34 @@
 
     _computeEntityStamp(hass) {
       if (!hass || !hass.states) return "";
-      const keys = Object.keys(hass.states).filter(
-        (id) =>
-          id.includes("maro_model_1") &&
-          (id.endsWith("last_shot") ||
-            id.endsWith("total_shots") ||
-            id.endsWith("share_latest_shot") ||
-            id.endsWith("mark_latest_shot_as_recipe") ||
-            id.endsWith("inspected_shot") ||
-            id.endsWith("machine_status") ||
-            id.endsWith("active_brew_profile") ||
-            id.endsWith("active_profile") ||
-            id.endsWith("_power"))
-      );
+      const trackedTranslationKeys = new Set([
+        "last_shot",
+        "shots_total",
+        "share_latest_shot",
+        "mark_latest_shot_recipe",
+        "inspected_shot",
+        "machine_status",
+        "active_brew_profile",
+        "active_profile",
+        "machine_power",
+        "local_shots_total",
+      ]);
+      const entitiesMap = hass.entities;
+      let keys;
+      if (entitiesMap && typeof entitiesMap === "object" && Object.keys(entitiesMap).length > 0) {
+        keys = Object.keys(hass.states).filter((id) => {
+          const meta = entitiesMap[id];
+          return (
+            meta &&
+            meta.platform === DOMAIN &&
+            (!meta.translation_key || trackedTranslationKeys.has(meta.translation_key))
+          );
+        });
+      } else {
+        const trackedRe =
+          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|total_shots|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
+        keys = Object.keys(hass.states).filter((id) => trackedRe.test(id));
+      }
       return keys.map((k) => `${k}:${hass.states[k]?.state}:${hass.states[k]?.last_updated}`).join("|");
     }
 
@@ -1302,14 +1317,20 @@
       const cup = hasScale ? shot.weight : shot.volume || [];
       const cmpCup = cmp ? ((cmp.weight || []).some((w) => w > 0.3) ? cmp.weight : cmp.volume || []) : [];
 
-      const maxPrimary = Math.max(
-        10,
-        ...pressure,
-        ...flow,
-        ...(shot.pressure_target || []),
-        ...(cmp?.pressure || [])
-      ) * 1.08;
-      const maxCup = Math.max(40, ...cup, ...cmpCup) * 1.1;
+      const rawPrimary =
+        Math.max(
+          10,
+          ...pressure,
+          ...flow,
+          ...(shot.pressure_target || []),
+          ...(cmp?.pressure || [])
+        ) * 1.08;
+      const primaryStep = Math.max(1, Math.ceil(rawPrimary / 4));
+      const maxPrimary = primaryStep * 4;
+
+      const rawCup = Math.max(40, ...cup, ...cmpCup) * 1.1;
+      const cupStep = Math.max(5, Math.ceil(rawCup / 4 / 5) * 5);
+      const maxCup = cupStep * 4;
 
       const xOf = (tVal) => padL + (tVal / Math.max(1, maxT)) * plotW;
       const y1Of = (v) => padT + plotH - (Math.max(0, v) / maxPrimary) * plotH;
@@ -2065,11 +2086,12 @@
 
     async _onStateLoaded() {
       if (!this._shotsData && this._state?.recent_shots) {
+        const total = this._state.total_shots_library || this._state.recent_shots.length;
         this._shotsData = {
-          shots: this._state.recent_shots,
+          shots: this._state.recent_shots.slice(0, 10),
           page: 1,
-          totalCount: this._state.total_shots_library || this._state.recent_shots.length,
-          totalPages: Math.max(1, Math.ceil((this._state.total_shots_library || 1) / 10)),
+          totalCount: total,
+          totalPages: Math.max(1, Math.ceil(total / 10)),
         };
       }
       if (this._state?.cloud_enabled !== false) {

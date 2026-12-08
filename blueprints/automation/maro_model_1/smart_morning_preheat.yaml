@@ -1,0 +1,114 @@
+blueprint:
+  name: "MARO Model 1 – Smart Morning Preheat"
+  description: >
+    Automatically wakes and preheats your MARO Model 1 (Firmware 2.2+ local REST API)
+    ahead of your learned typical first shot time (sensor.maro_model_1_typical_first_shot)
+    or at a fixed morning schedule, only while the machine is sleeping and optional
+    presence and weekday conditions match.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/smart_morning_preheat.yaml
+  input:
+    machine_status_entity:
+      name: MARO Machine Status Sensor
+      description: Local machine status sensor (sensor.maro_model_1_machine_status)
+      selector:
+        entity:
+          domain: sensor
+          integration: maro_model_1
+    preheat_button:
+      name: MARO Preheat Button
+      description: Local preheat button entity (button.maro_model_1_preheat)
+      selector:
+        entity:
+          domain: button
+          integration: maro_model_1
+    use_learned_time:
+      name: Use Learned Typical First Shot Time
+      description: >
+        Automatically preheat at the suggested_preheat_time attribute of your Typical First
+        Shot sensor (falls back to the fixed Morning Preheat Time if unavailable).
+      default: true
+      selector:
+        boolean: {}
+    typical_first_shot_sensor:
+      name: Optional Typical First Shot Sensor
+      description: Cloud/Hybrid sensor (sensor.maro_model_1_typical_first_shot)
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+          integration: maro_model_1
+    preheat_time:
+      name: Fallback / Fixed Morning Preheat Time
+      description: Used when learned timing is disabled or not yet available (< 2 morning days).
+      default: "07:15:00"
+      selector:
+        time: {}
+    presence_entity:
+      name: Optional Presence / Home Guard
+      description: Only preheat when this person, zone, or binary_sensor is home/on (optional).
+      default: ""
+      selector:
+        entity: {}
+    workday_only:
+      name: Weekdays Only (Mon–Fri)
+      description: Limit automatic preheating to Monday through Friday.
+      default: false
+      selector:
+        boolean: {}
+
+mode: single
+
+trigger_variables:
+  use_learned: !input use_learned_time
+  typical_sensor: !input typical_first_shot_sensor
+
+variables:
+  use_learned: !input use_learned_time
+  typical_sensor: !input typical_first_shot_sensor
+  workday_only: !input workday_only
+  presence_entity: !input presence_entity
+
+triggers:
+  - trigger: template
+    id: learned
+    value_template: >
+      {% if use_learned and typical_sensor %}
+        {% set target = state_attr(typical_sensor, 'suggested_preheat_time') %}
+        {{ target is string and now().strftime('%H:%M') == target }}
+      {% else %}
+        false
+      {% endif %}
+  - trigger: time
+    id: fixed
+    at: !input preheat_time
+
+conditions:
+  - condition: template
+    value_template: >
+      {% set has_learned = use_learned and typical_sensor and (state_attr(typical_sensor, 'suggested_preheat_time') is string) %}
+      {{ (trigger.id == 'learned' and has_learned) or (trigger.id == 'fixed' and not has_learned) }}
+  - condition: state
+    entity_id: !input machine_status_entity
+    state: "sleeping"
+  - condition: template
+    value_template: >
+      {% if workday_only and now().weekday() >= 5 %}
+        false
+      {% else %}
+        true
+      {% endif %}
+  - condition: template
+    value_template: >
+      {% if not presence_entity %}
+        true
+      {% else %}
+        {{ states(presence_entity) in ['home', 'on'] or (states(presence_entity) | int(0) > 0) }}
+      {% endif %}
+
+actions:
+  - action: button.press
+    target:
+      entity_id: !input preheat_button

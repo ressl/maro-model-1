@@ -322,11 +322,17 @@ def mock_maro_local_api() -> MagicMock:
             profiles=list(state["profiles"]),
         )
 
+    async def _preheat() -> str:
+        return await _send_action("preheat")
+
+    async def _sleep() -> str:
+        return await _send_action("sleep")
+
     api._state = state
     api.async_get_status = AsyncMock(side_effect=_get_status)
     api.async_send_action = AsyncMock(side_effect=_send_action)
-    api.async_preheat = AsyncMock(side_effect=lambda: _send_action("preheat"))
-    api.async_sleep = AsyncMock(side_effect=lambda: _send_action("sleep"))
+    api.async_preheat = AsyncMock(side_effect=_preheat)
+    api.async_sleep = AsyncMock(side_effect=_sleep)
     api.async_get_profiles = AsyncMock(side_effect=_get_profiles)
     api.async_select_profile = AsyncMock(side_effect=_select_profile)
     api.async_test_connection = AsyncMock(

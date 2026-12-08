@@ -91,5 +91,13 @@ views:
                 name: Modus
               - entity: binary_sensor.maro_model_1_brewing
                 name: Bezug aktiv
+              - entity: sensor.maro_model_1_last_brew_duration
+                name: Letzte Bezugsdauer (Lokal)
+              - entity: sensor.maro_model_1_local_shots_total
+                name: Lokaler Bezugszähler
+              - entity: event.maro_model_1_brew
+                name: Letztes Brüh-Event
+              - entity: number.maro_model_1_auto_sleep_minutes
+                name: Auto-Standby (Minuten, 0 = aus)
               - entity: button.maro_model_1_force_refresh
                 name: Status & Profile aktualisieren

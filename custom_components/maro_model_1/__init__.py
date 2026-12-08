@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from pathlib import Path
 import ssl
@@ -11,7 +11,7 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -60,6 +60,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.BINARY_SENSOR,
+    Platform.EVENT,
     Platform.SWITCH,
     Platform.BUTTON,
     Platform.TEXT,
@@ -163,17 +164,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
             if not verify_ssl:
                 _LOGGER.warning(
                     "MARO Model 1 (%s) is still using legacy unverified TLS; "
-                    "open Reconfigure to pin the machine's TLS 1.3 certificate",
+                    "will retry automatic pinning when online or via Repairs/Reconfigure",
                     local_host,
                 )
                 ir.async_create_issue(
                     hass,
                     DOMAIN,
                     _unpinned_issue_id(entry),
-                    is_fixable=False,
+                    is_fixable=True,
                     severity=ir.IssueSeverity.WARNING,
                     translation_key="local_tls_unpinned",
                     translation_placeholders={"name": entry.title},
+                    data={"entry_id": entry.entry_id},
                 )
             else:
                 ir.async_delete_issue(hass, DOMAIN, _unpinned_issue_id(entry))
@@ -187,6 +189,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
             ssl_context=ssl_context,
         )
         local_coordinator = MaroLocalCoordinator(hass, entry, local_api)
+    else:
+        _clear_all_entry_issues(hass, entry)
 
     auth: MaroAuthClient | None = None
     api: MaroApiClient | None = None
@@ -261,22 +265,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_register_services(hass)
 
-    # Periodic daily certificate expiry re-check (for long-running HA instances)
+    # Periodic daily certificate expiry re-check (named @callback runs safely on event loop)
     if local_coordinator is not None:
+
+        @callback
+        def _async_daily_cert_check(_now: datetime) -> None:
+            async_check_certificate_repair(hass, entry)
+
         entry.async_on_unload(
             async_track_time_interval(
                 hass,
-                lambda _now: async_check_certificate_repair(hass, entry),
+                _async_daily_cert_check,
                 timedelta(hours=24),
             )
         )
 
     # Local midnight rollover so "today" cloud sensors reset to 0 even when always_update=False
     if has_cloud:
+
+        @callback
+        def _async_midnight_rollover(_now: datetime) -> None:
+            coordinator.async_update_listeners()
+
         entry.async_on_unload(
             async_track_time_change(
                 hass,
-                lambda _now: coordinator.async_update_listeners(),
+                _async_midnight_rollover,
                 hour=0,
                 minute=0,
                 second=5,
@@ -345,18 +359,20 @@ def async_check_certificate_repair(hass: HomeAssistant, entry: ConfigEntry) -> N
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: MaroConfigEntry) -> None:
-    """Reload entry when options change."""
+    """Reload entry ONLY when options change (never on data-only OAuth token rotations!)."""
+    coordinator: MaroDataUpdateCoordinator | None = getattr(entry, "runtime_data", None)
+    if coordinator is not None and dict(entry.options) == coordinator.last_options:
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool:
-    """Unload a MARO Model 1 config entry."""
+    """Unload a MARO Model 1 config entry (preserving Repair issues across reloads)."""
     coordinator: MaroDataUpdateCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is not None:
         coordinator.cancel_pending_tasks()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        _clear_all_entry_issues(hass, entry)
         coordinators: dict[str, MaroDataUpdateCoordinator] = hass.data.get(DOMAIN, {}).get(
             "coordinators", {}
         )
