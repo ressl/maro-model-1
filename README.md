@@ -96,7 +96,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 - [`dashboards/maro_model_1_local_dashboard.yaml`](dashboards/maro_model_1_local_dashboard.yaml) — **100 % Local Firmware 2.2+ Cockpit** (includes the 3-step Cascading Profile Browser)
 - [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 3-view Hybrid Home Assistant Sections Dashboard (Desktop & Tablet)
 - [`dashboards/maro_model_1_mobile.yaml`](dashboards/maro_model_1_mobile.yaml) — Compact Mobile / Wall-Tablet Dashboard
-- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — 4-view Combined Espresso Bar Dashboard pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws)
+- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — 4-view Combined Espresso Bar Dashboard pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws) *(Note: automatic MARO -> E64 WS Grind-by-Sync requires **Hybrid mode** on MARO because MARO's local Firmware 2.2 API does not expose shot weight `yield_g`; the E64 WS side itself runs 100 % locally).*
 
 ### Automation Blueprints ([`blueprints/automation/maro_model_1/`](blueprints/automation/maro_model_1/))
 - **`local_machine_alerts.yaml`** *(100 % local)* — Push notifications when preheated (`preheated`), water tank is empty (`water_empty`), or a fault (`panic`) occurs.
@@ -123,7 +123,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 ### New Installation (Local-First)
 1. On your MARO Model 1 (Firmware 2.2+), open **Settings → System → API Token** to view your IP address and API token.
 2. In Home Assistant, either click **Configure** on the automatically discovered **MARO Model 1** DHCP card, or go to **Settings → Devices & Services → Add Integration → MARO Model 1**.
-3. Choose **Local API — Firmware 2.2+ (Recommended)**, enter your IP/hostname and API token. TLS 1.3 certificate pinning is handled automatically.
+3. Choose **Local API — Firmware 2.2+ (Recommended)**, enter your IPv4 address (assigning a static DHCP lease in your router is recommended over `.local` mDNS for best long-term LAN stability) and API token. TLS 1.3 certificate pinning is handled automatically.
 4. *(Optional)* Toggle **"Also connect MARO Home Cloud"** to unlock 10 Hz shot curves, extraction analytics, maintenance counters, and Energy/Water dashboards in the same device.
 
 ### Reconfiguring & Upgrading Existing Entries

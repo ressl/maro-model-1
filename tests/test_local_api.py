@@ -150,3 +150,91 @@ async def test_local_api_error_status_mapping() -> None:
             # Real cert verification error -> MaroLocalCertificateError
             with pytest.raises(MaroLocalCertificateError):
                 await client.async_get_status()
+
+
+@pytest.mark.asyncio
+async def test_local_api_sends_connection_close_and_retries_get_only() -> None:
+    """Verify Connection: close header and single retry for GET (never POST) on transport reset."""
+    from unittest.mock import AsyncMock, patch
+
+    async with aiohttp.ClientSession() as session:
+        client = MaroLocalApiClient(
+            session, "192.168.1.90", "tok-123", verify_ssl=True
+        )
+        with aioresponses() as mocked:
+            mocked.get(
+                "https://192.168.1.90/api/status",
+                exception=aiohttp.ServerDisconnectedError("server closed"),
+            )
+            mocked.get(
+                "https://192.168.1.90/api/status",
+                payload={"status": "idle"},
+            )
+            with patch(
+                "custom_components.maro_model_1.local_api.asyncio.sleep",
+                new=AsyncMock(),
+            ):
+                status = await client.async_get_status()
+            assert status == "idle"
+            # Verify Connection: close header on the recorded request
+            calls = list(mocked.requests.values())[0]
+            assert len(calls) == 2
+            assert calls[0].kwargs["headers"]["Connection"] == "close"
+
+        # POST actions must NEVER be retried on ServerDisconnectedError
+        with aioresponses() as mocked:
+            mocked.post(
+                "https://192.168.1.90/api/action",
+                exception=aiohttp.ServerDisconnectedError("closed after send"),
+            )
+            mocked.post(
+                "https://192.168.1.90/api/action",
+                payload={"status": "preheating"},
+            )
+            with pytest.raises(MaroLocalConnectionError):
+                await client.async_preheat()
+            calls = list(mocked.requests.values())[0]
+            assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_dhcp_matches_dot_local_hostname_and_links_mac(hass) -> None:
+    """Verify DHCP discovery matches existing mm1-*.local entries and links their MAC."""
+    from unittest.mock import patch
+
+    from homeassistant import config_entries
+    from homeassistant.data_entry_flow import FlowResultType
+    from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.maro_model_1.const import (
+        CONF_LOCAL_API_TOKEN,
+        CONF_LOCAL_HOST,
+        CONF_LOCAL_MAC,
+        DOMAIN,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="manual-local-entry",
+        data={
+            CONF_LOCAL_HOST: "mm1-abc123.local",
+            CONF_LOCAL_API_TOKEN: "tok-123",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        res = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.1.77",
+                hostname="mm1-abc123",
+                macaddress="aabbccddeeff",
+            ),
+        )
+    assert res["type"] is FlowResultType.ABORT
+    assert res["reason"] == "already_configured"
+    assert entry.data[CONF_LOCAL_MAC] == "aa:bb:cc:dd:ee:ff"
+    mock_reload.assert_called_once_with(entry.entry_id)

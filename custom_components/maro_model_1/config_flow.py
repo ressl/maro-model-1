@@ -213,11 +213,15 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 return self.async_abort(reason="already_configured")
 
-        # 2. Match existing manual/hybrid entries by IP or hostname and link their MAC
-        candidate_hosts = {h.lower() for h in (ip, hostname) if h}
+        # 2. Match existing manual/hybrid entries by IP or hostname (with or without .local) and link their MAC
+        def _normalize_match_host(raw: str) -> str:
+            h = _host_without_port(raw).rstrip(".")
+            return h[:-6] if h.endswith(".local") else h
+
+        candidate_hosts = {_normalize_match_host(h) for h in (ip, hostname) if h}
         for existing in self._async_current_entries():
             configured = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
-            if configured and _host_without_port(configured) in candidate_hosts:
+            if configured and _normalize_match_host(configured) in candidate_hosts:
                 if not existing.data.get(CONF_LOCAL_MAC):
                     self.hass.config_entries.async_update_entry(
                         existing,

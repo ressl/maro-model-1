@@ -9,6 +9,7 @@ Implements the machine's OpenAPI 3.1.0 REST API v1 served on port 443 (TLS 1.3):
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import logging
 import re
@@ -199,7 +200,10 @@ class MaroLocalApiClient:
         self._verify_ssl = verify_ssl or ssl_context is not None
         self._ssl_context = ssl_context
         self._server_hostname = server_hostname
-        self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        self._timeout = aiohttp.ClientTimeout(
+            total=timeout_seconds,
+            connect=min(5.0, timeout_seconds),
+        )
 
     @property
     def host(self) -> str:
@@ -240,6 +244,7 @@ class MaroLocalApiClient:
         headers = {
             "Authorization": f"Bearer {self._api_token}",
             "Accept": "application/json",
+            "Connection": "close",
             "User-Agent": f"HomeAssistant-MaroModel1/{INTEGRATION_VERSION}",
         }
         request_kwargs: dict[str, Any] = {
@@ -257,68 +262,86 @@ class MaroLocalApiClient:
             raise MaroLocalCertificateError(
                 "Refusing to send Bearer token over unverified TLS; pin the certificate first"
             )
-        try:
-            async with self._session.request(
-                method,
-                url,
-                **request_kwargs,
-            ) as resp:
-                if resp.status == 401:
-                    raise MaroLocalAuthError(
-                        "Local API rejected the Bearer token (HTTP 401)", status=401
-                    )
-                if resp.status == 400:
-                    body = (await resp.text()).strip()
-                    raise MaroLocalBadRequestError(
-                        f"Local API bad request (400) for {method} {path}"
-                        + (f": {body[:200]}" if body else ""),
-                        status=400,
-                    )
-                if resp.status == 404:
-                    body = (await resp.text()).strip()
-                    raise MaroLocalNotFoundError(
-                        f"Local API resource not found (404) for {method} {path}"
-                        + (f": {body[:200]}" if body else ""),
-                        status=404,
-                    )
-                if resp.status == 409:
-                    body = (await resp.text()).strip()
-                    raise MaroLocalBusyError(
-                        "MARO Model 1 is currently busy (HTTP 409)"
-                        + (f": {body[:200]}" if body else ""),
-                        status=409,
-                    )
-                if resp.status >= 400:
-                    body = (await resp.text()).strip()
-                    raise MaroLocalApiError(
-                        f"Local API error {resp.status} for {method} {path}"
-                        + (f": {body[:200]}" if body else ""),
-                        status=resp.status,
-                    )
+        max_attempts = 2 if method.upper() == "GET" else 1
+        for attempt in range(1, max_attempts + 1):
+            try:
+                async with self._session.request(
+                    method,
+                    url,
+                    **request_kwargs,
+                ) as resp:
+                    if resp.status == 401:
+                        raise MaroLocalAuthError(
+                            "Local API rejected the Bearer token (HTTP 401)", status=401
+                        )
+                    if resp.status == 400:
+                        body = (await resp.text()).strip()
+                        raise MaroLocalBadRequestError(
+                            f"Local API bad request (400) for {method} {path}"
+                            + (f": {body[:200]}" if body else ""),
+                            status=400,
+                        )
+                    if resp.status == 404:
+                        body = (await resp.text()).strip()
+                        raise MaroLocalNotFoundError(
+                            f"Local API resource not found (404) for {method} {path}"
+                            + (f": {body[:200]}" if body else ""),
+                            status=404,
+                        )
+                    if resp.status == 409:
+                        body = (await resp.text()).strip()
+                        raise MaroLocalBusyError(
+                            "MARO Model 1 is currently busy (HTTP 409)"
+                            + (f": {body[:200]}" if body else ""),
+                            status=409,
+                        )
+                    if resp.status >= 400:
+                        body = (await resp.text()).strip()
+                        raise MaroLocalApiError(
+                            f"Local API error {resp.status} for {method} {path}"
+                            + (f": {body[:200]}" if body else ""),
+                            status=resp.status,
+                        )
 
-                try:
-                    payload = await resp.json(content_type=None)
-                except Exception as err:  # noqa: BLE001
-                    raise MaroLocalApiError(
-                        f"Invalid JSON response from local API {method} {path}: {err}",
-                        status=resp.status,
-                    ) from err
+                    try:
+                        payload = await resp.json(content_type=None)
+                    except Exception as err:  # noqa: BLE001
+                        raise MaroLocalApiError(
+                            f"Invalid JSON response from local API {method} {path}: {err}",
+                            status=resp.status,
+                        ) from err
 
-                if not isinstance(payload, dict):
-                    raise MaroLocalApiError(
-                        f"Unexpected non-object JSON payload from {method} {path}",
-                        status=resp.status,
+                    if not isinstance(payload, dict):
+                        raise MaroLocalApiError(
+                            f"Unexpected non-object JSON payload from {method} {path}",
+                            status=resp.status,
+                        )
+                    return payload
+
+            except (aiohttp.ClientConnectorCertificateError, ssl.SSLCertVerificationError) as err:
+                raise MaroLocalCertificateError(
+                    f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: {err}"
+                ) from err
+            except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
+                if attempt < max_attempts:
+                    _LOGGER.debug(
+                        "Transient transport reset on %s %s (%s); retrying once",
+                        method,
+                        path,
+                        type(err).__name__,
                     )
-                return payload
-
-        except (aiohttp.ClientConnectorCertificateError, ssl.SSLCertVerificationError) as err:
-            raise MaroLocalCertificateError(
-                f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: {err}"
-            ) from err
-        except (aiohttp.ClientError, ssl.SSLError, TimeoutError) as err:
-            raise MaroLocalConnectionError(
-                f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
-            ) from err
+                    await asyncio.sleep(0.25)
+                    continue
+                raise MaroLocalConnectionError(
+                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
+                ) from err
+            except (aiohttp.ClientError, ssl.SSLError, TimeoutError) as err:
+                raise MaroLocalConnectionError(
+                    f"Cannot connect to MARO Model 1 at {self._base_url}{path}: {err}"
+                ) from err
+        raise MaroLocalConnectionError(
+            f"Cannot connect to MARO Model 1 at {self._base_url}{path}"
+        )
 
     async def async_get_status(self) -> str:
         """GET /api/status — Return current machine status string."""

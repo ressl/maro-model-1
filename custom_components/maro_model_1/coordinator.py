@@ -205,6 +205,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         self._idle_since_dt: datetime | None = None
         self._consecutive_failures: int = 0
         self._unreachable_since: float | None = None
+        self._last_error_type: str | None = None
         self._cert_reauth_started: bool = False
         self._tls_verified_once: bool = False
         self._lock = asyncio.Lock()
@@ -213,6 +214,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     def consecutive_failures(self) -> int:
         """Return consecutive transient/unreachable poll failures (for diagnostics)."""
         return self._consecutive_failures
+
+    @property
+    def last_error_type(self) -> str | None:
+        """Return exception class name of the last local connection/API failure (non-PII)."""
+        return self._last_error_type
 
     @property
     def adaptive_polling_enabled(self) -> bool:
@@ -497,6 +503,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             return self._handle_certificate_mismatch(prev, now_dt)
         except MaroLocalConnectionError as err:
             self._consecutive_failures += 1
+            cause = err.__cause__ or err
+            self._last_error_type = type(cause).__name__
             if self._unreachable_since is None:
                 self._unreachable_since = now_mono
 
@@ -542,11 +550,12 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             self._brew_started_mono = None
             self._brew_started_profile = None
             self._update_adaptive_interval("offline")
-            _LOGGER.info(
-                "MARO Model 1 (%s) unreachable after %d polls (%.0fs); marking offline",
+            _LOGGER.warning(
+                "MARO Model 1 (%s) unreachable after %d polls (%.0fs); marking offline (last error: %s)",
                 self.local_api.host,
                 self._consecutive_failures,
                 elapsed_unreachable,
+                err,
             )
             offline_data = MaroLocalData(
                 status="offline",
@@ -561,6 +570,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             return offline_data
         except MaroLocalApiError as err:
             self._consecutive_failures += 1
+            self._last_error_type = type(err).__name__
             if prev is not None and self._consecutive_failures <= LOCAL_TOLERATED_FAILURES:
                 _LOGGER.debug(
                     "Transient API error #%d polling MARO Model 1 (%s): %s",
@@ -577,6 +587,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
         self._consecutive_failures = 0
         self._unreachable_since = None
+        self._last_error_type = None
         if not self._tls_verified_once or self._cert_reauth_started:
             self._tls_verified_once = True
             self._cert_reauth_started = False
