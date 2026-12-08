@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.3.0";
+  const VERSION = "2.4.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -2367,13 +2367,20 @@
   }
 
   // ===========================================================================
-  // CARD 5: custom:maro-profile-generator-card — Offline 4-Stage Profile Generator
+  // CARD 5: custom:maro-profile-generator-card — Offline MARO Profile Studio
   // Rule engine adapted under MIT License from ElFerminador/maro-profile-generator
-  // (inspired by Stéphane Ribes' Decent Espresso Profile Generator).
+  // (inspired by Stéphane Ribes' Decent Espresso Profile Generator), enhanced with
+  // Stop-Weight accuracy, processing & archetype presets, MARO headroom-filling
+  // & puck-erosion physics, live HA last-shot Ist-vs.-Soll overlay, Dial-In Coach
+  // with grinder µm guidance, live stage fine-tuning, Expert/Extreme view, entry
+  // checklist, local bean favorites, and Discourse Forum Markdown export.
   // ===========================================================================
-  const PG_STORAGE_KEY = "maro_model_1_profile_generator_v1";
+  const PG_STORAGE_KEY = "maro_model_1_profile_generator_v2";
+  const PG_PRESETS_KEY = "maro_model_1_profile_presets_v1";
   const PG_DEFAULTS = {
+    archetype: "rules",
     roast: "city",
+    process: "unknown",
     quality: "outstanding",
     blend: "100a",
     highlight: "floral",
@@ -2386,16 +2393,33 @@
 
   const PG_I18N = {
     de: {
-      kicker: "MARO MODEL 1 · EXTREME MODE",
+      kicker: "MARO MODEL 1 · PROFILE STUDIO",
       title: "Profil-Generator",
-      subtitle: "Regelbasiertes 4-Stage-Profil zum direkten Eingeben im Expert/Extreme Mode",
-      sec_beans: "01 Bohnen & Setup",
+      subtitle: "Regelbasierte 4-Stage-Profile mit MARO-Physik, Ist-vs.-Soll-Vergleich & Feintuning",
+      sec_beans: "01 Bohnen & Stil",
       sec_shot: "02 Shot & Frische",
+      archetype: "Profil-Stil",
+      archetype_opts: [
+        ["rules", "Regel-Engine", "Auto"],
+        ["blooming", "Blooming", "Hell"],
+        ["turbo", "Turbo", "6 bar"],
+        ["lever", "Lever", "Decline"],
+        ["slayer", "Slayer", "Slow PI"],
+      ],
       roast: "Röstgrad",
       roast_opts: [
         ["light", "Hell", "Cinnamon"],
         ["city", "Mittel", "City"],
         ["fullcity", "Dunkel", "Full City+"],
+        ["unknown", "Unbekannt", ""],
+      ],
+      process: "Aufbereitung",
+      process_opts: [
+        ["washed", "Washed", ""],
+        ["natural", "Natural", ""],
+        ["honey", "Honey", ""],
+        ["anaerobic", "Anaerobic", "Exp."],
+        ["decaf", "Decaf", ""],
         ["unknown", "Unbekannt", ""],
       ],
       quality: "Röstqualität",
@@ -2455,32 +2479,71 @@
       kpi_weight: "Stop-Gewicht",
       kpi_temp: "Temperatur",
       kpi_time: "Shot-Zeit",
-      chart_title: "Druck & Fluss (Vorschau)",
-      leg_pressure: "Druck (bar)",
-      leg_flow: "Fluss (ml/s)",
+      kpi_first_drip: "1. Tropfen",
+      chart_title: "Druck & Fluss (MARO-Simulation)",
+      leg_pressure: "Soll Druck (bar)",
+      leg_flow: "Soll Fluss (ml/s)",
       leg_weight: "Waage (g)",
+      leg_actual_p: "Ist Druck",
+      leg_actual_f: "Ist Fluss",
+      overlay_btn: "Letzter Shot (Ist)",
       stages_title: "Profile Sequence",
-      stages_hint: "Zum Eingeben im Extreme Mode",
+      mode_extreme: "Extreme (4 Stages)",
+      mode_expert: "Expert (Kompakt)",
+      finetune_btn: "Feintuning",
+      finetune_reset: "Feintuning löschen",
+      checklist_hint: "Nummer anklicken zum Abhaken am Display",
+      expert_hint: "Kompakte Werte für den MARO Expert Mode",
+      expert_pi: "Pre-Infusion",
+      expert_pressure: "Brühdruck (Peak)",
+      expert_temp: "Brühtemperatur",
+      expert_target: "Zielgewicht & Zeit",
+      expert_pi_short: "Kurz",
+      expert_pi_med: "Mittel",
+      expert_pi_long: "Lang",
       why_title: "Warum dieses Profil?",
       grind_title: "Mahlgrad-Hinweis",
-      copy_profile: "Profil kopieren",
+      coach_title: "Dial-In-Coach (Letzter Shot)",
+      coach_adapt: "Auf letzten Shot anpassen",
+      coach_grinder_label: "Mühle",
+      coach_grind_finer: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm feiner testen (Richtung ${next} µm).`,
+      coach_grind_ok_finer: (um, next) => `Mahlgrad aktuell ${um} µm: minimal feiner testen (ca. 3–5 µm Richtung ${next} µm).`,
+      coach_grind_coarser: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm gröber testen (Richtung ${next} µm).`,
+      coach_grind_ok_coarser: (um, next) => `Mahlgrad aktuell ${um} µm: minimal gröber testen (ca. 3–5 µm Richtung ${next} µm).`,
+      coach_grind_perfect: (um) => `Mahlgrad aktuell ${um} µm sitzt bereits im Sweetspot.`,
+      coach_adapted_toast: "Profil-Parameter an letzten Shot angepasst!",
+      copy_profile: "Text",
+      copy_forum: "Forum-MD",
       copied: "Kopiert!",
+      save_fav: "Speichern",
+      save_placeholder: "Rezeptname (z. B. MARO MIX MIX Lever)",
+      save_confirm: "Sichern",
+      save_cancel: "Abbrechen",
+      favs_label: "Gespeicherte Rezepte",
       reset: "Reset",
-      sync_ha_dose: "aus HA übernehmen",
-      synced_ha_dose: "HA-Dosis aktiv",
+      sync_ha_dose: "aus HA",
+      synced_ha_dose: "HA-Dosis",
       active_bean: "Aktiv",
+      hover_hint: "Maus/Finger über Kurve für Details",
+      ft_target: "Ziel",
+      ft_trans: "Rampe",
+      ft_limit: "Limit",
+      ft_stop: "Stop",
       stage_names: {
         pi: "Pre-Infusion",
+        bloom: "Bloom / Soak",
         sat: "Sättigung",
         main: "Haupt-Extraktion",
         dec: "Decline",
       },
       stage_notes: {
-        pi: "Sanftes Befeuchten, Druck baut sich passiv auf",
-        sat: "Druck aufbauen, Puck gleichmäßig sättigen",
-        main_flow: "Hauptextraktion mit konstantem Fluss",
-        main_pressure: "Hauptextraktion am Peak-Druck",
-        dec: "Sanftes Ausklingen (Lever-Style), reduziert Tail-End-Bitterkeit",
+        pi: "Sanftes Befeuchten & Headroom Filling, Druck baut sich passiv auf",
+        bloom: "Drucklose Quellphase zum gleichmäßigen Lösen heller Röstungen",
+        sat: "Druck aufbauen und Puck gleichmäßig sättigen",
+        main_flow: "Hauptextraktion mit konstantem Fluss bis kurz vor Zielgewicht",
+        main_pressure: "Hauptextraktion am Peak-Druck bis kurz vor Zielgewicht",
+        main_turbo: "Schnelle 6-bar-Turbo-Extraktion mit hohem Fluss und minimalem Channeling",
+        dec: "Sanftes Lever-Ausklingen exakt bis zum Stop-Gewicht gegen Bitterkeit",
       },
       stop_labels: {
         time: "Stop-Zeit",
@@ -2491,18 +2554,27 @@
       sentence_first: (target, trans, limit) => `${target} in ${trans} mit einem Limit von ${limit}`,
       sentence_next: (target, trans, limit) => `Verlauf von letztem Wert zu ${target} in ${trans} mit einem Limit von ${limit}`,
       notes: {
+        arch_blooming: "Blooming-Archetyp: schnelle Benetzung, drucklose Soak-Phase und Flow-Extraktion für maximale Süße & Klarheit.",
+        arch_turbo: "Turbo-Shot-Archetyp (6 bar): geringer Druck und hoher Fluss reduzieren Channeling und steigern die Extraktion.",
+        arch_lever: "Lever / Londonium-Archetyp: sanfte Vorbrühung, voller Peak und klassisch abfallender Druckverlauf.",
+        arch_slayer: "Slayer-Style-Archetyp: besonders langsame Nadelventil-Pre-Infusion (1,2 ml/s) vor vollem Extraktionsdruck.",
         roast_light: "Helle Röstung: +2,0 °C, längere Pre-Infusion und sanfterer Peak, um dichte Bohnen gleichmäßig zu extrahieren.",
         roast_dark: "Dunkle Röstung: -2,0 °C und sanfterer Peak-Druck, um Bitternoten zu vermeiden.",
+        proc_washed: "Washed-Aufbereitung: +0,5 °C für klare Säurestruktur und saubere Extraktion.",
+        proc_natural: "Natural-Aufbereitung: -0,5 °C und -0,3 bar gegen überextrahierte Fermentnoten.",
+        proc_honey: "Honey-Aufbereitung: -0,3 °C für ausgewogene Süße ohne Adstringenz.",
+        proc_anaerobic: "Anaerobic / Experimental: -1,5 °C, -0,8 bar und kürzere Pre-Infusion, da die Bohne sehr porös und schnell löslich ist.",
+        proc_decaf: "Decaf: -1,5 °C und -1,0 bar für fragilen, porösen Puck gegen Channeling.",
         qual_under: "Unterentwickelte Röstung: +1,0 °C, um scharfe Säure zu mildern.",
         qual_smoky: "Rauchige / überröstete Bohne: -1,5 °C und geringerer Druck gegen Bitterkeit.",
         robusta_high: (pct) => `Hoher Robusta-Anteil (${pct} %): tiefere Temperatur, sanfterer Peak und kürzere Pre-Infusion, damit die Crema nicht ins Bittere kippt.`,
         robusta_low: (pct) => `Robusta-Anteil (${pct} %): leicht kühler und sanfter extrahieren (mehr Zellulose, weniger Öl).`,
-        hl_body: "Body hervorheben: Pressure-Profil mit höherem Peak-Druck.",
+        hl_body: "Body hervorheben: Pressure-Profil mit höherem Peak-Druck und exaktem Stop-Gewicht.",
         hl_sweet: "Süße & Säure hervorheben: Flow-Profil mit moderatem Druck.",
         hl_floral: "Florale / fruchtige Noten hervorheben: tieferer Druck, niedrigerer Fluss und längere Pre-Infusion.",
-        hl_choco: "Schokolade & Nüsse hervorheben: leicht höherer Druck und etwas mehr Fluss.",
+        hl_choco: "Schokolade & Nüsse hervorheben: leicht höherer Druck und volleres Mundgefühl.",
         avoid_sour: "Säure vermeiden: +0,5 °C und längere Pre-Infusion für höhere Extraktion.",
-        avoid_bitter: "Bitterkeit vermeiden: -0,5 °C, tieferer Peak und sanfter Decline am Ende.",
+        avoid_bitter: "Bitterkeit vermeiden: -0,5 °C, tieferer Peak und sanfter Decline bis zum Stop-Gewicht.",
         puck_bad: "Schwächerer Puck Prep: sanfterer Druck und Fluss zur Reduktion von Channeling.",
         puck_excellent: "Exzellenter Puck Prep: Profil kann sauber am Ziel-Optimum gefahren werden.",
         fresh_fresh: "Sehr frische Bohnen (< 4 Tage): längere Pre-Infusion zum CO₂-Entgasen und sanfterer Peak gegen Channeling.",
@@ -2514,21 +2586,41 @@
         fresh: "Frische Bohnen: etwas gröber mahlen als sonst, da viel CO₂ zusätzlichen Widerstand erzeugt.",
         tired: "Müde Bohnen: leicht feiner mahlen, um die Extraktion auszugleichen.",
         old: "Alte Bohnen: deutlich feiner mahlen, da wenig CO₂ vorhanden ist und der Puck mehr Widerstand braucht.",
+        turbo: "Turbo Shot (6 bar): deutlich gröber mahlen (Zielzeit 15–22 s, hoher Flow ohne Channeling).",
+        anaerobic: "Anaerobic-Bohnen: tendenziell etwas gröber starten, da poröse Bohnen sehr schnell extrahieren.",
+        decaf: "Decaf-Bohnen: feiner mahlen als normale Bohnen, da entkoffeinierte Bohnen weniger Widerstand bieten.",
       },
       credit_prefix: "100 % lokal · Regelwerk adaptiert aus",
       credit_inspired: "inspiriert von Stéphane Ribes",
     },
     en: {
-      kicker: "MARO MODEL 1 · EXTREME MODE",
+      kicker: "MARO MODEL 1 · PROFILE STUDIO",
       title: "Profile Generator",
-      subtitle: "Rule-based 4-stage profile ready to enter in MARO Expert/Extreme Mode",
-      sec_beans: "01 Beans & Setup",
+      subtitle: "Rule-based 4-stage profiles with MARO physics, live last-shot overlay & fine-tuning",
+      sec_beans: "01 Beans & Style",
       sec_shot: "02 Shot & Freshness",
+      archetype: "Profile Style",
+      archetype_opts: [
+        ["rules", "Rule Engine", "Auto"],
+        ["blooming", "Blooming", "Light"],
+        ["turbo", "Turbo", "6 bar"],
+        ["lever", "Lever", "Decline"],
+        ["slayer", "Slayer", "Slow PI"],
+      ],
       roast: "Roast Level",
       roast_opts: [
         ["light", "Light", "Cinnamon"],
         ["city", "Medium", "City"],
         ["fullcity", "Dark", "Full City+"],
+        ["unknown", "Unknown", ""],
+      ],
+      process: "Process",
+      process_opts: [
+        ["washed", "Washed", ""],
+        ["natural", "Natural", ""],
+        ["honey", "Honey", ""],
+        ["anaerobic", "Anaerobic", "Exp."],
+        ["decaf", "Decaf", ""],
         ["unknown", "Unknown", ""],
       ],
       quality: "Roast Quality",
@@ -2588,32 +2680,71 @@
       kpi_weight: "Stop Weight",
       kpi_temp: "Temperature",
       kpi_time: "Shot Time",
-      chart_title: "Pressure & Flow (Preview)",
-      leg_pressure: "Pressure (bar)",
-      leg_flow: "Flow (ml/s)",
+      kpi_first_drip: "First Drip",
+      chart_title: "Pressure & Flow (MARO Simulation)",
+      leg_pressure: "Target Pressure (bar)",
+      leg_flow: "Target Flow (ml/s)",
       leg_weight: "Scale (g)",
+      leg_actual_p: "Actual Pressure",
+      leg_actual_f: "Actual Flow",
+      overlay_btn: "Overlay Last Shot",
       stages_title: "Profile Sequence",
-      stages_hint: "Enter directly in Extreme Mode",
+      mode_extreme: "Extreme (4 Stages)",
+      mode_expert: "Expert (Compact)",
+      finetune_btn: "Fine-Tune",
+      finetune_reset: "Clear Tweaks",
+      checklist_hint: "Tap step numbers to check off while entering on machine",
+      expert_hint: "Compact settings for MARO Expert Mode",
+      expert_pi: "Pre-Infusion",
+      expert_pressure: "Brew Pressure (Peak)",
+      expert_temp: "Brew Temperature",
+      expert_target: "Target Weight & Time",
+      expert_pi_short: "Short",
+      expert_pi_med: "Medium",
+      expert_pi_long: "Long",
       why_title: "Why this profile?",
       grind_title: "Grind Hint",
-      copy_profile: "Copy Profile",
+      coach_title: "Dial-In Coach (Last Shot)",
+      coach_adapt: "Adapt to Last Shot",
+      coach_grinder_label: "Grinder",
+      coach_grind_finer: (um, next) => `Current grind ${um} µm: try ~8–12 µm finer (toward ${next} µm).`,
+      coach_grind_ok_finer: (um, next) => `Current grind ${um} µm: try ~3–5 µm finer (toward ${next} µm).`,
+      coach_grind_coarser: (um, next) => `Current grind ${um} µm: try ~8–12 µm coarser (toward ${next} µm).`,
+      coach_grind_ok_coarser: (um, next) => `Current grind ${um} µm: try ~3–5 µm coarser (toward ${next} µm).`,
+      coach_grind_perfect: (um) => `Current grind ${um} µm is already in the sweet spot.`,
+      coach_adapted_toast: "Profile adapted to your last shot!",
+      copy_profile: "Text",
+      copy_forum: "Forum MD",
       copied: "Copied!",
+      save_fav: "Save",
+      save_placeholder: "Recipe name (e.g. Ethiopia Blooming)",
+      save_confirm: "Save",
+      save_cancel: "Cancel",
+      favs_label: "Saved Recipes",
       reset: "Reset",
       sync_ha_dose: "from HA",
-      synced_ha_dose: "HA dose synced",
+      synced_ha_dose: "HA dose",
       active_bean: "Active",
+      hover_hint: "Hover/drag over curve for exact values",
+      ft_target: "Target",
+      ft_trans: "Ramp",
+      ft_limit: "Limit",
+      ft_stop: "Stop",
       stage_names: {
         pi: "Pre-Infusion",
+        bloom: "Bloom / Soak",
         sat: "Saturation",
         main: "Main Extraction",
         dec: "Decline",
       },
       stage_notes: {
-        pi: "Gentle wetting while puck pressure builds passively",
+        pi: "Gentle wetting & headroom fill while puck pressure builds passively",
+        bloom: "Zero-flow soak phase for even saturation on light roasts",
         sat: "Build pressure and saturate the puck evenly",
-        main_flow: "Main extraction with steady flow control",
-        main_pressure: "Main extraction at peak target pressure",
-        dec: "Gentle lever-style decline to reduce tail-end bitterness",
+        main_flow: "Main extraction with steady flow control up to finish tail",
+        main_pressure: "Main extraction at peak target pressure up to finish tail",
+        main_turbo: "Fast 6-bar turbo extraction with high flow and low channeling risk",
+        dec: "Gentle lever-style decline straight to exact Stop Weight",
       },
       stop_labels: {
         time: "Stop Time",
@@ -2624,18 +2755,27 @@
       sentence_first: (target, trans, limit) => `${target} in ${trans} with a limit of ${limit}`,
       sentence_next: (target, trans, limit) => `Transition from last value to ${target} in ${trans} with a limit of ${limit}`,
       notes: {
+        arch_blooming: "Blooming archetype: fast fill, zero-flow soak, and gentle flow extraction for high clarity & sweetness.",
+        arch_turbo: "Turbo Shot archetype (6 bar): lower pressure and higher flow reduce channeling and boost extraction yield.",
+        arch_lever: "Lever / Londonium archetype: soft low-pressure pre-infusion, full peak, and classic declining finish.",
+        arch_slayer: "Slayer-Style archetype: ultra-slow needle-valve pre-infusion (1.2 ml/s) before ramping to full brew pressure.",
         roast_light: "Light roast: +2.0 °C, longer pre-infusion, and softer peak to penetrate dense beans.",
         roast_dark: "Dark roast: -2.0 °C and gentler peak pressure to prevent bitter notes.",
+        proc_washed: "Washed process: +0.5 °C for clean clarity and balanced acidity.",
+        proc_natural: "Natural process: -0.5 °C and -0.3 bar to avoid harsh over-extracted ferment notes.",
+        proc_honey: "Honey process: -0.3 °C for syrupy sweetness without astringency.",
+        proc_anaerobic: "Anaerobic / Experimental: -1.5 °C, -0.8 bar, and shorter pre-infusion for porous, fast-extracting beans.",
+        proc_decaf: "Decaf: -1.5 °C and -1.0 bar to protect the fragile, porous puck against channeling.",
         qual_under: "Underdeveloped roast: +1.0 °C to tame sharp acidity.",
         qual_smoky: "Smoky / over-roasted beans: -1.5 °C and lower pressure to reduce bitterness.",
         robusta_high: (pct) => `High Robusta share (${pct}%): lower temp, softer peak, and shorter pre-infusion to keep crema smooth.`,
         robusta_low: (pct) => `Robusta share (${pct}%): slightly cooler and gentler extraction (more cellulose, less oil).`,
-        hl_body: "Highlight body: pressure-driven profile with higher peak pressure.",
+        hl_body: "Highlight body: pressure-driven profile with higher peak pressure and exact stop weight.",
         hl_sweet: "Highlight sweetness & acidity: flow-driven profile at moderate pressure.",
         hl_floral: "Highlight floral / fruity notes: lower pressure, lower flow, and extended pre-infusion.",
-        hl_choco: "Highlight chocolate & nuts: slightly higher pressure and flow.",
+        hl_choco: "Highlight chocolate & nuts: slightly higher pressure and richer mouthfeel.",
         avoid_sour: "Avoid sourness: +0.5 °C and longer pre-infusion to increase extraction.",
-        avoid_bitter: "Avoid bitterness: -0.5 °C, lower peak, and smooth declining finish.",
+        avoid_bitter: "Avoid bitterness: -0.5 °C, lower peak, and smooth declining finish to exact Stop Weight.",
         puck_bad: "Weaker puck prep: gentler pressure and flow to reduce channeling risk.",
         puck_excellent: "Excellent puck prep: profile can safely target peak extraction.",
         fresh_fresh: "Very fresh beans (< 4 days): longer pre-infusion to degas CO₂ and gentler peak against channeling.",
@@ -2647,6 +2787,9 @@
         fresh: "Fresh beans: grind slightly coarser than usual, as excess CO₂ adds puck resistance.",
         tired: "Tired beans: grind slightly finer to compensate for lower resistance.",
         old: "Old beans: grind noticeably finer, as low CO₂ requires finer particles for proper resistance.",
+        turbo: "Turbo Shot (6 bar): grind noticeably coarser (target 15–22 s fast flow with minimal channeling).",
+        anaerobic: "Anaerobic beans: start slightly coarser, as porous beans extract very fast.",
+        decaf: "Decaf beans: grind finer than regular beans to build sufficient puck resistance.",
       },
       credit_prefix: "100% local · Rules adapted from",
       credit_inspired: "inspired by Stéphane Ribes",
@@ -2661,16 +2804,25 @@
     return Math.round(x * 100) / 100;
   }
 
-  function buildGeneratedProfile(rawState, lang = "en") {
+  function buildGeneratedProfile(rawState, lang = "en", tweaks = null) {
     const L = PG_I18N[lang] || PG_I18N.en;
     const s = { ...PG_DEFAULTS, ...(rawState || {}) };
-    const dose = Math.max(7, Math.min(28, Number(s.dose) || 18));
+    const dose = pgRound1(Math.max(7, Math.min(28, Number(s.dose) || 18)));
+    const archetype = s.archetype || "rules";
 
     let temp = 92.5;
     let peakPressure = 8.5;
     let mainFlow = 2.5;
     let preInfTime = 10;
     const notes = [];
+    const grindHints = [];
+
+    if (archetype === "blooming") notes.push(L.notes.arch_blooming);
+    else if (archetype === "turbo") {
+      notes.push(L.notes.arch_turbo);
+      grindHints.push(L.grind.turbo);
+    } else if (archetype === "lever") notes.push(L.notes.arch_lever);
+    else if (archetype === "slayer") notes.push(L.notes.arch_slayer);
 
     // Roast level
     if (s.roast === "light") {
@@ -2682,6 +2834,31 @@
       temp -= 2.0;
       peakPressure -= 0.5;
       notes.push(L.notes.roast_dark);
+    }
+
+    // Processing method
+    if (s.process === "washed") {
+      temp += 0.5;
+      notes.push(L.notes.proc_washed);
+    } else if (s.process === "natural") {
+      temp -= 0.5;
+      peakPressure -= 0.3;
+      notes.push(L.notes.proc_natural);
+    } else if (s.process === "honey") {
+      temp -= 0.3;
+      notes.push(L.notes.proc_honey);
+    } else if (s.process === "anaerobic") {
+      temp -= 1.5;
+      peakPressure -= 0.8;
+      preInfTime -= 2;
+      notes.push(L.notes.proc_anaerobic);
+      grindHints.push(L.grind.anaerobic);
+    } else if (s.process === "decaf") {
+      temp -= 1.5;
+      peakPressure -= 1.0;
+      preInfTime -= 1;
+      notes.push(L.notes.proc_decaf);
+      grindHints.push(L.grind.decaf);
     }
 
     // Roast quality
@@ -2754,22 +2931,21 @@
     }
 
     // Bean freshness
-    let grindHint = "";
     if (s.freshness === "fresh") {
       preInfTime += 3;
       peakPressure -= 0.3;
-      grindHint = L.grind.fresh;
+      grindHints.push(L.grind.fresh);
       notes.push(L.notes.fresh_fresh);
     } else if (s.freshness === "tired") {
       temp += 0.5;
       preInfTime -= 1;
-      grindHint = L.grind.tired;
+      grindHints.push(L.grind.tired);
       notes.push(L.notes.fresh_tired);
     } else if (s.freshness === "old") {
       temp += 1.0;
       peakPressure -= 0.4;
       preInfTime -= 2;
-      grindHint = L.grind.old;
+      grindHints.push(L.grind.old);
       notes.push(L.notes.fresh_old);
     }
 
@@ -2784,94 +2960,304 @@
     preInfTime = pgRound1(Math.max(5.0, preInfTime));
     const stopWeight = pgRound1(dose * ratio);
 
-    const stages = [];
+    // Tail weight for Stage 4 Decline so Stage 3 + Stage 4 ALWAYS finish cleanly on stopWeight!
+    const tailWeight = pgRound1(Math.max(3.5, Math.min(12.0, stopWeight * 0.18)));
+    const mainStopWeight = pgRound1(Math.max(2.0, stopWeight - tailWeight));
 
-    // Stage 1: Pre-Infusion
-    stages.push({
-      name: L.stage_names.pi,
-      mode: "flow",
-      target: { value: 2.5, unit: "ml/s" },
-      transitionTime: 5,
-      limit: { value: 3.5, unit: "bar" },
-      stop: { type: "time", value: preInfTime, unit: "s" },
-      notes: L.stage_notes.pi,
-    });
-
-    // Stage 2: Saturation
-    const satPressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
-    stages.push({
-      name: L.stage_names.sat,
-      mode: "pressure",
-      target: { value: satPressure, unit: "bar" },
-      transitionTime: 1.5,
-      limit: { value: 5.0, unit: "ml/s" },
-      stop: { type: "time", value: 8, unit: "s" },
-      notes: L.stage_notes.sat,
-    });
-
-    // Stage 3: Main Extraction
-    const peakStopType = s.highlight === "body" || s.highlight === "choco" || modeBias === "pressure" ? "time" : "weight";
-    const peakStopValue = peakStopType === "weight" ? Math.max(2, pgRound1(stopWeight - 4)) : 7;
-
-    if (modeBias === "flow") {
-      stages.push({
-        name: L.stage_names.main,
-        mode: "flow",
-        target: { value: mainFlow, unit: "ml/s" },
-        transitionTime: 1.5,
-        limit: { value: peakPressure, unit: "bar" },
-        stop: { type: peakStopType, value: peakStopValue, unit: peakStopType === "weight" ? "g" : "s" },
-        notes: L.stage_notes.main_flow,
-      });
+    let stages = [];
+    if (archetype === "blooming") {
+      const bloomSec = pgRound1(Math.max(8, Math.min(18, preInfTime + 2)));
+      const bloomPeak = pgRound1(Math.min(peakPressure, 7.8));
+      const bloomFlow = pgRound1(Math.max(1.6, Math.min(2.3, mainFlow)));
+      stages = [
+        {
+          name: L.stage_names.pi,
+          mode: "flow",
+          target: { value: 3.5, unit: "ml/s" },
+          transitionTime: 2.0,
+          limit: { value: 3.0, unit: "bar" },
+          stop: { type: "time", value: 4.5, unit: "s" },
+          notes: L.stage_notes.pi,
+        },
+        {
+          name: L.stage_names.bloom,
+          mode: "flow",
+          target: { value: 0.1, unit: "ml/s" },
+          transitionTime: 1.0,
+          limit: { value: 2.5, unit: "bar" },
+          stop: { type: "time", value: bloomSec, unit: "s" },
+          notes: L.stage_notes.bloom,
+        },
+        {
+          name: L.stage_names.main,
+          mode: "flow",
+          target: { value: bloomFlow, unit: "ml/s" },
+          transitionTime: 2.0,
+          limit: { value: bloomPeak, unit: "bar" },
+          stop: { type: "weight", value: mainStopWeight, unit: "g" },
+          notes: L.stage_notes.main_flow,
+        },
+        {
+          name: L.stage_names.dec,
+          mode: "pressure",
+          target: { value: 4.5, unit: "bar" },
+          transitionTime: 2.0,
+          limit: { value: 4.0, unit: "ml/s" },
+          stop: { type: "weight", value: stopWeight, unit: "g" },
+          notes: L.stage_notes.dec,
+        },
+      ];
+    } else if (archetype === "turbo") {
+      const turboPeak = pgRound1(Math.max(5.5, Math.min(6.5, peakPressure - 1.8)));
+      stages = [
+        {
+          name: L.stage_names.pi,
+          mode: "flow",
+          target: { value: 4.0, unit: "ml/s" },
+          transitionTime: 1.5,
+          limit: { value: 3.0, unit: "bar" },
+          stop: { type: "time", value: 4.0, unit: "s" },
+          notes: L.stage_notes.pi,
+        },
+        {
+          name: L.stage_names.sat,
+          mode: "pressure",
+          target: { value: turboPeak, unit: "bar" },
+          transitionTime: 1.5,
+          limit: { value: 5.0, unit: "ml/s" },
+          stop: { type: "time", value: 4.0, unit: "s" },
+          notes: L.stage_notes.sat,
+        },
+        {
+          name: L.stage_names.main,
+          mode: "pressure",
+          target: { value: turboPeak, unit: "bar" },
+          transitionTime: 1.0,
+          limit: { value: 4.8, unit: "ml/s" },
+          stop: { type: "weight", value: mainStopWeight, unit: "g" },
+          notes: L.stage_notes.main_turbo,
+        },
+        {
+          name: L.stage_names.dec,
+          mode: "pressure",
+          target: { value: 4.5, unit: "bar" },
+          transitionTime: 1.5,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "weight", value: stopWeight, unit: "g" },
+          notes: L.stage_notes.dec,
+        },
+      ];
+    } else if (archetype === "lever") {
+      const leverPeak = pgRound1(Math.max(7.5, Math.min(9.5, peakPressure + 0.5)));
+      const leverMid = pgRound1(Math.max(5.5, leverPeak - 2.2));
+      const leverEnd = pgRound1(Math.max(3.8, leverPeak - 4.2));
+      stages = [
+        {
+          name: L.stage_names.pi,
+          mode: "pressure",
+          target: { value: 3.0, unit: "bar" },
+          transitionTime: 3.0,
+          limit: { value: 3.5, unit: "ml/s" },
+          stop: { type: "time", value: preInfTime, unit: "s" },
+          notes: L.stage_notes.pi,
+        },
+        {
+          name: L.stage_names.sat,
+          mode: "pressure",
+          target: { value: leverPeak, unit: "bar" },
+          transitionTime: 2.0,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "time", value: 6.0, unit: "s" },
+          notes: L.stage_notes.sat,
+        },
+        {
+          name: L.stage_names.main,
+          mode: "pressure",
+          target: { value: leverMid, unit: "bar" },
+          transitionTime: 8.0,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "weight", value: mainStopWeight, unit: "g" },
+          notes: L.stage_notes.main_pressure,
+        },
+        {
+          name: L.stage_names.dec,
+          mode: "pressure",
+          target: { value: leverEnd, unit: "bar" },
+          transitionTime: 4.0,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "weight", value: stopWeight, unit: "g" },
+          notes: L.stage_notes.dec,
+        },
+      ];
+    } else if (archetype === "slayer") {
+      const slayerPeak = pgRound1(Math.max(7.5, Math.min(9.2, peakPressure + 0.3)));
+      const slayerPi = pgRound1(Math.max(10.0, preInfTime + 3));
+      stages = [
+        {
+          name: L.stage_names.pi,
+          mode: "flow",
+          target: { value: 1.2, unit: "ml/s" },
+          transitionTime: 3.0,
+          limit: { value: 2.5, unit: "bar" },
+          stop: { type: "time", value: slayerPi, unit: "s" },
+          notes: L.stage_notes.pi,
+        },
+        {
+          name: L.stage_names.sat,
+          mode: "pressure",
+          target: { value: slayerPeak, unit: "bar" },
+          transitionTime: 2.5,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "time", value: 6.0, unit: "s" },
+          notes: L.stage_notes.sat,
+        },
+        {
+          name: L.stage_names.main,
+          mode: "pressure",
+          target: { value: slayerPeak, unit: "bar" },
+          transitionTime: 1.0,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "weight", value: mainStopWeight, unit: "g" },
+          notes: L.stage_notes.main_pressure,
+        },
+        {
+          name: L.stage_names.dec,
+          mode: "pressure",
+          target: { value: 5.0, unit: "bar" },
+          transitionTime: 2.5,
+          limit: { value: 4.5, unit: "ml/s" },
+          stop: { type: "weight", value: stopWeight, unit: "g" },
+          notes: L.stage_notes.dec,
+        },
+      ];
     } else {
-      stages.push({
-        name: L.stage_names.main,
-        mode: "pressure",
-        target: { value: peakPressure, unit: "bar" },
-        transitionTime: 1.5,
-        limit: { value: 5.0, unit: "ml/s" },
-        stop: { type: peakStopType, value: peakStopValue, unit: peakStopType === "weight" ? "g" : "s" },
-        notes: L.stage_notes.main_pressure,
-      });
+      // Standard Rule Engine (MIT adapted from ElFerminador/maro-profile-generator,
+      // upgraded so both Pressure-bias and Flow-bias cleanly finish on exact stopWeight!)
+      const satPressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
+      const declinePressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
+      stages = [
+        {
+          name: L.stage_names.pi,
+          mode: "flow",
+          target: { value: 2.5, unit: "ml/s" },
+          transitionTime: 5.0,
+          limit: { value: 3.5, unit: "bar" },
+          stop: { type: "time", value: preInfTime, unit: "s" },
+          notes: L.stage_notes.pi,
+        },
+        {
+          name: L.stage_names.sat,
+          mode: "pressure",
+          target: { value: satPressure, unit: "bar" },
+          transitionTime: 1.5,
+          limit: { value: 5.0, unit: "ml/s" },
+          stop: { type: "time", value: 6.0, unit: "s" },
+          notes: L.stage_notes.sat,
+        },
+        modeBias === "flow"
+          ? {
+              name: L.stage_names.main,
+              mode: "flow",
+              target: { value: mainFlow, unit: "ml/s" },
+              transitionTime: 1.5,
+              limit: { value: peakPressure, unit: "bar" },
+              stop: { type: "weight", value: mainStopWeight, unit: "g" },
+              notes: L.stage_notes.main_flow,
+            }
+          : {
+              name: L.stage_names.main,
+              mode: "pressure",
+              target: { value: peakPressure, unit: "bar" },
+              transitionTime: 1.5,
+              limit: { value: 5.0, unit: "ml/s" },
+              stop: { type: "weight", value: mainStopWeight, unit: "g" },
+              notes: L.stage_notes.main_pressure,
+            },
+        {
+          name: L.stage_names.dec,
+          mode: "pressure",
+          target: { value: declinePressure, unit: "bar" },
+          transitionTime: 1.5,
+          limit: { value: 5.0, unit: "ml/s" },
+          stop: { type: "weight", value: stopWeight, unit: "g" },
+          notes: L.stage_notes.dec,
+        },
+      ];
     }
 
-    // Stage 4: Decline
-    const declinePressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
-    const declineStop =
-      modeBias === "pressure"
-        ? { type: "time", value: 5, unit: "s" }
-        : { type: "weight", value: stopWeight, unit: "g" };
+    // Apply optional live fine-tune overrides
+    if (tweaks && typeof tweaks === "object") {
+      if (Number.isFinite(Number(tweaks.tempDelta))) {
+        temp = pgRound1(Math.max(84.0, Math.min(98.0, temp + Number(tweaks.tempDelta))));
+      }
+      if (tweaks.stages && typeof tweaks.stages === "object") {
+        stages.forEach((st, idx) => {
+          const ov = tweaks.stages[idx];
+          if (!ov) return;
+          if (Number.isFinite(Number(ov.targetDelta))) {
+            const maxT = st.mode === "pressure" ? 10.0 : 6.0;
+            const minT = st.mode === "pressure" ? 1.0 : 0.1;
+            st.target.value = pgRound1(Math.max(minT, Math.min(maxT, st.target.value + Number(ov.targetDelta))));
+          }
+          if (Number.isFinite(Number(ov.transDelta))) {
+            st.transitionTime = pgRound1(Math.max(0.5, Math.min(20.0, st.transitionTime + Number(ov.transDelta))));
+          }
+          if (Number.isFinite(Number(ov.limitDelta))) {
+            const maxL = st.limit.unit === "bar" ? 10.0 : 6.0;
+            st.limit.value = pgRound1(Math.max(1.0, Math.min(maxL, st.limit.value + Number(ov.limitDelta))));
+          }
+          if (Number.isFinite(Number(ov.stopDelta))) {
+            const minS = st.stop.type === "weight" ? 2.0 : 1.0;
+            const maxS = st.stop.type === "weight" ? 160.0 : 45.0;
+            st.stop.value = pgRound1(Math.max(minS, Math.min(maxS, st.stop.value + Number(ov.stopDelta))));
+          }
+        });
+      }
+    }
 
-    stages.push({
-      name: L.stage_names.dec,
-      mode: "pressure",
-      target: { value: declinePressure, unit: "bar" },
-      transitionTime: 1.5,
-      limit: { value: 5.0, unit: "ml/s" },
-      stop: declineStop,
-      notes: L.stage_notes.dec,
-    });
+    // Derive final effective stopWeight & peakPressure after any fine-tuning
+    const finalStage = stages[stages.length - 1];
+    const effectiveStopWeight =
+      finalStage?.stop?.type === "weight" ? finalStage.stop.value : stopWeight;
+    const effectivePeakPressure = pgRound1(
+      Math.max(
+        ...stages.map((st) => (st.mode === "pressure" ? st.target.value : st.limit.value))
+      )
+    );
 
     return {
+      archetype,
       dose,
       temp,
-      ratio: pgRound2(ratio),
-      stopWeight,
-      peakPressure,
+      ratio: pgRound2(effectiveStopWeight / dose),
+      stopWeight: effectiveStopWeight,
+      peakPressure: effectivePeakPressure,
+      preInfTime: stages[0]?.stop?.type === "time" ? stages[0].stop.value : preInfTime,
       mainFlow,
       stages,
       notes,
-      grindHint,
+      grindHint: grindHints.join(" "),
     };
   }
 
-  function simulateGeneratedProfile(profile, dose) {
+  function simulateGeneratedProfile(profile, dose, archetype = "rules") {
+    // Realistic MARO Model 1 physical approximation:
+    // 1) Headroom Filling (~9 ml chamber): water flows briskly while pressure stays low.
+    // 2) Puck Saturation (~dose * 1.65 ml): first drip occurs as puck saturates.
+    // 3) Puck Erosion: hydraulic resistance gradually softens (~24%) across extraction
+    //    so flow naturally rises during pressure plateaus & pressure gently tapers during flow control.
     const points = [];
     let t = 0;
     const dt = 0.2;
-    const absorbed = (Number(dose) || 18) * 2;
+    const safeDose = Math.max(7, Math.min(28, Number(dose) || 18));
+    const headspaceVol = 9.0;
+    const puckAbsorbVol = safeDose * 1.65;
+    // Turbo shots use a coarser grind (lower puck resistance)
+    const baseResistance = archetype === "turbo" ? 1.85 : 3.35;
+
     let totalVolume = 0;
     let weight = 0;
+    let firstDrip = null;
     let lastPressure = 0;
     let lastFlow = 0;
 
@@ -2880,18 +3266,42 @@
       const startPressure = lastPressure;
       const startFlow = lastFlow;
       const targetVal = stage.target.value;
-      const trans = stage.transitionTime || 1;
+      const trans = Math.max(0.2, stage.transitionTime || 1);
 
-      while (stageT < 90) {
+      while (stageT < 85 && t < 120) {
         const ramp = Math.min(stageT / trans, 1);
+        const headspaceFilled = Math.min(1.0, totalVolume / headspaceVol);
+        // Erosion reduces resistance smoothly as liquid flows through the puck
+        const erodedRatio = Math.min(0.26, Math.max(0, weight / Math.max(18, profile.stopWeight)) * 0.26);
+        const resistance = Math.max(1.15, baseResistance * (1.0 - erodedRatio));
+
         let p;
         let f;
         if (stage.mode === "pressure") {
-          p = startPressure + (targetVal - startPressure) * ramp;
-          f = Math.min(stage.limit.value, Math.max(0, p * 0.32));
+          const desiredP = startPressure + (targetVal - startPressure) * ramp;
+          if (headspaceFilled < 1.0) {
+            // Headspace filling: pump runs near flow limit until chamber fills
+            f = Math.min(stage.limit.value, Math.max(2.6, stage.limit.value * 0.78));
+            p = Math.min(desiredP, 0.35 + headspaceFilled * headspaceFilled * Math.min(desiredP, 2.2));
+          } else {
+            p = desiredP;
+            f = Math.min(stage.limit.value, Math.max(0.1, p / resistance));
+          }
         } else {
-          f = startFlow + (targetVal - startFlow) * ramp;
-          p = Math.min(stage.limit.value, Math.max(0, f * 3.1));
+          // Flow-controlled stage
+          const desiredF = startFlow + (targetVal - startFlow) * ramp;
+          if (headspaceFilled < 1.0 && desiredF >= 0.8) {
+            f = desiredF;
+            p = Math.min(stage.limit.value, 0.25 + headspaceFilled * headspaceFilled * Math.min(stage.limit.value, 1.5));
+          } else {
+            f = desiredF;
+            const naturalP = desiredF <= 0.15 ? Math.max(0.4, lastPressure * 0.96) : f * resistance;
+            p = Math.min(stage.limit.value, Math.max(0.1, naturalP));
+            if (naturalP > stage.limit.value && desiredF > 0.2) {
+              // Pressure-limited flow
+              f = Math.min(desiredF, stage.limit.value / resistance);
+            }
+          }
         }
 
         points.push({
@@ -2905,7 +3315,10 @@
         lastFlow = f;
 
         totalVolume += f * dt;
-        weight = Math.max(0, totalVolume - absorbed);
+        weight = Math.max(0, totalVolume - (headspaceVol + puckAbsorbVol));
+        if (firstDrip === null && weight >= 0.3) {
+          firstDrip = pgRound1(t);
+        }
 
         const st = stage.stop;
         if (st.type === "time" && stageT >= st.value) break;
@@ -2917,10 +3330,12 @@
         stageT += dt;
       }
     }
+
     return {
       points,
       totalTime: pgRound1(t),
       finalWeight: pgRound1(weight),
+      firstDrip: firstDrip ?? pgRound1(Math.min(t, 6.0)),
     };
   }
 
@@ -2935,11 +3350,23 @@
 
     constructor() {
       super();
-      this._pg = this._loadSavedState();
+      const saved = this._loadSavedState();
+      this._pg = saved.pg;
+      this._tweaks = saved.tweaks;
+      this._presets = this._loadPresets();
+      this._viewMode = "extreme"; // 'extreme' | 'expert'
+      this._showFineTune = false;
+      this._showOverlay = false;
+      this._showSaveBar = false;
+      this._checkedStages = new Set();
       this._doseAutoApplied = false;
       this._draggingDose = false;
       this._copiedTimer = null;
-      this._copied = false;
+      this._copiedMode = null;
+      this._coachToast = "";
+      this._lastSim = null;
+      this._lastProfile = null;
+      this._chartMeta = null;
     }
 
     connectedCallback() {
@@ -2956,7 +3383,7 @@
     }
 
     getCardSize() {
-      return 10;
+      return 11;
     }
 
     getGridOptions() {
@@ -2980,7 +3407,6 @@
       if (first) {
         this._tryAutoSyncDose();
         this._render();
-        // Lightweight non-blocking WS bootstrap to discover active coffee/dose
         const stamp = this._computeEntityStamp(hass);
         this._lastEntityStamp = stamp;
         this._fetchBootstrap();
@@ -3013,46 +3439,123 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === "object") {
-            return { ...PG_DEFAULTS, ...parsed };
+            if (parsed.pg && typeof parsed.pg === "object") {
+              return {
+                pg: { ...PG_DEFAULTS, ...parsed.pg },
+                tweaks: parsed.tweaks && typeof parsed.tweaks === "object" ? parsed.tweaks : {},
+              };
+            }
+            return { pg: { ...PG_DEFAULTS, ...parsed }, tweaks: {} };
           }
         }
       } catch {
         // Ignore storage errors in restricted webviews
       }
-      return { ...PG_DEFAULTS };
+      return { pg: { ...PG_DEFAULTS }, tweaks: {} };
     }
 
     _saveState() {
       try {
-        window.localStorage.setItem(PG_STORAGE_KEY, JSON.stringify(this._pg));
+        window.localStorage.setItem(
+          PG_STORAGE_KEY,
+          JSON.stringify({ pg: this._pg, tweaks: this._tweaks })
+        );
       } catch {
         // Ignore storage errors
       }
     }
 
+    _loadPresets() {
+      try {
+        const raw = window.localStorage.getItem(PG_PRESETS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    _savePresets() {
+      try {
+        window.localStorage.setItem(PG_PRESETS_KEY, JSON.stringify(this._presets.slice(0, 12)));
+      } catch {
+        // Ignore
+      }
+    }
+
+    _hasTweaks() {
+      if (!this._tweaks) return false;
+      if (Number(this._tweaks.tempDelta || 0) !== 0) return true;
+      const st = this._tweaks.stages || {};
+      return Object.values(st).some(
+        (ov) =>
+          ov &&
+          (Number(ov.targetDelta || 0) !== 0 ||
+            Number(ov.transDelta || 0) !== 0 ||
+            Number(ov.limitDelta || 0) !== 0 ||
+            Number(ov.stopDelta || 0) !== 0)
+      );
+    }
+
+    _applyTweak(stageIdx, key, delta) {
+      if (stageIdx === null) {
+        this._tweaks.tempDelta = pgRound1((Number(this._tweaks.tempDelta) || 0) + delta);
+      } else {
+        this._tweaks.stages = this._tweaks.stages || {};
+        this._tweaks.stages[stageIdx] = this._tweaks.stages[stageIdx] || {};
+        this._tweaks.stages[stageIdx][key] = pgRound1(
+          (Number(this._tweaks.stages[stageIdx][key]) || 0) + delta
+        );
+      }
+      this._saveState();
+      this._render();
+    }
+
     _getHaDose() {
-      // Priority 1: Explicit configured dose_entity (e.g. Mahlkönig E64 WS or MARO dose sensor)
       const entId = this._config?.dose_entity;
       if (entId && this._hass?.states?.[entId]) {
         const val = Number(this._hass.states[entId].state);
-        if (Number.isFinite(val) && val >= 7 && val <= 28) {
-          return pgRound1(val);
-        }
+        if (Number.isFinite(val) && val >= 7 && val <= 28) return pgRound1(val);
       }
-      // Priority 2: Latest MARO shot dose from WS bootstrap
       const wsDose = Number(this._state?.latest_shot?.dose);
-      if (Number.isFinite(wsDose) && wsDose >= 7 && wsDose <= 28) {
-        return pgRound1(wsDose);
-      }
-      // Priority 3: Any MARO last_shot_dose sensor in hass.states
+      if (Number.isFinite(wsDose) && wsDose >= 7 && wsDose <= 28) return pgRound1(wsDose);
       if (this._hass?.states) {
         const key = Object.keys(this._hass.states).find((id) =>
           /^sensor\.(?:[a-z0-9_]+_)?maro_model_1_.*last_shot_dose$/.test(id)
         );
         if (key) {
           const val = Number(this._hass.states[key].state);
-          if (Number.isFinite(val) && val >= 7 && val <= 28) {
-            return pgRound1(val);
+          if (Number.isFinite(val) && val >= 7 && val <= 28) return pgRound1(val);
+        }
+      }
+      return null;
+    }
+
+    _getHaGrindSetting() {
+      const entId = this._config?.grinder_entity;
+      if (entId && this._hass?.states?.[entId]) {
+        const st = this._hass.states[entId];
+        const val = Number(st.state);
+        if (Number.isFinite(val) && val > 0) {
+          return {
+            value: pgRound1(val),
+            unit: st.attributes?.unit_of_measurement || "µm",
+          };
+        }
+      }
+      // Auto-discover Mahlkönig E64 WS live WSS or regular grind setting sensor
+      if (this._hass?.states) {
+        const candidates = [
+          "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
+          "sensor.mahlkonig_e64_ws_grind_setting",
+        ];
+        for (const id of candidates) {
+          const st = this._hass.states[id];
+          if (st) {
+            const val = Number(st.state);
+            if (Number.isFinite(val) && val > 0) {
+              return { value: pgRound1(val), unit: st.attributes?.unit_of_measurement || "µm" };
+            }
           }
         }
       }
@@ -3060,7 +3563,7 @@
     }
 
     _getActiveBeanLabel() {
-      const lp = this._state?.local_profiles?.active_profile;
+      const lp = this._state?.local?.active_profile;
       if (lp && (lp.roaster || lp.coffee)) {
         return [lp.roaster, lp.coffee].filter(Boolean).join(" · ");
       }
@@ -3089,26 +3592,76 @@
         const lang = getLang(this._hass);
         const L = PG_I18N[lang] || PG_I18N.en;
         const same = Math.abs(haDose - Number(this._pg.dose)) < 0.05;
-        syncBtn.textContent = same ? `✓ ${haDose.toFixed(1)} g (${L.synced_ha_dose})` : `⚡ ${haDose.toFixed(1)} g ${L.sync_ha_dose}`;
+        syncBtn.textContent = same
+          ? `✓ ${haDose.toFixed(1)} g (${L.synced_ha_dose})`
+          : `⚡ ${haDose.toFixed(1)} g ${L.sync_ha_dose}`;
         syncBtn.classList.toggle("ok-pill", same);
       }
     }
 
+    _adaptFromLastShot(L) {
+      const shot = this._state?.latest_shot;
+      const ana = this._state?.latest_analytics;
+      if (!shot) return;
+
+      const d = Number(shot.dose);
+      if (Number.isFinite(d) && d >= 7 && d <= 28) {
+        this._pg.dose = pgRound1(d);
+      }
+      const ratio = Number(ana?.brew_ratio ?? (shot.dose > 0 ? shot.yield / shot.dose : 0));
+      if (Number.isFinite(ratio) && ratio > 0) {
+        if (ratio <= 1.65) this._pg.intensity = "ristretto";
+        else if (ratio <= 2.0) this._pg.intensity = "high";
+        else if (ratio <= 2.5) this._pg.intensity = "medium";
+        else if (ratio <= 3.6) this._pg.intensity = "low";
+        else this._pg.intensity = "allonge";
+      }
+      if (ana?.channeling_level === "high" || ana?.channeling_level === "severe" || ana?.channeling_level === "moderate") {
+        this._pg.puck = "bad";
+      }
+      if (ana?.flow_category === "turbo" && (ana?.brew_ratio || 2) >= 2.2) {
+        this._pg.avoid = "sour";
+      } else if (ana?.flow_category === "restricted") {
+        this._pg.avoid = "bitter";
+      }
+      this._tweaks = {};
+      this._checkedStages.clear();
+      this._showOverlay = true;
+      this._coachToast = L.coach_adapted_toast;
+      this._saveState();
+      this._render();
+      setTimeout(() => {
+        this._coachToast = "";
+        const el = this.shadowRoot?.getElementById("pg-coach-toast");
+        if (el) el.remove();
+      }, 2600);
+    }
+
     _buildSvgChart(sim, profile, L) {
       const W = 680;
-      const H = 228;
+      const H = 236;
       const pad = { l: 38, r: 38, t: 22, b: 26 };
       const innerW = W - pad.l - pad.r;
       const innerH = H - pad.t - pad.b;
-      const tMax = Math.max(sim.totalTime, 1);
+
+      const actualShot = this._showOverlay ? this._state?.latest_shot : null;
+      const actTimes = actualShot?.time || [];
+      const actPress = actualShot?.pressure || [];
+      const actFlow = actualShot?.flow || [];
+      const hasActual = actTimes.length > 1;
+      const actDuration = hasActual ? Number(actTimes[actTimes.length - 1]) || 0 : 0;
+
+      const tMax = Math.max(sim.totalTime, hasActual ? actDuration : 0, 1);
       const pMax = 12;
       const fMax = 5;
       const wMax = Math.max(profile.stopWeight * 1.12, 20);
 
       const xs = (t) => pad.l + (t / tMax) * innerW;
-      const ysP = (p) => H - pad.b - (Math.min(p, pMax) / pMax) * innerH;
-      const ysF = (f) => H - pad.b - (Math.min(f, fMax) / fMax) * innerH;
-      const ysW = (w) => H - pad.b - (Math.min(w, wMax) / wMax) * innerH;
+      const ysP = (p) => H - pad.b - (Math.min(Math.max(0, p), pMax) / pMax) * innerH;
+      const ysF = (f) => H - pad.b - (Math.min(Math.max(0, f), fMax) / fMax) * innerH;
+      const ysW = (w) => H - pad.b - (Math.min(Math.max(0, w), wMax) / wMax) * innerH;
+
+      this._chartMeta = { W, H, pad, innerW, innerH, tMax, pMax, fMax, wMax };
 
       // Stage boundaries & alternating shading
       const boundaries = [];
@@ -3124,7 +3677,7 @@
       let labels = "";
       let segStart = 0;
       let segName = sim.points[0]?.stage || "";
-      const allSegs = [...boundaries, { t: tMax, next: "" }];
+      const allSegs = [...boundaries, { t: sim.totalTime, next: "" }];
       allSegs.forEach((b, idx) => {
         const x1 = xs(segStart);
         const x2 = xs(b.t);
@@ -3159,6 +3712,27 @@
         grid += `<text x="${x.toFixed(1)}" y="${H - 6}" fill="var(--maro-muted)" font-size="10" text-anchor="middle">${tv.toFixed(0)}s</text>`;
       }
 
+      // Optional live last-shot overlay paths (decimated cleanly for snappy SVG rendering)
+      let actualPaths = "";
+      if (hasActual) {
+        const step = Math.max(1, Math.floor(actTimes.length / 160));
+        const apPts = [];
+        const afPts = [];
+        for (let i = 0; i < actTimes.length; i += step) {
+          const tv = Number(actTimes[i]);
+          if (!Number.isFinite(tv)) continue;
+          const x = xs(tv).toFixed(1);
+          if (actPress[i] !== undefined) apPts.push(`${x},${ysP(Number(actPress[i]) || 0).toFixed(1)}`);
+          if (actFlow[i] !== undefined) afPts.push(`${x},${ysF(Number(actFlow[i]) || 0).toFixed(1)}`);
+        }
+        if (apPts.length > 1) {
+          actualPaths += `<path d="M ${apPts.join(" L ")}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-dasharray="5,3" opacity="0.65"/>`;
+        }
+        if (afPts.length > 1) {
+          actualPaths += `<path d="M ${afPts.join(" L ")}" fill="none" stroke="var(--maro-teal)" stroke-width="1.5" stroke-dasharray="3,3" opacity="0.65"/>`;
+        }
+      }
+
       const pPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysP(pt.p).toFixed(1)}`);
       const fPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysF(pt.f).toFixed(1)}`);
       const wPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysW(pt.w).toFixed(1)}`);
@@ -3172,7 +3746,7 @@
           : "";
 
       return `
-        <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;" role="img" aria-label="${esc(L.chart_title)}">
+        <svg id="pg-svg" viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;cursor:crosshair;touch-action:pan-y;" role="img" aria-label="${esc(L.chart_title)}">
           <defs>
             <linearGradient id="pg-press-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="#c55bc5" stop-opacity="0.26"/>
@@ -3183,46 +3757,129 @@
           ${grid}
           ${labels}
           ${pArea ? `<path d="${pArea}" fill="url(#pg-press-fill)"/>` : ""}
+          ${actualPaths}
           ${wPath ? `<path d="${wPath}" fill="none" stroke="var(--maro-gold)" stroke-width="1.6" stroke-dasharray="4,3" opacity="0.8"/>` : ""}
           ${fPath ? `<path d="${fPath}" fill="none" stroke="var(--maro-flow)" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
           ${pPath ? `<path d="${pPath}" fill="none" stroke="var(--maro-accent-bright)" stroke-width="2.6" stroke-linejoin="round"/>` : ""}
+          <g id="pg-hover-layer"></g>
         </svg>
       `;
     }
 
-    _copyProfileToClipboard(profile, sim, L) {
-      const bean = this._getActiveBeanLabel();
-      const lines = [
-        `MARO Model 1 Profile${bean ? ` (${bean})` : ""}`,
-        `Dose: ${profile.dose} g | Ratio: 1:${profile.ratio} | Stop Weight: ${profile.stopWeight} g | Temp: ${profile.temp} °C | Est. Time: ~${sim.totalTime} s`,
-        "",
-      ];
-      profile.stages.forEach((st, i) => {
-        const targetTxt = `${st.target.value} ${st.target.unit}`;
-        const limitTxt = `${st.limit.value} ${st.limit.unit}`;
-        const transTxt = `${st.transitionTime}s`;
-        const sentence =
-          i === 0
-            ? L.sentence_first(targetTxt, transTxt, limitTxt)
-            : L.sentence_next(targetTxt, transTxt, limitTxt);
-        const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
-        lines.push(`${i + 1}. ${st.name} [${st.mode.toUpperCase()}]: ${sentence} | ${stopLbl}: ${st.stop.value} ${st.stop.unit}`);
-      });
-      if (profile.grindHint) {
-        lines.push("", `${L.grind_title}: ${profile.grindHint}`);
+    _updateHoverCrosshair(clientX) {
+      const svg = this.shadowRoot?.getElementById("pg-svg");
+      const hoverLayer = this.shadowRoot?.getElementById("pg-hover-layer");
+      const readout = this.shadowRoot?.getElementById("pg-hover-readout");
+      const sim = this._lastSim;
+      const meta = this._chartMeta;
+      if (!svg || !hoverLayer || !sim || !meta || !sim.points.length) return;
+
+      const rect = svg.getBoundingClientRect();
+      if (rect.width < 10) return;
+      const svgX = ((clientX - rect.left) / rect.width) * meta.W;
+      const rel = Math.max(0, Math.min(1, (svgX - meta.pad.l) / Math.max(1, meta.innerW)));
+      const hoverT = rel * meta.tMax;
+
+      // Nearest simulated point
+      let best = sim.points[0];
+      let bestDist = Infinity;
+      for (const pt of sim.points) {
+        const d = Math.abs(pt.t - hoverT);
+        if (d < bestDist) {
+          bestDist = d;
+          best = pt;
+        }
       }
-      const text = lines.join("\n");
+
+      const x = meta.pad.l + (best.t / meta.tMax) * meta.innerW;
+      const yp = meta.H - meta.pad.b - (Math.min(best.p, meta.pMax) / meta.pMax) * meta.innerH;
+      const yf = meta.H - meta.pad.b - (Math.min(best.f, meta.fMax) / meta.fMax) * meta.innerH;
+      const yw = meta.H - meta.pad.b - (Math.min(best.w, meta.wMax) / meta.wMax) * meta.innerH;
+
+      hoverLayer.innerHTML = `
+        <line x1="${x.toFixed(1)}" y1="${meta.pad.t}" x2="${x.toFixed(1)}" y2="${meta.H - meta.pad.b}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+        <circle cx="${x.toFixed(1)}" cy="${yp.toFixed(1)}" r="4" fill="#c55bc5" stroke="#fff" stroke-width="1.2"/>
+        <circle cx="${x.toFixed(1)}" cy="${yf.toFixed(1)}" r="3.5" fill="#5ea3f7" stroke="#fff" stroke-width="1.2"/>
+        <circle cx="${x.toFixed(1)}" cy="${yw.toFixed(1)}" r="3" fill="#ffc452" stroke="#18121b" stroke-width="1"/>
+      `;
+
+      if (readout) {
+        readout.innerHTML = `
+          <span><strong>${best.t.toFixed(1)} s</strong></span>
+          <span style="color:var(--maro-accent-bright)">${best.p.toFixed(1)} bar</span>
+          <span style="color:var(--maro-flow)">${best.f.toFixed(1)} ml/s</span>
+          <span style="color:var(--maro-gold)">${best.w.toFixed(1)} g</span>
+          <span style="color:var(--maro-muted)">${esc(best.stage)}</span>
+        `;
+      }
+    }
+
+    _clearHoverCrosshair(L) {
+      const hoverLayer = this.shadowRoot?.getElementById("pg-hover-layer");
+      const readout = this.shadowRoot?.getElementById("pg-hover-readout");
+      if (hoverLayer) hoverLayer.innerHTML = "";
+      if (readout) readout.textContent = L.hover_hint;
+    }
+
+    _copyProfileToClipboard(profile, sim, L, format = "text") {
+      const bean = this._getActiveBeanLabel();
+      let text = "";
+      if (format === "markdown") {
+        const rows = profile.stages.map((st, i) => {
+          const targetTxt = `${st.target.value} ${st.target.unit}`;
+          const limitTxt = `${st.limit.value} ${st.limit.unit}`;
+          const transTxt = `${st.transitionTime}s`;
+          const sentence =
+            i === 0
+              ? L.sentence_first(targetTxt, transTxt, limitTxt)
+              : L.sentence_next(targetTxt, transTxt, limitTxt);
+          const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
+          return `| ${i + 1} | **${st.name}** | ${st.mode === "pressure" ? "Pressure" : "Flow"} | ${sentence} | ${stopLbl}: **${st.stop.value} ${st.stop.unit}** |`;
+        });
+        text = [
+          `### MARO Model 1 Profil${bean ? `: ${bean}` : ""}`,
+          `**Dosis:** ${profile.dose} g · **Ratio:** 1:${profile.ratio} · **Stop-Gewicht:** ${profile.stopWeight} g · **Temperatur:** ${profile.temp} °C · **Shot-Zeit:** ~${sim.totalTime} s`,
+          "",
+          "| # | Stage | Modus | Verlauf & Limit | Stop |",
+          "| :-: | :--- | :--- | :--- | :--- |",
+          ...rows,
+          ...(profile.grindHint ? ["", `> **${L.grind_title}:** ${profile.grindHint}`] : []),
+        ].join("\n");
+      } else {
+        const lines = [
+          `MARO Model 1 Profile${bean ? ` (${bean})` : ""}`,
+          `Dose: ${profile.dose} g | Ratio: 1:${profile.ratio} | Stop Weight: ${profile.stopWeight} g | Temp: ${profile.temp} °C | Est. Time: ~${sim.totalTime} s`,
+          "",
+        ];
+        profile.stages.forEach((st, i) => {
+          const targetTxt = `${st.target.value} ${st.target.unit}`;
+          const limitTxt = `${st.limit.value} ${st.limit.unit}`;
+          const transTxt = `${st.transitionTime}s`;
+          const sentence =
+            i === 0
+              ? L.sentence_first(targetTxt, transTxt, limitTxt)
+              : L.sentence_next(targetTxt, transTxt, limitTxt);
+          const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
+          lines.push(`${i + 1}. ${st.name} [${st.mode.toUpperCase()}]: ${sentence} | ${stopLbl}: ${st.stop.value} ${st.stop.unit}`);
+        });
+        if (profile.grindHint) lines.push("", `${L.grind_title}: ${profile.grindHint}`);
+        text = lines.join("\n");
+      }
+
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(text).catch(() => {});
       }
-      this._copied = true;
-      const btn = this.shadowRoot?.getElementById("btn-copy-profile");
+      this._copiedMode = format;
+      const btnId = format === "markdown" ? "btn-copy-forum" : "btn-copy-profile";
+      const btn = this.shadowRoot?.getElementById(btnId);
       if (btn) btn.textContent = `✓ ${L.copied}`;
       if (this._copiedTimer) clearTimeout(this._copiedTimer);
       this._copiedTimer = setTimeout(() => {
-        this._copied = false;
-        const b = this.shadowRoot?.getElementById("btn-copy-profile");
-        if (b) b.textContent = L.copy_profile;
+        this._copiedMode = null;
+        const b1 = this.shadowRoot?.getElementById("btn-copy-profile");
+        const b2 = this.shadowRoot?.getElementById("btn-copy-forum");
+        if (b1) b1.textContent = L.copy_profile;
+        if (b2) b2.textContent = L.copy_forum;
       }, 1800);
     }
 
@@ -3240,16 +3897,77 @@
       `;
     }
 
+    _renderCoachPanel(L, lang) {
+      const shot = this._state?.latest_shot;
+      const ana = this._state?.latest_analytics;
+      if (!shot || !ana) return "";
+
+      const bean = [nestedName(shot.roaster), nestedName(shot.coffee)].filter(Boolean).join(" · ");
+      const profName = nestedName(shot.profile);
+      const gfKey = ana.grind_feedback_label;
+      const gfText = I18N[lang]?.gf?.[gfKey] || gfKey || "–";
+      const gfBadgeClass = gfKey === "perfect" ? "ok" : gfKey?.startsWith("ok_") ? "warn" : "danger";
+      const chLvl = ana.channeling_level || "low";
+      const chText = I18N[lang]?.ch?.[chLvl] || chLvl;
+      const chClass = chLvl === "low" ? "ok" : chLvl === "moderate" ? "warn" : "danger";
+
+      const grinder = this._getHaGrindSetting();
+      let grinderAdvice = "";
+      if (grinder) {
+        const um = grinder.value;
+        if (gfKey === "finer") grinderAdvice = L.coach_grind_finer(um, pgRound1(Math.max(20, um - 10)));
+        else if (gfKey === "ok_finer") grinderAdvice = L.coach_grind_ok_finer(um, pgRound1(Math.max(20, um - 4)));
+        else if (gfKey === "coarser") grinderAdvice = L.coach_grind_coarser(um, pgRound1(um + 10));
+        else if (gfKey === "ok_coarser") grinderAdvice = L.coach_grind_ok_coarser(um, pgRound1(um + 4));
+        else if (gfKey === "perfect") grinderAdvice = L.coach_grind_perfect(um);
+      }
+
+      const summary = lang === "de" ? ana.summary_de : ana.summary_en;
+
+      return `
+        <div class="pg-box pg-coach">
+          <div class="pg-box-head" style="margin-bottom:6px;">
+            <div class="pg-box-title">
+              ${esc(L.coach_title)}
+              ${bean ? `<span style="font-weight:500;color:var(--maro-muted);text-transform:none;margin-left:6px;">${esc(bean)}${profName ? ` · ${esc(profName)}` : ""}</span>` : ""}
+            </div>
+            <button type="button" id="btn-adapt-shot" class="btn">${esc(L.coach_adapt)}</button>
+          </div>
+          <div class="pg-coach-badges">
+            <span class="badge">${fmtNum(ana.duration_seconds, 1)} s · ${fmtNum(shot.yield, 1)} g (1:${fmtNum(ana.brew_ratio, 1)}) · ${fmtNum(ana.peak_pressure, 1)} bar</span>
+            ${gfKey ? `<span class="badge ${gfBadgeClass}">${esc(t(this._hass, "grind"))}: ${esc(gfText)}</span>` : ""}
+            <span class="badge ${chClass}">${esc(t(this._hass, "channeling"))}: ${esc(chText)}</span>
+            ${grinder ? `<span class="badge gold">${esc(L.coach_grinder_label)}: ${grinder.value} ${esc(grinder.unit)}</span>` : ""}
+          </div>
+          ${summary ? `<div class="pg-coach-summary">${esc(summary)}</div>` : ""}
+          ${grinderAdvice ? `<div class="pg-coach-grinder">${esc(grinderAdvice)}</div>` : ""}
+          ${this._coachToast ? `<div id="pg-coach-toast" class="pg-coach-toast">✓ ${esc(this._coachToast)}</div>` : ""}
+        </div>
+      `;
+    }
+
     _render() {
       if (!this.shadowRoot || this._draggingDose) return;
       const lang = getLang(this._hass);
       const L = PG_I18N[lang] || PG_I18N.en;
-      const profile = buildGeneratedProfile(this._pg, lang);
-      const sim = simulateGeneratedProfile(profile, this._pg.dose);
+      const profile = buildGeneratedProfile(this._pg, lang, this._tweaks);
+      const sim = simulateGeneratedProfile(profile, this._pg.dose, this._pg.archetype);
+      this._lastProfile = profile;
+      this._lastSim = sim;
+
       const haDose = this._getHaDose();
       const activeBean = this._getActiveBeanLabel();
       const title = this._config.title || L.title;
       const doseSame = haDose !== null && Math.abs(haDose - Number(this._pg.dose)) < 0.05;
+      const hasActualShot = Boolean(this._state?.latest_shot?.time?.length > 1);
+      const hasTweaks = this._hasTweaks();
+
+      const piWord =
+        profile.preInfTime <= 8
+          ? L.expert_pi_short
+          : profile.preInfTime >= 13
+          ? L.expert_pi_long
+          : L.expert_pi_med;
 
       const stageCardsHtml = profile.stages
         .map((st, i) => {
@@ -3265,9 +3983,22 @@
               ? L.sentence_first(targetHtml, transHtml, limitHtml)
               : L.sentence_next(targetHtml, transHtml, limitHtml);
           const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
+          const checked = this._checkedStages.has(i);
+          const stepT = isPress ? 0.2 : 0.2;
+          const stepStop = st.stop.type === "weight" ? 1.0 : 1.0;
+
+          const ftHtml = this._showFineTune
+            ? `<div class="pg-ft-row">
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_target)}</span><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="-${stepT}">−</button><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="${stepT}">+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_trans)}</span><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="-0.5">−</button><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="0.5">+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_limit)}</span><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="-0.5">−</button><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="0.5">+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_stop)}</span><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="-${stepStop}">−</button><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="${stepStop}">+</button></div>
+               </div>`
+            : "";
+
           return `
-            <div class="pg-stage">
-              <div class="pg-stage-num">${i + 1}</div>
+            <div class="pg-stage${checked ? " done" : ""}">
+              <button type="button" class="pg-stage-num${checked ? " checked" : ""}" data-check-stage="${i}" title="${esc(L.checklist_hint)}">${checked ? "✓" : i + 1}</button>
               <div class="pg-stage-body">
                 <div class="pg-stage-head">
                   <span class="pg-stage-name">${esc(st.name)}</span>
@@ -3278,12 +4009,58 @@
                   <span class="pg-stop-lbl">${esc(stopLbl)}:</span>
                   <strong style="color:var(--maro-gold)">${st.stop.value} ${esc(st.stop.unit)}</strong>
                 </div>
+                ${ftHtml}
                 <div class="pg-stage-note">${esc(st.notes)}</div>
               </div>
             </div>
           `;
         })
         .join("");
+
+      const expertViewHtml = `
+        <div class="pg-expert-grid">
+          <div class="pg-expert-item">
+            <div class="kpi-label">${esc(L.expert_pi)}</div>
+            <div class="kpi-val">${esc(piWord)} (${profile.preInfTime} s)</div>
+          </div>
+          <div class="pg-expert-item">
+            <div class="kpi-label">${esc(L.expert_pressure)}</div>
+            <div class="kpi-val" style="color:var(--maro-accent-bright)">${profile.peakPressure} bar</div>
+          </div>
+          <div class="pg-expert-item">
+            <div class="kpi-label">${esc(L.expert_temp)}</div>
+            <div class="kpi-val">${profile.temp} °C</div>
+          </div>
+          <div class="pg-expert-item">
+            <div class="kpi-label">${esc(L.expert_target)}</div>
+            <div class="kpi-val" style="color:var(--maro-gold)">${profile.stopWeight} g · ~${sim.totalTime} s</div>
+          </div>
+        </div>
+      `;
+
+      const presetsHtml =
+        this._presets.length > 0
+          ? `<div class="pg-favs-bar">
+               <span class="pg-favs-lbl">★ ${esc(L.favs_label)}:</span>
+               ${this._presets
+                 .map(
+                   (pr, idx) => `
+                     <span class="pg-fav-chip">
+                       <button type="button" class="pg-fav-load" data-load-preset="${idx}">${esc(pr.name)}</button>
+                       <button type="button" class="pg-fav-del" data-del-preset="${idx}" aria-label="Delete">×</button>
+                     </span>`
+                 )
+                 .join("")}
+             </div>`
+          : "";
+
+      const saveBarHtml = this._showSaveBar
+        ? `<div class="pg-save-bar">
+             <input id="inp-preset-name" class="inp" style="flex:1;min-width:180px;" type="text" maxlength="48" placeholder="${esc(L.save_placeholder)}" value="${esc(activeBean ? `${activeBean} (${this._pg.archetype})` : `${this._pg.roast} · 1:${profile.ratio}`)}">
+             <button type="button" id="btn-save-confirm" class="btn active">${esc(L.save_confirm)}</button>
+             <button type="button" id="btn-save-cancel" class="btn">${esc(L.save_cancel)}</button>
+           </div>`
+        : "";
 
       const grindBlock = profile.grindHint
         ? `<div class="pg-grind-box">
@@ -3297,11 +4074,11 @@
           ${BASE_STYLES}
           .pg-layout {
             display: grid;
-            grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+            grid-template-columns: minmax(275px, 345px) minmax(0, 1fr);
             gap: 16px;
             align-items: start;
           }
-          @media (max-width: 820px) {
+          @media (max-width: 840px) {
             .pg-layout { grid-template-columns: 1fr; }
           }
           .pg-panel {
@@ -3319,30 +4096,26 @@
             margin: 0 0 10px;
           }
           .pg-sec-title.spaced {
-            margin-top: 16px;
-            padding-top: 14px;
+            margin-top: 15px;
+            padding-top: 13px;
             border-top: 1px solid var(--maro-border);
           }
-          .pg-field { margin-bottom: 11px; }
+          .pg-field { margin-bottom: 10px; }
           .pg-field:last-child { margin-bottom: 0; }
           .pg-label {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-size: 0.75rem;
+            font-size: 0.74rem;
             font-weight: 600;
             color: var(--maro-muted);
             margin-bottom: 5px;
           }
-          .pg-pills {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-          }
+          .pg-pills { display: flex; flex-wrap: wrap; gap: 5px; }
           .pg-pill {
             font: inherit;
-            font-size: 0.76rem;
-            padding: 5px 9px;
+            font-size: 0.75rem;
+            padding: 5px 8.5px;
             border-radius: 9px;
             border: 1px solid var(--maro-border);
             background: rgba(127, 127, 127, 0.08);
@@ -3364,10 +4137,7 @@
             color: #ffffff;
             font-weight: 600;
           }
-          .pg-pill-hint {
-            font-size: 0.66rem;
-            opacity: 0.72;
-          }
+          .pg-pill-hint { font-size: 0.65rem; opacity: 0.72; }
           .pg-select {
             width: 100%;
             font: inherit;
@@ -3379,16 +4149,8 @@
             color: var(--maro-text);
             cursor: pointer;
           }
-          .pg-dose-row {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-          }
-          .pg-range {
-            flex: 1;
-            accent-color: var(--maro-accent-bright);
-            cursor: pointer;
-          }
+          .pg-dose-row { display: flex; align-items: center; gap: 10px; }
+          .pg-range { flex: 1; accent-color: var(--maro-accent-bright); cursor: pointer; }
           .pg-dose-val {
             min-width: 52px;
             text-align: right;
@@ -3397,17 +4159,30 @@
             color: var(--maro-gold);
             font-variant-numeric: tabular-nums;
           }
-          .pg-results {
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            min-width: 0;
-          }
+          .pg-results { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
           .pg-box {
             background: rgba(127, 127, 127, 0.05);
             border: 1px solid var(--maro-border);
             border-radius: 14px;
             padding: 13px 14px;
+          }
+          .pg-coach {
+            background: rgba(144, 33, 138, 0.07);
+            border-color: rgba(197, 91, 197, 0.28);
+          }
+          .pg-coach-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+          .pg-coach-summary { font-size: 0.79rem; color: var(--maro-text); line-height: 1.4; }
+          .pg-coach-grinder {
+            margin-top: 6px;
+            font-size: 0.78rem;
+            color: var(--maro-gold);
+            font-weight: 600;
+          }
+          .pg-coach-toast {
+            margin-top: 6px;
+            font-size: 0.76rem;
+            color: #4ade80;
+            font-weight: 600;
           }
           .pg-box-head {
             display: flex;
@@ -3415,10 +4190,10 @@
             align-items: center;
             gap: 8px;
             flex-wrap: wrap;
-            margin-bottom: 10px;
+            margin-bottom: 8px;
           }
           .pg-box-title {
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             font-weight: 700;
             letter-spacing: 0.04em;
             text-transform: uppercase;
@@ -3426,25 +4201,27 @@
           }
           .pg-legend {
             display: flex;
-            gap: 12px;
+            gap: 11px;
             flex-wrap: wrap;
-            font-size: 0.72rem;
+            font-size: 0.71rem;
             color: var(--maro-muted);
           }
-          .pg-legend span {
-            display: inline-flex;
+          .pg-legend span { display: inline-flex; align-items: center; gap: 5px; }
+          .pg-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+          .pg-hover-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
             align-items: center;
-            gap: 5px;
-          }
-          .pg-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            display: inline-block;
+            min-height: 20px;
+            font-size: 0.75rem;
+            color: var(--maro-muted);
+            margin-bottom: 6px;
+            font-variant-numeric: tabular-nums;
           }
           .pg-stages {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
             gap: 9px;
           }
           .pg-stage {
@@ -3454,14 +4231,20 @@
             border-radius: 12px;
             background: rgba(127, 127, 127, 0.06);
             border: 1px solid var(--maro-border);
+            transition: opacity 0.16s ease, border-color 0.16s ease;
+          }
+          .pg-stage.done {
+            border-color: rgba(74, 222, 128, 0.45);
+            opacity: 0.78;
           }
           .pg-stage-num {
-            width: 24px;
-            height: 24px;
+            width: 26px;
+            height: 26px;
             border-radius: 50%;
             background: rgba(144, 33, 138, 0.24);
             border: 1px solid rgba(197, 91, 197, 0.45);
             color: var(--maro-accent-bright);
+            font: inherit;
             font-size: 0.76rem;
             font-weight: 700;
             display: flex;
@@ -3469,6 +4252,12 @@
             justify-content: center;
             flex-shrink: 0;
             margin-top: 1px;
+            cursor: pointer;
+          }
+          .pg-stage-num.checked {
+            background: rgba(34, 197, 94, 0.22);
+            border-color: rgba(74, 222, 128, 0.6);
+            color: #4ade80;
           }
           .pg-stage-body { min-width: 0; flex: 1; }
           .pg-stage-head {
@@ -3478,12 +4267,9 @@
             gap: 6px;
             margin-bottom: 4px;
           }
-          .pg-stage-name {
-            font-weight: 700;
-            font-size: 0.84rem;
-          }
+          .pg-stage-name { font-weight: 700; font-size: 0.84rem; }
           .pg-mode-badge {
-            font-size: 0.66rem;
+            font-size: 0.65rem;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.05em;
@@ -3500,28 +4286,103 @@
             color: var(--maro-flow);
             border: 1px solid rgba(94, 163, 247, 0.35);
           }
-          .pg-stage-sentence {
-            font-size: 0.8rem;
-            line-height: 1.4;
-            margin-bottom: 5px;
-          }
-          .pg-stage-stop {
-            font-size: 0.76rem;
-            margin-bottom: 4px;
-          }
+          .pg-stage-sentence { font-size: 0.79rem; line-height: 1.4; margin-bottom: 5px; }
+          .pg-stage-stop { font-size: 0.76rem; margin-bottom: 4px; }
           .pg-stop-lbl { color: var(--maro-muted); }
           .pg-stage-note {
-            font-size: 0.72rem;
+            font-size: 0.71rem;
             color: var(--maro-muted);
             line-height: 1.35;
             border-top: 1px dashed var(--maro-border);
             padding-top: 5px;
-            margin-top: 4px;
+            margin-top: 5px;
+          }
+          .pg-ft-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 6px 0 4px;
+            padding-top: 5px;
+            border-top: 1px solid var(--maro-border);
+          }
+          .pg-ft-ctrl {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            font-size: 0.69rem;
+            color: var(--maro-muted);
+          }
+          .pg-step {
+            font: inherit;
+            width: 21px;
+            height: 21px;
+            border-radius: 6px;
+            border: 1px solid var(--maro-border);
+            background: rgba(127, 127, 127, 0.14);
+            color: var(--maro-text);
+            cursor: pointer;
+            font-weight: 700;
+            line-height: 1;
+            padding: 0;
+          }
+          .pg-step:hover {
+            border-color: var(--maro-accent-bright);
+            background: rgba(144, 33, 138, 0.2);
+          }
+          .pg-expert-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+          }
+          .pg-expert-item {
+            background: rgba(127, 127, 127, 0.06);
+            border: 1px solid var(--maro-border);
+            border-radius: 12px;
+            padding: 11px 12px;
+          }
+          .pg-favs-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 12px;
+            font-size: 0.75rem;
+          }
+          .pg-favs-lbl { color: var(--maro-gold); font-weight: 700; }
+          .pg-fav-chip {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 999px;
+            border: 1px solid var(--maro-border);
+            background: rgba(127, 127, 127, 0.09);
+            overflow: hidden;
+          }
+          .pg-fav-load, .pg-fav-del {
+            font: inherit;
+            font-size: 0.74rem;
+            background: transparent;
+            border: none;
+            color: var(--maro-text);
+            cursor: pointer;
+            padding: 4px 8px;
+          }
+          .pg-fav-load:hover { background: rgba(144, 33, 138, 0.2); }
+          .pg-fav-del { color: var(--maro-muted); padding: 4px 7px 4px 2px; }
+          .pg-fav-del:hover { color: #f87171; }
+          .pg-save-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 12px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: rgba(144, 33, 138, 0.1);
+            border: 1px solid rgba(197, 91, 197, 0.35);
           }
           .pg-notes {
             margin: 0;
             padding-left: 18px;
-            font-size: 0.8rem;
+            font-size: 0.79rem;
             line-height: 1.5;
             color: var(--maro-text);
           }
@@ -3533,7 +4394,7 @@
             background: rgba(245, 158, 11, 0.12);
             border: 1px solid rgba(245, 158, 11, 0.35);
             color: var(--maro-gold);
-            font-size: 0.8rem;
+            font-size: 0.79rem;
             line-height: 1.45;
           }
           .pg-grind-title {
@@ -3559,6 +4420,12 @@
             color: #4ade80;
             background: rgba(34, 197, 94, 0.12);
           }
+          .pg-temp-kpi {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+          }
         </style>
         <ha-card>
           <div class="header-row">
@@ -3578,18 +4445,33 @@
                     }</button>`
                   : ""
               }
-              <button type="button" id="btn-copy-profile" class="btn active">${this._copied ? `✓ ${esc(L.copied)}` : esc(L.copy_profile)}</button>
+              <button type="button" id="btn-toggle-save" class="btn">★ ${esc(L.save_fav)}</button>
+              <button type="button" id="btn-copy-profile" class="btn active">${this._copiedMode === "text" ? `✓ ${esc(L.copied)}` : esc(L.copy_profile)}</button>
+              <button type="button" id="btn-copy-forum" class="btn">${this._copiedMode === "markdown" ? `✓ ${esc(L.copied)}` : esc(L.copy_forum)}</button>
               <button type="button" id="btn-reset-profile" class="btn">${esc(L.reset)}</button>
             </div>
           </div>
+
+          ${saveBarHtml}
+          ${presetsHtml}
 
           <div class="pg-layout">
             <div class="pg-panel">
               <div class="pg-sec-title">${esc(L.sec_beans)}</div>
 
               <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.archetype)}</span></div>
+                ${this._renderPills("archetype", L.archetype_opts, this._pg.archetype)}
+              </div>
+
+              <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.roast)}</span></div>
                 ${this._renderPills("roast", L.roast_opts, this._pg.roast)}
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.process)}</span></div>
+                ${this._renderPills("process", L.process_opts, this._pg.process)}
               </div>
 
               <div class="pg-field">
@@ -3658,32 +4540,67 @@
                 </div>
                 <div class="kpi">
                   <div class="kpi-label">${esc(L.kpi_temp)}</div>
-                  <div class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</div>
+                  <div class="pg-temp-kpi">
+                    <span class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</span>
+                    ${
+                      this._showFineTune
+                        ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5">−</button><button type="button" class="pg-step" data-temp-d="0.5">+</button></span>`
+                        : ""
+                    }
+                  </div>
                 </div>
                 <div class="kpi">
                   <div class="kpi-label">${esc(L.kpi_time)}</div>
                   <div class="kpi-val">~${sim.totalTime} s</div>
                 </div>
+                <div class="kpi">
+                  <div class="kpi-label">${esc(L.kpi_first_drip)}</div>
+                  <div class="kpi-val">~${sim.firstDrip} s</div>
+                </div>
               </div>
+
+              ${this._renderCoachPanel(L, lang)}
 
               <div class="pg-box">
                 <div class="pg-box-head">
                   <div class="pg-box-title">${esc(L.chart_title)}</div>
-                  <div class="pg-legend">
-                    <span><i class="pg-dot" style="background:var(--maro-accent-bright)"></i>${esc(L.leg_pressure)}</span>
-                    <span><i class="pg-dot" style="background:var(--maro-flow)"></i>${esc(L.leg_flow)}</span>
-                    <span><i class="pg-dot" style="background:var(--maro-gold)"></i>${esc(L.leg_weight)}</span>
+                  <div class="controls">
+                    ${
+                      hasActualShot
+                        ? `<button type="button" id="btn-toggle-overlay" class="btn${this._showOverlay ? " active" : ""}">${esc(L.overlay_btn)}</button>`
+                        : ""
+                    }
                   </div>
                 </div>
+                <div class="pg-legend" style="margin-bottom:6px;">
+                  <span><i class="pg-dot" style="background:var(--maro-accent-bright)"></i>${esc(L.leg_pressure)}</span>
+                  <span><i class="pg-dot" style="background:var(--maro-flow)"></i>${esc(L.leg_flow)}</span>
+                  <span><i class="pg-dot" style="background:var(--maro-gold)"></i>${esc(L.leg_weight)}</span>
+                  ${
+                    this._showOverlay && hasActualShot
+                      ? `<span><i class="pg-dot" style="background:#ffffff"></i>${esc(L.leg_actual_p)}</span>
+                         <span><i class="pg-dot" style="background:var(--maro-teal)"></i>${esc(L.leg_actual_f)}</span>`
+                      : ""
+                  }
+                </div>
+                <div id="pg-hover-readout" class="pg-hover-bar">${esc(L.hover_hint)}</div>
                 ${this._buildSvgChart(sim, profile, L)}
               </div>
 
               <div class="pg-box">
                 <div class="pg-box-head">
-                  <div class="pg-box-title">${esc(L.stages_title)}</div>
-                  <span style="font-size:0.72rem;color:var(--maro-muted)">${esc(L.stages_hint)}</span>
+                  <div>
+                    <div class="pg-box-title">${esc(L.stages_title)}</div>
+                    <div style="font-size:0.71rem;color:var(--maro-muted);margin-top:2px;">${esc(this._viewMode === "extreme" ? L.checklist_hint : L.expert_hint)}</div>
+                  </div>
+                  <div class="controls">
+                    <button type="button" id="btn-mode-extreme" class="btn${this._viewMode === "extreme" ? " active" : ""}">${esc(L.mode_extreme)}</button>
+                    <button type="button" id="btn-mode-expert" class="btn${this._viewMode === "expert" ? " active" : ""}">${esc(L.mode_expert)}</button>
+                    <button type="button" id="btn-toggle-ft" class="btn${this._showFineTune ? " active" : ""}">✎ ${esc(L.finetune_btn)}</button>
+                    ${hasTweaks ? `<button type="button" id="btn-clear-ft" class="btn danger">${esc(L.finetune_reset)}</button>` : ""}
+                  </div>
                 </div>
-                <div class="pg-stages">${stageCardsHtml}</div>
+                ${this._viewMode === "extreme" ? `<div class="pg-stages">${stageCardsHtml}</div>` : expertViewHtml}
               </div>
 
               <div class="pg-box">
@@ -3715,6 +4632,8 @@
           const val = btn.getAttribute("data-val");
           if (field && val !== null) {
             this._pg[field] = val;
+            if (field === "archetype") this._tweaks = {};
+            this._checkedStages.clear();
             this._saveState();
             this._render();
           }
@@ -3758,12 +4677,116 @@
         }
       });
 
+      this.shadowRoot.getElementById("btn-adapt-shot")?.addEventListener("click", () => {
+        this._adaptFromLastShot(L);
+      });
+
+      this.shadowRoot.getElementById("btn-toggle-overlay")?.addEventListener("click", () => {
+        this._showOverlay = !this._showOverlay;
+        this._render();
+      });
+
+      this.shadowRoot.getElementById("btn-mode-extreme")?.addEventListener("click", () => {
+        this._viewMode = "extreme";
+        this._render();
+      });
+      this.shadowRoot.getElementById("btn-mode-expert")?.addEventListener("click", () => {
+        this._viewMode = "expert";
+        this._render();
+      });
+      this.shadowRoot.getElementById("btn-toggle-ft")?.addEventListener("click", () => {
+        this._showFineTune = !this._showFineTune;
+        this._render();
+      });
+      this.shadowRoot.getElementById("btn-clear-ft")?.addEventListener("click", () => {
+        this._tweaks = {};
+        this._saveState();
+        this._render();
+      });
+
+      this.shadowRoot.querySelectorAll("[data-temp-d]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this._applyTweak(null, "tempDelta", Number(btn.getAttribute("data-temp-d")));
+        });
+      });
+
+      this.shadowRoot.querySelectorAll("[data-st]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this._applyTweak(
+            Number(btn.getAttribute("data-st")),
+            btn.getAttribute("data-k"),
+            Number(btn.getAttribute("data-d"))
+          );
+        });
+      });
+
+      this.shadowRoot.querySelectorAll("[data-check-stage]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-check-stage"));
+          if (this._checkedStages.has(idx)) this._checkedStages.delete(idx);
+          else this._checkedStages.add(idx);
+          this._render();
+        });
+      });
+
+      // Favorites save/load/delete
+      this.shadowRoot.getElementById("btn-toggle-save")?.addEventListener("click", () => {
+        this._showSaveBar = !this._showSaveBar;
+        this._render();
+      });
+      this.shadowRoot.getElementById("btn-save-cancel")?.addEventListener("click", () => {
+        this._showSaveBar = false;
+        this._render();
+      });
+      this.shadowRoot.getElementById("btn-save-confirm")?.addEventListener("click", () => {
+        const inp = this.shadowRoot.getElementById("inp-preset-name");
+        const name = (inp?.value || "").trim() || `Profile 1:${profile.ratio}`;
+        const next = {
+          name,
+          pg: { ...this._pg },
+          tweaks: JSON.parse(JSON.stringify(this._tweaks || {})),
+        };
+        this._presets = [next, ...this._presets.filter((p) => p.name !== name)].slice(0, 12);
+        this._savePresets();
+        this._showSaveBar = false;
+        this._render();
+      });
+
+      this.shadowRoot.querySelectorAll("[data-load-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-load-preset"));
+          const pr = this._presets[idx];
+          if (pr && pr.pg) {
+            this._pg = { ...PG_DEFAULTS, ...pr.pg };
+            this._tweaks = pr.tweaks && typeof pr.tweaks === "object" ? JSON.parse(JSON.stringify(pr.tweaks)) : {};
+            this._checkedStages.clear();
+            this._saveState();
+            this._render();
+          }
+        });
+      });
+
+      this.shadowRoot.querySelectorAll("[data-del-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-del-preset"));
+          this._presets.splice(idx, 1);
+          this._savePresets();
+          this._render();
+        });
+      });
+
+      // Clipboard exports
       this.shadowRoot.getElementById("btn-copy-profile")?.addEventListener("click", () => {
-        this._copyProfileToClipboard(profile, sim, L);
+        this._copyProfileToClipboard(profile, sim, L, "text");
+      });
+      this.shadowRoot.getElementById("btn-copy-forum")?.addEventListener("click", () => {
+        this._copyProfileToClipboard(profile, sim, L, "markdown");
       });
 
       this.shadowRoot.getElementById("btn-reset-profile")?.addEventListener("click", () => {
         this._pg = { ...PG_DEFAULTS };
+        this._tweaks = {};
+        this._checkedStages.clear();
         if (this._config.default_dose !== undefined) {
           const d = Number(this._config.default_dose);
           if (Number.isFinite(d) && d >= 7 && d <= 28) this._pg.dose = pgRound1(d);
@@ -3775,6 +4798,20 @@
         }
         this._render();
       });
+
+      // 60-FPS Interactive SVG hover / touch crosshair (no full DOM re-render!)
+      const svg = this.shadowRoot.getElementById("pg-svg");
+      if (svg) {
+        svg.addEventListener("mousemove", (ev) => this._updateHoverCrosshair(ev.clientX));
+        svg.addEventListener(
+          "touchmove",
+          (ev) => {
+            if (ev.touches[0]) this._updateHoverCrosshair(ev.touches[0].clientX);
+          },
+          { passive: true }
+        );
+        svg.addEventListener("mouseleave", () => this._clearHoverCrosshair(L));
+      }
     }
   }
 
@@ -3793,6 +4830,7 @@
       tab_profiles: "Profilsuche",
       tab_roasters: "Kaffees & Röster",
       dose_entity: "Dosis-Sensor / Mühlen-Entität für Auto-Sync (optional)",
+      grinder_entity: "Mahlgrad-Sensor (z. B. Mahlkönig E64 WS, optional)",
       default_dose: "Standard-Dosis in Gramm (optional)",
     },
     en: {
@@ -3806,6 +4844,7 @@
       tab_profiles: "Profile Search",
       tab_roasters: "Coffees & Roasters",
       dose_entity: "Dose sensor / grinder entity for auto-sync (optional)",
+      grinder_entity: "Grind setting sensor (e.g. Mahlkönig E64 WS, optional)",
       default_dose: "Default dose in grams (optional)",
     },
   };
@@ -3934,6 +4973,7 @@
       { name: "title", selector: { text: {} } },
       { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
       { name: "dose_entity", selector: { entity: { domain: ["sensor", "number", "input_number"] } } },
+      { name: "grinder_entity", selector: { entity: { domain: ["sensor", "number"] } } },
       { name: "default_dose", selector: { number: { min: 7, max: 28, step: 0.5, unit_of_measurement: "g", mode: "box" } } },
     ],
   };
@@ -3950,7 +4990,7 @@
     ["maro-stats-card", MaroStatsCard, "MARO Model 1: Statistics & Top Beans", "7/30/90-day daily shot chart and top roasters, coffees & profiles"],
     ["maro-maintenance-card", MaroMaintenanceCard, "MARO Model 1: Machine Cockpit", "Live local status, Preheat/Sleep & Profile control, maintenance rings, water, energy & smart plug"],
     ["maro-explore-card", MaroExploreCard, "MARO Model 1: Library & Explorer", "Search shots, community profiles with QR codes & roaster catalog"],
-    ["maro-profile-generator-card", MaroProfileGeneratorCard, "MARO Model 1: Profile Generator", "Offline rule-based 4-stage Extreme Mode profile generator with curve preview & HA dose sync"],
+    ["maro-profile-generator-card", MaroProfileGeneratorCard, "MARO Model 1: Profile Generator", "MARO Profile Studio: 5 archetypes, process rules, headroom/erosion physics, live last-shot overlay, Dial-In Coach, stage fine-tuning & favorites"],
   ];
 
   window.customCards = window.customCards || [];

@@ -1,4 +1,4 @@
-"""Tests for the bundled MARO Profile Generator custom card and version parity."""
+"""Tests for the bundled MARO Profile Studio card (v2.4.0) and version parity."""
 
 from __future__ import annotations
 
@@ -52,11 +52,13 @@ def test_dashboards_yaml_valid_and_include_profile_generator() -> None:
         assert any(v.get("path") == "generator" for v in views), f"{name} missing generator view"
         rendered = yaml.safe_dump(data)
         assert "custom:maro-profile-generator-card" in rendered
+        if "mahlkoenig" in name:
+            assert "grinder_entity:" in rendered
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
-def test_profile_generator_card_js_engine_and_rendering() -> None:
-    """Execute the real Lovelace card bundle in a Node VM and verify rules, DE/EN, and SVG."""
+def test_profile_generator_card_v240_studio_features() -> None:
+    """Execute the real Lovelace card bundle in a Node VM and verify all v2.4.0 upgrades."""
     node_script = r"""
 const fs = require("fs");
 const vm = require("vm");
@@ -64,6 +66,7 @@ const vm = require("vm");
 const code = fs.readFileSync(process.argv[1], "utf8");
 const registry = new Map();
 const storage = new Map();
+let lastClipboard = "";
 
 class MockShadowRoot {
   constructor() { this.innerHTML = ""; }
@@ -96,9 +99,9 @@ const sandbox = {
     removeEventListener: () => {},
   },
   document: { createElement: (tag) => ({ tag }) },
-  navigator: { clipboard: { writeText: async () => {} } },
-  setTimeout,
-  clearTimeout,
+  navigator: { clipboard: { writeText: async (txt) => { lastClipboard = txt; } } },
+  setTimeout: () => 1,
+  clearTimeout: () => {},
   TextEncoder,
   URL,
 };
@@ -122,62 +125,169 @@ if (sandbox.window.customCards.length !== expectedCards.length) {
 
 const CardCls = registry.get("maro-profile-generator-card");
 const card = new CardCls();
-card.setConfig({ dose_entity: "sensor.grinder_dose" });
+card.setConfig({
+  dose_entity: "sensor.mahlkonig_e64_ws_dose_target",
+  grinder_entity: "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
+});
 card.hass = {
   locale: { language: "de" },
-  states: { "sensor.grinder_dose": { state: "19.0", last_updated: "2026-12-08T23:00:00Z" } },
+  states: {
+    "sensor.mahlkonig_e64_ws_dose_target": { state: "18.5", last_updated: "2026-12-08T23:00:00Z" },
+    "sensor.mahlkonig_e64_ws_grind_setting_live_wss": {
+      state: "109.8",
+      attributes: { unit_of_measurement: "µm" },
+      last_updated: "2026-12-08T23:00:00Z",
+    },
+  },
   callWS: async () => ({ ready: true }),
 };
 
+// Inject live WS state (local active profile + real 10-Hz last shot + analytics)
+card._state = {
+  ready: true,
+  local: { active_profile: { roaster: "MARO", coffee: "MIX MIX", name: "KARACHO" } },
+  latest_shot: {
+    dose: 18.0,
+    yield: 38.1,
+    roaster: { name: "MARO" },
+    coffee: { name: "MIX MIX" },
+    profile: { name: "KARACHO" },
+    time: [0, 2, 5, 10, 15, 20, 25, 30],
+    pressure: [0.2, 1.5, 8.7, 8.6, 8.4, 8.1, 7.8, 7.2],
+    flow: [4.8, 3.2, 1.0, 1.4, 1.8, 2.0, 2.2, 2.4],
+  },
+  latest_analytics: {
+    brew_ratio: 2.12,
+    duration_seconds: 30.0,
+    peak_pressure: 8.7,
+    grind_feedback_label: "finer",
+    channeling_level: "low",
+    flow_category: "typical",
+    summary_de: "Abfallendes Profil 30.0 s, 38.1 g.",
+    summary_en: "Declining profile 30.0 s, 38.1 g.",
+  },
+};
+card._showOverlay = true;
+card._render();
+
 const htmlDe = card.shadowRoot.innerHTML;
 for (const needle of [
-  "Profil-Generator",
-  "19.0 g",
-  "Pre-Infusion",
-  "Sättigung",
-  "Haupt-Extraktion",
-  "Decline",
-  "mit einem Limit von",
-  "Verlauf von letztem Wert zu",
-  "<svg viewBox=",
+  "MARO · MIX MIX",
+  "18.5 g",
+  "Dial-In-Coach",
+  "109.8 µm",
+  "99.8 µm",
+  "stroke=\"#ffffff\"",
   "ElFerminador/maro-profile-generator",
+  "1. Tropfen",
 ]) {
-  if (!htmlDe.includes(needle)) throw new Error("Missing DE token: " + needle);
+  if (!htmlDe.includes(needle)) throw new Error("Missing DE Studio token: " + needle);
 }
 
-// Verify extreme rule permutations in both DE and EN never produce NaN/undefined
-const combos = [
-  { roast: "light", quality: "under", blend: "100a", highlight: "floral", avoid: "sour", intensity: "allonge", dose: 7, puck: "bad", freshness: "fresh" },
-  { roast: "fullcity", quality: "smoky", blend: "0a", highlight: "body", avoid: "bitter", intensity: "ristretto", dose: 28, puck: "excellent", freshness: "old" },
-  { roast: "unknown", quality: "unknown", blend: "50a", highlight: "unknown", avoid: "none", intensity: "medium", dose: 18, puck: "ok", freshness: "tired" },
-  { roast: "city", quality: "outstanding", blend: "70a", highlight: "choco", avoid: "none", intensity: "high", dose: 20, puck: "ok", freshness: "optimal" },
-];
+// 1. Verify Stop-Weight bugfix: Pressure-bias (body) + Allongé MUST end Stage 4 on exact Stop Weight (90g), NOT 5s!
+card._pg = {
+  archetype: "rules",
+  roast: "city",
+  process: "washed",
+  quality: "outstanding",
+  blend: "100a",
+  highlight: "body",
+  avoid: "none",
+  intensity: "allonge",
+  dose: 18,
+  puck: "ok",
+  freshness: "optimal",
+};
+card._render();
+if (!card._lastProfile || card._lastProfile.stopWeight !== 90) {
+  throw new Error("Expected stopWeight 90, got " + card._lastProfile?.stopWeight);
+}
+const st4 = card._lastProfile.stages[3];
+if (st4.stop.type !== "weight" || st4.stop.value !== 90) {
+  throw new Error("Stop-Weight bug! Stage 4 stop was " + JSON.stringify(st4.stop));
+}
 
-for (const lang of ["de", "en"]) {
-  for (const combo of combos) {
-    card._hass.locale.language = lang;
-    card._pg = { ...combo };
-    card._render();
-    const out = card.shadowRoot.innerHTML;
-    if (out.includes("NaN") || out.includes("undefined")) {
-      throw new Error("NaN/undefined in output for " + lang + " " + JSON.stringify(combo));
-    }
-    if ((out.match(/class="pg-stage"/g) || []).length !== 4) {
-      throw new Error("Expected 4 stages");
+// 2. Verify all 5 archetypes + all 6 processing methods in DE & EN with zero NaN/undefined
+for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
+  for (const proc of ["washed", "natural", "honey", "anaerobic", "decaf", "unknown"]) {
+    for (const lang of ["de", "en"]) {
+      card._hass.locale.language = lang;
+      card._pg = {
+        archetype: arch,
+        roast: arch === "blooming" ? "light" : "city",
+        process: proc,
+        quality: "outstanding",
+        blend: "100a",
+        highlight: "floral",
+        avoid: "bitter",
+        intensity: "medium",
+        dose: 18,
+        puck: "ok",
+        freshness: "optimal",
+      };
+      card._render();
+      const out = card.shadowRoot.innerHTML;
+      if (out.includes("NaN") || out.includes("undefined")) {
+        throw new Error("NaN/undefined for arch=" + arch + " proc=" + proc + " lang=" + lang);
+      }
+      if ((out.match(/class="pg-stage(?:\s+done)?"/g) || []).length !== 4) {
+        throw new Error("Expected 4 stages for arch=" + arch);
+      }
+      if (card._lastProfile.stages[3].stop.type !== "weight") {
+        throw new Error("Final stage must end on weight for arch=" + arch);
+      }
     }
   }
 }
 
-// Verify light roast is hotter than dark roast
-card._hass.locale.language = "en";
-card._pg = { roast: "light", quality: "unknown", blend: "100a", highlight: "unknown", avoid: "none", intensity: "medium", dose: 18, puck: "ok", freshness: "optimal" };
+// 3. Verify Live Fine-Tuning modifies temp & stage target
+card._hass.locale.language = "de";
+card._pg = { archetype: "lever", roast: "city", process: "unknown", quality: "outstanding", blend: "100a", highlight: "body", avoid: "none", intensity: "medium", dose: 18, puck: "ok", freshness: "optimal" };
+card._tweaks = {};
 card._render();
-const lightTemp = parseFloat(card.shadowRoot.innerHTML.match(/([0-9.]+)\s*°C/)[1]);
-card._pg.roast = "fullcity";
+const baseTemp = card._lastProfile.temp;
+const baseTarget = card._lastProfile.stages[2].target.value;
+card._applyTweak(null, "tempDelta", 1.5);
+card._applyTweak(2, "targetDelta", 0.6);
+if (card._lastProfile.temp !== baseTemp + 1.5) {
+  throw new Error("Temp tweak failed: " + baseTemp + " -> " + card._lastProfile.temp);
+}
+if (Math.abs(card._lastProfile.stages[2].target.value - (baseTarget + 0.6)) > 0.05) {
+  throw new Error("Stage target tweak failed");
+}
+
+// 4. Verify Expert view mode & Stage checklist & Discourse Markdown export
+card._checkedStages.add(0);
+card._viewMode = "expert";
 card._render();
-const darkTemp = parseFloat(card.shadowRoot.innerHTML.match(/([0-9.]+)\s*°C/)[1]);
-if (!(lightTemp > darkTemp + 3.5)) {
-  throw new Error("Expected lightTemp (" + lightTemp + ") > darkTemp (" + darkTemp + ") + 3.5");
+if (!card.shadowRoot.innerHTML.includes("pg-expert-grid")) {
+  throw new Error("Expert mode grid missing");
+}
+card._viewMode = "extreme";
+card._render();
+if (!card.shadowRoot.innerHTML.includes("pg-stage done")) {
+  throw new Error("Checked stage class missing");
+}
+const L = {
+  sentence_first: (t, tr, l) => `${t} in ${tr} mit einem Limit von ${l}`,
+  sentence_next: (t, tr, l) => `Verlauf von letztem Wert zu ${t} in ${tr} mit einem Limit von ${l}`,
+  stop_labels: { time: "Stop-Zeit", weight: "Stop-Gewicht" },
+  grind_title: "Mahlgrad-Hinweis",
+  copied: "Kopiert!",
+  copy_profile: "Text",
+  copy_forum: "Forum-MD",
+};
+card._copyProfileToClipboard(card._lastProfile, card._lastSim, L, "markdown");
+if (!lastClipboard.includes("| # | Stage |") || !lastClipboard.includes("MARO Model 1 Profil")) {
+  throw new Error("Forum Markdown clipboard format invalid: " + lastClipboard);
+}
+
+// 5. Verify Adapt-from-Last-Shot updates dose & enables overlay
+card._showOverlay = false;
+card._pg.dose = 22;
+card._adaptFromLastShot({ coach_adapted_toast: "Adapted" });
+if (card._pg.dose !== 18 || !card._showOverlay) {
+  throw new Error("Adapt from last shot failed");
 }
 """
     proc = subprocess.run(

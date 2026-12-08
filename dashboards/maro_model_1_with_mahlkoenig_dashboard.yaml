@@ -469,6 +469,7 @@ views:
         column_span: 2
         cards:
           - type: custom:maro-profile-generator-card
-            dose_entity: sensor.maro_model_1_last_shot_dose
+            dose_entity: sensor.mahlkonig_e64_ws_dose_target
+            grinder_entity: sensor.mahlkonig_e64_ws_grind_setting_live_wss
             grid_options:
               columns: full
