@@ -1,4 +1,7 @@
 # MARO Model 1 for Home Assistant
+<!-- ressl-badges -->
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python](https://img.shields.io/badge/Python-3776AB)
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ressl&repository=maro-model-1&category=integration)
 [![GitHub Release](https://badgen.net/github/tag/ressl/maro-model-1?color=90218A&label=release)](https://github.com/ressl/maro-model-1/releases)
@@ -174,7 +177,9 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch) · [@ressl](https://github.com/ressl)).
 
-If this integration makes your daily espresso routine better, consider supporting development: [Buy Me a Coffee](https://buymeacoffee.com/ressl).
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/ressl)
+
+If this integration makes your daily espresso routine better, consider supporting development.
 
 Licensed under the [MIT License](LICENSE).
 
