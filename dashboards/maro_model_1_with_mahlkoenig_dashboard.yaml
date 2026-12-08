@@ -455,3 +455,20 @@ views:
                 name: GbS Shot-Fenster (s)
               - entity: update.mahlkonig_e64_ws_firmware
                 name: E64 WS Firmware
+
+  # ---------------------------------------------------------------------------
+  # VIEW 5: MARO PROFIL-GENERATOR (100 % OFFLINE + DOSIS-SYNC)
+  # ---------------------------------------------------------------------------
+  - title: Profil-Generator
+    path: generator
+    icon: mdi:tune-variant
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:maro-profile-generator-card
+            dose_entity: sensor.maro_model_1_last_shot_dose
+            grid_options:
+              columns: full

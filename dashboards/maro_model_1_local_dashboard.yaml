@@ -101,3 +101,16 @@ views:
                 name: Auto-Standby (Minuten, 0 = aus)
               - entity: button.maro_model_1_force_refresh
                 name: Status & Profile aktualisieren
+
+  - title: Profil-Generator
+    path: generator
+    icon: mdi:tune-variant
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:maro-profile-generator-card
+            grid_options:
+              columns: full

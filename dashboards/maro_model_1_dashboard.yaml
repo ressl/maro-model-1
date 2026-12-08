@@ -221,3 +221,20 @@ views:
                 name: Letztes Changelog
               - entity: sensor.maro_model_1_shot_library_count
                 name: Bezüge in Cloud-Datenbank
+
+  # ---------------------------------------------------------------------------
+  # VIEW 4: MARO PROFIL-GENERATOR (100 % OFFLINE)
+  # ---------------------------------------------------------------------------
+  - title: Profil-Generator
+    path: generator
+    icon: mdi:tune-variant
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:maro-profile-generator-card
+            dose_entity: sensor.maro_model_1_last_shot_dose
+            grid_options:
+              columns: full

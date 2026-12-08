@@ -11,7 +11,7 @@
 [![License: MIT](https://badgen.net/badge/License/MIT/purple)](LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/ressl)
 
-Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Lovelace Custom Cards with visual UI editors**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine.
+Full-featured **Home Assistant Custom Integration**, **5 zero-dependency Lovelace Custom Cards with visual UI editors**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine.
 
 Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinning**, **automatic DHCP LAN discovery**, **graceful offline handling**, and **optional [MARO Home](https://home.maro.coffee) Cloud** integration for 10 Hz shot curves, extraction analytics, lifetime maintenance counters, and Home Assistant Energy & Water dashboards.
 
@@ -83,6 +83,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 | `custom:maro-shot-card` | Hybrid / Cloud | **10 Hz Interactive Shotviewer:** pressure, flow, targets, Bluetooth/virtual scale, puck resistance, stage shading, shot-vs-shot comparison, animated replay, 5-zone grind feedback bar, channeling badge, stage breakdown, and offline SVG QR sharing. |
 | `custom:maro-stats-card` | Hybrid / Cloud | **Analytics & Leaderboards:** selectable 7 / 30 / 90-day daily consumption bar chart + expandable Top Roasters, Top Coffees, and Top Profiles rankings. |
 | `custom:maro-explore-card` | Hybrid / Cloud | **Library & Explorer:** 3-tab explorer for your Shot Library, Community & Curated Profile Search (with scannable offline QR codes), and Coffees & Roasters catalog. |
+| `custom:maro-profile-generator-card` | Local / Hybrid / Cloud *(100 % Offline)* | **MARO Profile Generator:** Rule-based 4-stage Extreme Mode profile generator (adapted under MIT from [`ElFerminador/maro-profile-generator`](https://github.com/ElFerminador/maro-profile-generator)) with interactive SVG pressure/flow/weight preview, MARO Home Extreme Mode stage wording, rationale & grind hints, one-click clipboard copy, and automatic HA dose/bean sync. |
 
 ![MARO Model 1 30-Day Statistics and Bean Rankings](docs/images/analytics-stats.png)
 
@@ -93,10 +94,10 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 ## Ready-to-Import Dashboards & Automation Blueprints
 
 ### Dashboards ([`dashboards/`](dashboards/))
-- [`dashboards/maro_model_1_local_dashboard.yaml`](dashboards/maro_model_1_local_dashboard.yaml) — **100 % Local Firmware 2.2+ Cockpit** (includes the 3-step Cascading Profile Browser)
-- [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 3-view Hybrid Home Assistant Sections Dashboard (Desktop & Tablet)
+- [`dashboards/maro_model_1_local_dashboard.yaml`](dashboards/maro_model_1_local_dashboard.yaml) — **100 % Local Firmware 2.2+ Cockpit** (includes the 3-step Cascading Profile Browser & Profile Generator)
+- [`dashboards/maro_model_1_dashboard.yaml`](dashboards/maro_model_1_dashboard.yaml) — 4-view Hybrid Home Assistant Sections Dashboard (Desktop & Tablet, incl. Profile Generator)
 - [`dashboards/maro_model_1_mobile.yaml`](dashboards/maro_model_1_mobile.yaml) — Compact Mobile / Wall-Tablet Dashboard
-- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — 4-view Combined Espresso Bar Dashboard pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws) *(Note: automatic MARO -> E64 WS Grind-by-Sync requires **Hybrid mode** on MARO because MARO's local Firmware 2.2 API does not expose shot weight `yield_g`; the E64 WS side itself runs 100 % locally).*
+- [`dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml`](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) — 5-view Combined Espresso Bar Dashboard pairing MARO Model 1 with [Mahlkönig E64 WS](https://github.com/ressl/mahlkoenig-e64-ws) *(incl. Profile Generator; note: automatic MARO -> E64 WS Grind-by-Sync requires **Hybrid mode** on MARO because MARO's local Firmware 2.2 API does not expose shot weight `yield_g`; the E64 WS side itself runs 100 % locally).*
 
 ### Automation Blueprints ([`blueprints/automation/maro_model_1/`](blueprints/automation/maro_model_1/))
 - **`local_machine_alerts.yaml`** *(100 % local)* — Push notifications when preheated (`preheated`), water tank is empty (`water_empty`), or a fault (`panic`) occurs.
@@ -172,6 +173,10 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 ```
 
 ---
+
+## Credits & Acknowledgments
+
+- **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
 
 ## Author, Support & License
 

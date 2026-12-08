@@ -2,17 +2,18 @@
  * MARO Model 1 — Custom Lovelace Cards Suite (Zero Dependencies)
  *
  * Cards included:
- *  - custom:maro-shot-card         (10 Hz Shotviewer, Comparison, Playback, Analytics, QR Share, Write Actions)
- *  - custom:maro-stats-card        (7/30/90d Consumption Chart + Top Roasters, Coffees & Profiles)
- *  - custom:maro-maintenance-card  (Machine Cockpit, Maintenance Rings, Energy/Water, Optional Smart Plug)
- *  - custom:maro-explore-card      (Shot Library, Community Profile Search + QR, Roasters & Create Coffee)
+ *  - custom:maro-shot-card               (10 Hz Shotviewer, Comparison, Playback, Analytics, QR Share, Write Actions)
+ *  - custom:maro-stats-card              (7/30/90d Consumption Chart + Top Roasters, Coffees & Profiles)
+ *  - custom:maro-maintenance-card        (Machine Cockpit, Maintenance Rings, Energy/Water, Optional Smart Plug)
+ *  - custom:maro-explore-card            (Shot Library, Community Profile Search + QR, Roasters & Create Coffee)
+ *  - custom:maro-profile-generator-card  (Offline Rule-Based 4-Stage Extreme Mode Profile Generator, MIT adapted from ElFerminador/maro-profile-generator)
  */
 
 (() => {
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.2.1";
+  const VERSION = "2.3.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -2366,6 +2367,1418 @@
   }
 
   // ===========================================================================
+  // CARD 5: custom:maro-profile-generator-card — Offline 4-Stage Profile Generator
+  // Rule engine adapted under MIT License from ElFerminador/maro-profile-generator
+  // (inspired by Stéphane Ribes' Decent Espresso Profile Generator).
+  // ===========================================================================
+  const PG_STORAGE_KEY = "maro_model_1_profile_generator_v1";
+  const PG_DEFAULTS = {
+    roast: "city",
+    quality: "outstanding",
+    blend: "100a",
+    highlight: "floral",
+    avoid: "bitter",
+    intensity: "medium",
+    dose: 18,
+    puck: "ok",
+    freshness: "optimal",
+  };
+
+  const PG_I18N = {
+    de: {
+      kicker: "MARO MODEL 1 · EXTREME MODE",
+      title: "Profil-Generator",
+      subtitle: "Regelbasiertes 4-Stage-Profil zum direkten Eingeben im Expert/Extreme Mode",
+      sec_beans: "01 Bohnen & Setup",
+      sec_shot: "02 Shot & Frische",
+      roast: "Röstgrad",
+      roast_opts: [
+        ["light", "Hell", "Cinnamon"],
+        ["city", "Mittel", "City"],
+        ["fullcity", "Dunkel", "Full City+"],
+        ["unknown", "Unbekannt", ""],
+      ],
+      quality: "Röstqualität",
+      quality_opts: [
+        ["under", "Unterentw.", ""],
+        ["smoky", "Rauchig", ""],
+        ["outstanding", "Herausragend", ""],
+        ["unknown", "Unbekannt", ""],
+      ],
+      blend: "Arabica / Robusta",
+      blend_opts: [
+        ["100a", "100 % Arabica"],
+        ["80a", "80 % Arabica / 20 % Robusta"],
+        ["70a", "70 % Arabica / 30 % Robusta"],
+        ["60a", "60 % Arabica / 40 % Robusta"],
+        ["50a", "50 / 50 Blend"],
+        ["20a", "20 % Arabica / 80 % Robusta"],
+        ["0a", "100 % Robusta"],
+      ],
+      highlight: "Hervorheben",
+      highlight_opts: [
+        ["body", "Body", ""],
+        ["sweet", "Süße & Säure", ""],
+        ["floral", "Floral / Frucht", ""],
+        ["choco", "Schoko / Nuss", ""],
+        ["unknown", "Neutral", ""],
+      ],
+      avoid: "Vermeiden",
+      avoid_opts: [
+        ["sour", "Säure", ""],
+        ["bitter", "Bitterkeit", ""],
+        ["none", "Nichts", ""],
+      ],
+      intensity: "Intensität",
+      intensity_opts: [
+        ["allonge", "Allongé (1:5,0 · 4.5–5.5 % TDS)"],
+        ["low", "Tief (1:2,8 · 7.0–8.0 % TDS)"],
+        ["medium", "Mittel (1:2,2 · 8.0–9.5 % TDS)"],
+        ["high", "Hoch (1:1,8 · 9.5–11.0 % TDS)"],
+        ["ristretto", "Ristretto (1:1,5 · 11.0–12.5 % TDS)"],
+      ],
+      dose: "Dosis (g)",
+      puck: "Puck Prep",
+      puck_opts: [
+        ["bad", "Kann besser", ""],
+        ["ok", "OK", ""],
+        ["excellent", "Exzellent", "WDT / Level"],
+      ],
+      freshness: "Bohnen-Frische",
+      freshness_opts: [
+        ["fresh", "Frisch", "< 4 Tage"],
+        ["optimal", "Optimal", "4–21 Tage"],
+        ["tired", "Müde", "offen"],
+        ["old", "Alt", "> 6 Wo."],
+      ],
+      kpi_ratio: "Brew Ratio",
+      kpi_weight: "Stop-Gewicht",
+      kpi_temp: "Temperatur",
+      kpi_time: "Shot-Zeit",
+      chart_title: "Druck & Fluss (Vorschau)",
+      leg_pressure: "Druck (bar)",
+      leg_flow: "Fluss (ml/s)",
+      leg_weight: "Waage (g)",
+      stages_title: "Profile Sequence",
+      stages_hint: "Zum Eingeben im Extreme Mode",
+      why_title: "Warum dieses Profil?",
+      grind_title: "Mahlgrad-Hinweis",
+      copy_profile: "Profil kopieren",
+      copied: "Kopiert!",
+      reset: "Reset",
+      sync_ha_dose: "aus HA übernehmen",
+      synced_ha_dose: "HA-Dosis aktiv",
+      active_bean: "Aktiv",
+      stage_names: {
+        pi: "Pre-Infusion",
+        sat: "Sättigung",
+        main: "Haupt-Extraktion",
+        dec: "Decline",
+      },
+      stage_notes: {
+        pi: "Sanftes Befeuchten, Druck baut sich passiv auf",
+        sat: "Druck aufbauen, Puck gleichmäßig sättigen",
+        main_flow: "Hauptextraktion mit konstantem Fluss",
+        main_pressure: "Hauptextraktion am Peak-Druck",
+        dec: "Sanftes Ausklingen (Lever-Style), reduziert Tail-End-Bitterkeit",
+      },
+      stop_labels: {
+        time: "Stop-Zeit",
+        pressure: "Stop-Druck",
+        flow: "Stop-Fluss",
+        weight: "Stop-Gewicht",
+      },
+      sentence_first: (target, trans, limit) => `${target} in ${trans} mit einem Limit von ${limit}`,
+      sentence_next: (target, trans, limit) => `Verlauf von letztem Wert zu ${target} in ${trans} mit einem Limit von ${limit}`,
+      notes: {
+        roast_light: "Helle Röstung: +2,0 °C, längere Pre-Infusion und sanfterer Peak, um dichte Bohnen gleichmäßig zu extrahieren.",
+        roast_dark: "Dunkle Röstung: -2,0 °C und sanfterer Peak-Druck, um Bitternoten zu vermeiden.",
+        qual_under: "Unterentwickelte Röstung: +1,0 °C, um scharfe Säure zu mildern.",
+        qual_smoky: "Rauchige / überröstete Bohne: -1,5 °C und geringerer Druck gegen Bitterkeit.",
+        robusta_high: (pct) => `Hoher Robusta-Anteil (${pct} %): tiefere Temperatur, sanfterer Peak und kürzere Pre-Infusion, damit die Crema nicht ins Bittere kippt.`,
+        robusta_low: (pct) => `Robusta-Anteil (${pct} %): leicht kühler und sanfter extrahieren (mehr Zellulose, weniger Öl).`,
+        hl_body: "Body hervorheben: Pressure-Profil mit höherem Peak-Druck.",
+        hl_sweet: "Süße & Säure hervorheben: Flow-Profil mit moderatem Druck.",
+        hl_floral: "Florale / fruchtige Noten hervorheben: tieferer Druck, niedrigerer Fluss und längere Pre-Infusion.",
+        hl_choco: "Schokolade & Nüsse hervorheben: leicht höherer Druck und etwas mehr Fluss.",
+        avoid_sour: "Säure vermeiden: +0,5 °C und längere Pre-Infusion für höhere Extraktion.",
+        avoid_bitter: "Bitterkeit vermeiden: -0,5 °C, tieferer Peak und sanfter Decline am Ende.",
+        puck_bad: "Schwächerer Puck Prep: sanfterer Druck und Fluss zur Reduktion von Channeling.",
+        puck_excellent: "Exzellenter Puck Prep: Profil kann sauber am Ziel-Optimum gefahren werden.",
+        fresh_fresh: "Sehr frische Bohnen (< 4 Tage): längere Pre-Infusion zum CO₂-Entgasen und sanfterer Peak gegen Channeling.",
+        fresh_tired: "Müde Bohnen (länger offen): +0,5 °C und kürzere Pre-Infusion zum Ausgleich.",
+        fresh_old: "Alte Bohnen (> 6 Wochen): +1,0 °C, kürzere Pre-Infusion und sanfterer Druck gegen Tail-End-Bitterkeit.",
+        default_balanced: "Ausgewogenes Standard-4-Stage-Profil als Ausgangspunkt für dein Dial-In.",
+      },
+      grind: {
+        fresh: "Frische Bohnen: etwas gröber mahlen als sonst, da viel CO₂ zusätzlichen Widerstand erzeugt.",
+        tired: "Müde Bohnen: leicht feiner mahlen, um die Extraktion auszugleichen.",
+        old: "Alte Bohnen: deutlich feiner mahlen, da wenig CO₂ vorhanden ist und der Puck mehr Widerstand braucht.",
+      },
+      credit_prefix: "100 % lokal · Regelwerk adaptiert aus",
+      credit_inspired: "inspiriert von Stéphane Ribes",
+    },
+    en: {
+      kicker: "MARO MODEL 1 · EXTREME MODE",
+      title: "Profile Generator",
+      subtitle: "Rule-based 4-stage profile ready to enter in MARO Expert/Extreme Mode",
+      sec_beans: "01 Beans & Setup",
+      sec_shot: "02 Shot & Freshness",
+      roast: "Roast Level",
+      roast_opts: [
+        ["light", "Light", "Cinnamon"],
+        ["city", "Medium", "City"],
+        ["fullcity", "Dark", "Full City+"],
+        ["unknown", "Unknown", ""],
+      ],
+      quality: "Roast Quality",
+      quality_opts: [
+        ["under", "Underdev.", ""],
+        ["smoky", "Smoky", ""],
+        ["outstanding", "Outstanding", ""],
+        ["unknown", "Unknown", ""],
+      ],
+      blend: "Arabica / Robusta",
+      blend_opts: [
+        ["100a", "100% Arabica"],
+        ["80a", "80% Arabica / 20% Robusta"],
+        ["70a", "70% Arabica / 30% Robusta"],
+        ["60a", "60% Arabica / 40% Robusta"],
+        ["50a", "50 / 50 Blend"],
+        ["20a", "20% Arabica / 80% Robusta"],
+        ["0a", "100% Robusta"],
+      ],
+      highlight: "Highlight",
+      highlight_opts: [
+        ["body", "Body", ""],
+        ["sweet", "Sweet & Acid", ""],
+        ["floral", "Floral / Fruit", ""],
+        ["choco", "Choco / Nut", ""],
+        ["unknown", "Neutral", ""],
+      ],
+      avoid: "Avoid",
+      avoid_opts: [
+        ["sour", "Sourness", ""],
+        ["bitter", "Bitterness", ""],
+        ["none", "Nothing", ""],
+      ],
+      intensity: "Intensity",
+      intensity_opts: [
+        ["allonge", "Allongé (1:5.0 · 4.5–5.5% TDS)"],
+        ["low", "Low (1:2.8 · 7.0–8.0% TDS)"],
+        ["medium", "Medium (1:2.2 · 8.0–9.5% TDS)"],
+        ["high", "High (1:1.8 · 9.5–11.0% TDS)"],
+        ["ristretto", "Ristretto (1:1.5 · 11.0–12.5% TDS)"],
+      ],
+      dose: "Dose (g)",
+      puck: "Puck Prep",
+      puck_opts: [
+        ["bad", "Needs work", ""],
+        ["ok", "OK", ""],
+        ["excellent", "Excellent", "WDT / Level"],
+      ],
+      freshness: "Bean Freshness",
+      freshness_opts: [
+        ["fresh", "Fresh", "< 4 days"],
+        ["optimal", "Optimal", "4–21 days"],
+        ["tired", "Tired", "opened"],
+        ["old", "Old", "> 6 wks"],
+      ],
+      kpi_ratio: "Brew Ratio",
+      kpi_weight: "Stop Weight",
+      kpi_temp: "Temperature",
+      kpi_time: "Shot Time",
+      chart_title: "Pressure & Flow (Preview)",
+      leg_pressure: "Pressure (bar)",
+      leg_flow: "Flow (ml/s)",
+      leg_weight: "Scale (g)",
+      stages_title: "Profile Sequence",
+      stages_hint: "Enter directly in Extreme Mode",
+      why_title: "Why this profile?",
+      grind_title: "Grind Hint",
+      copy_profile: "Copy Profile",
+      copied: "Copied!",
+      reset: "Reset",
+      sync_ha_dose: "from HA",
+      synced_ha_dose: "HA dose synced",
+      active_bean: "Active",
+      stage_names: {
+        pi: "Pre-Infusion",
+        sat: "Saturation",
+        main: "Main Extraction",
+        dec: "Decline",
+      },
+      stage_notes: {
+        pi: "Gentle wetting while puck pressure builds passively",
+        sat: "Build pressure and saturate the puck evenly",
+        main_flow: "Main extraction with steady flow control",
+        main_pressure: "Main extraction at peak target pressure",
+        dec: "Gentle lever-style decline to reduce tail-end bitterness",
+      },
+      stop_labels: {
+        time: "Stop Time",
+        pressure: "Stop Pressure",
+        flow: "Stop Flow",
+        weight: "Stop Weight",
+      },
+      sentence_first: (target, trans, limit) => `${target} in ${trans} with a limit of ${limit}`,
+      sentence_next: (target, trans, limit) => `Transition from last value to ${target} in ${trans} with a limit of ${limit}`,
+      notes: {
+        roast_light: "Light roast: +2.0 °C, longer pre-infusion, and softer peak to penetrate dense beans.",
+        roast_dark: "Dark roast: -2.0 °C and gentler peak pressure to prevent bitter notes.",
+        qual_under: "Underdeveloped roast: +1.0 °C to tame sharp acidity.",
+        qual_smoky: "Smoky / over-roasted beans: -1.5 °C and lower pressure to reduce bitterness.",
+        robusta_high: (pct) => `High Robusta share (${pct}%): lower temp, softer peak, and shorter pre-infusion to keep crema smooth.`,
+        robusta_low: (pct) => `Robusta share (${pct}%): slightly cooler and gentler extraction (more cellulose, less oil).`,
+        hl_body: "Highlight body: pressure-driven profile with higher peak pressure.",
+        hl_sweet: "Highlight sweetness & acidity: flow-driven profile at moderate pressure.",
+        hl_floral: "Highlight floral / fruity notes: lower pressure, lower flow, and extended pre-infusion.",
+        hl_choco: "Highlight chocolate & nuts: slightly higher pressure and flow.",
+        avoid_sour: "Avoid sourness: +0.5 °C and longer pre-infusion to increase extraction.",
+        avoid_bitter: "Avoid bitterness: -0.5 °C, lower peak, and smooth declining finish.",
+        puck_bad: "Weaker puck prep: gentler pressure and flow to reduce channeling risk.",
+        puck_excellent: "Excellent puck prep: profile can safely target peak extraction.",
+        fresh_fresh: "Very fresh beans (< 4 days): longer pre-infusion to degas CO₂ and gentler peak against channeling.",
+        fresh_tired: "Tired beans (open for days): +0.5 °C and shorter pre-infusion to compensate.",
+        fresh_old: "Old beans (> 6 weeks): +1.0 °C, shorter pre-infusion, and softer pressure against tail-end bitterness.",
+        default_balanced: "Balanced 4-stage baseline profile as a starting point for dialing in.",
+      },
+      grind: {
+        fresh: "Fresh beans: grind slightly coarser than usual, as excess CO₂ adds puck resistance.",
+        tired: "Tired beans: grind slightly finer to compensate for lower resistance.",
+        old: "Old beans: grind noticeably finer, as low CO₂ requires finer particles for proper resistance.",
+      },
+      credit_prefix: "100% local · Rules adapted from",
+      credit_inspired: "inspired by Stéphane Ribes",
+    },
+  };
+
+  function pgRound1(x) {
+    return Math.round(x * 10) / 10;
+  }
+
+  function pgRound2(x) {
+    return Math.round(x * 100) / 100;
+  }
+
+  function buildGeneratedProfile(rawState, lang = "en") {
+    const L = PG_I18N[lang] || PG_I18N.en;
+    const s = { ...PG_DEFAULTS, ...(rawState || {}) };
+    const dose = Math.max(7, Math.min(28, Number(s.dose) || 18));
+
+    let temp = 92.5;
+    let peakPressure = 8.5;
+    let mainFlow = 2.5;
+    let preInfTime = 10;
+    const notes = [];
+
+    // Roast level
+    if (s.roast === "light") {
+      temp += 2.0;
+      preInfTime += 4;
+      peakPressure -= 0.5;
+      notes.push(L.notes.roast_light);
+    } else if (s.roast === "fullcity") {
+      temp -= 2.0;
+      peakPressure -= 0.5;
+      notes.push(L.notes.roast_dark);
+    }
+
+    // Roast quality
+    if (s.quality === "under") {
+      temp += 1.0;
+      notes.push(L.notes.qual_under);
+    } else if (s.quality === "smoky") {
+      temp -= 1.5;
+      peakPressure -= 0.5;
+      notes.push(L.notes.qual_smoky);
+    }
+
+    // Arabica / Robusta blend
+    const robustaMap = { "100a": 0, "80a": 0.2, "70a": 0.3, "60a": 0.4, "50a": 0.5, "20a": 0.8, "0a": 1.0 };
+    const robustaShare = robustaMap[s.blend] ?? 0;
+    if (robustaShare > 0) {
+      temp -= 2.0 * robustaShare;
+      peakPressure -= 1.0 * robustaShare;
+      preInfTime -= 2 * robustaShare;
+      const pct = Math.round(robustaShare * 100);
+      notes.push(robustaShare >= 0.5 ? L.notes.robusta_high(pct) : L.notes.robusta_low(pct));
+    }
+
+    // Highlight
+    let modeBias = "mixed";
+    if (s.highlight === "body") {
+      peakPressure += 0.5;
+      modeBias = "pressure";
+      notes.push(L.notes.hl_body);
+    } else if (s.highlight === "sweet") {
+      peakPressure -= 0.5;
+      mainFlow = 1.8;
+      modeBias = "flow";
+      notes.push(L.notes.hl_sweet);
+    } else if (s.highlight === "floral") {
+      peakPressure -= 1.0;
+      mainFlow = 1.7;
+      preInfTime += 2;
+      modeBias = "flow";
+      notes.push(L.notes.hl_floral);
+    } else if (s.highlight === "choco") {
+      peakPressure += 0.3;
+      mainFlow = 2.2;
+      modeBias = "pressure";
+      notes.push(L.notes.hl_choco);
+    }
+
+    // Avoid
+    if (s.avoid === "sour") {
+      temp += 0.5;
+      preInfTime += 1;
+      notes.push(L.notes.avoid_sour);
+    } else if (s.avoid === "bitter") {
+      peakPressure -= 0.3;
+      temp -= 0.5;
+      notes.push(L.notes.avoid_bitter);
+    }
+
+    // Intensity -> brew ratio
+    const ratioMap = { allonge: 5.0, low: 2.8, medium: 2.2, high: 1.8, ristretto: 1.5 };
+    const ratio = ratioMap[s.intensity] ?? 2.2;
+
+    // Puck prep
+    if (s.puck === "bad") {
+      peakPressure -= 0.5;
+      mainFlow -= 0.2;
+      notes.push(L.notes.puck_bad);
+    } else if (s.puck === "excellent") {
+      notes.push(L.notes.puck_excellent);
+    }
+
+    // Bean freshness
+    let grindHint = "";
+    if (s.freshness === "fresh") {
+      preInfTime += 3;
+      peakPressure -= 0.3;
+      grindHint = L.grind.fresh;
+      notes.push(L.notes.fresh_fresh);
+    } else if (s.freshness === "tired") {
+      temp += 0.5;
+      preInfTime -= 1;
+      grindHint = L.grind.tired;
+      notes.push(L.notes.fresh_tired);
+    } else if (s.freshness === "old") {
+      temp += 1.0;
+      peakPressure -= 0.4;
+      preInfTime -= 2;
+      grindHint = L.grind.old;
+      notes.push(L.notes.fresh_old);
+    }
+
+    if (notes.length === 0) {
+      notes.push(L.notes.default_balanced);
+    }
+
+    // Clamp physical safety bounds
+    temp = pgRound1(Math.max(84.0, Math.min(98.0, temp)));
+    peakPressure = pgRound1(Math.max(4.5, Math.min(10.0, peakPressure)));
+    mainFlow = pgRound1(Math.max(1.0, Math.min(4.5, mainFlow)));
+    preInfTime = pgRound1(Math.max(5.0, preInfTime));
+    const stopWeight = pgRound1(dose * ratio);
+
+    const stages = [];
+
+    // Stage 1: Pre-Infusion
+    stages.push({
+      name: L.stage_names.pi,
+      mode: "flow",
+      target: { value: 2.5, unit: "ml/s" },
+      transitionTime: 5,
+      limit: { value: 3.5, unit: "bar" },
+      stop: { type: "time", value: preInfTime, unit: "s" },
+      notes: L.stage_notes.pi,
+    });
+
+    // Stage 2: Saturation
+    const satPressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
+    stages.push({
+      name: L.stage_names.sat,
+      mode: "pressure",
+      target: { value: satPressure, unit: "bar" },
+      transitionTime: 1.5,
+      limit: { value: 5.0, unit: "ml/s" },
+      stop: { type: "time", value: 8, unit: "s" },
+      notes: L.stage_notes.sat,
+    });
+
+    // Stage 3: Main Extraction
+    const peakStopType = s.highlight === "body" || s.highlight === "choco" || modeBias === "pressure" ? "time" : "weight";
+    const peakStopValue = peakStopType === "weight" ? Math.max(2, pgRound1(stopWeight - 4)) : 7;
+
+    if (modeBias === "flow") {
+      stages.push({
+        name: L.stage_names.main,
+        mode: "flow",
+        target: { value: mainFlow, unit: "ml/s" },
+        transitionTime: 1.5,
+        limit: { value: peakPressure, unit: "bar" },
+        stop: { type: peakStopType, value: peakStopValue, unit: peakStopType === "weight" ? "g" : "s" },
+        notes: L.stage_notes.main_flow,
+      });
+    } else {
+      stages.push({
+        name: L.stage_names.main,
+        mode: "pressure",
+        target: { value: peakPressure, unit: "bar" },
+        transitionTime: 1.5,
+        limit: { value: 5.0, unit: "ml/s" },
+        stop: { type: peakStopType, value: peakStopValue, unit: peakStopType === "weight" ? "g" : "s" },
+        notes: L.stage_notes.main_pressure,
+      });
+    }
+
+    // Stage 4: Decline
+    const declinePressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
+    const declineStop =
+      modeBias === "pressure"
+        ? { type: "time", value: 5, unit: "s" }
+        : { type: "weight", value: stopWeight, unit: "g" };
+
+    stages.push({
+      name: L.stage_names.dec,
+      mode: "pressure",
+      target: { value: declinePressure, unit: "bar" },
+      transitionTime: 1.5,
+      limit: { value: 5.0, unit: "ml/s" },
+      stop: declineStop,
+      notes: L.stage_notes.dec,
+    });
+
+    return {
+      dose,
+      temp,
+      ratio: pgRound2(ratio),
+      stopWeight,
+      peakPressure,
+      mainFlow,
+      stages,
+      notes,
+      grindHint,
+    };
+  }
+
+  function simulateGeneratedProfile(profile, dose) {
+    const points = [];
+    let t = 0;
+    const dt = 0.2;
+    const absorbed = (Number(dose) || 18) * 2;
+    let totalVolume = 0;
+    let weight = 0;
+    let lastPressure = 0;
+    let lastFlow = 0;
+
+    for (const stage of profile.stages) {
+      let stageT = 0;
+      const startPressure = lastPressure;
+      const startFlow = lastFlow;
+      const targetVal = stage.target.value;
+      const trans = stage.transitionTime || 1;
+
+      while (stageT < 90) {
+        const ramp = Math.min(stageT / trans, 1);
+        let p;
+        let f;
+        if (stage.mode === "pressure") {
+          p = startPressure + (targetVal - startPressure) * ramp;
+          f = Math.min(stage.limit.value, Math.max(0, p * 0.32));
+        } else {
+          f = startFlow + (targetVal - startFlow) * ramp;
+          p = Math.min(stage.limit.value, Math.max(0, f * 3.1));
+        }
+
+        points.push({
+          t: pgRound1(t),
+          p: pgRound1(p),
+          f: pgRound1(f),
+          w: pgRound1(weight),
+          stage: stage.name,
+        });
+        lastPressure = p;
+        lastFlow = f;
+
+        totalVolume += f * dt;
+        weight = Math.max(0, totalVolume - absorbed);
+
+        const st = stage.stop;
+        if (st.type === "time" && stageT >= st.value) break;
+        if (st.type === "pressure" && p >= st.value) break;
+        if (st.type === "flow" && f >= st.value) break;
+        if (st.type === "weight" && weight >= st.value) break;
+
+        t += dt;
+        stageT += dt;
+      }
+    }
+    return {
+      points,
+      totalTime: pgRound1(t),
+      finalWeight: pgRound1(weight),
+    };
+  }
+
+  class MaroProfileGeneratorCard extends MaroBaseCard {
+    static getConfigElement() {
+      return document.createElement("maro-profile-generator-card-editor");
+    }
+
+    static getStubConfig() {
+      return {};
+    }
+
+    constructor() {
+      super();
+      this._pg = this._loadSavedState();
+      this._doseAutoApplied = false;
+      this._draggingDose = false;
+      this._copiedTimer = null;
+      this._copied = false;
+    }
+
+    connectedCallback() {
+      if (this.shadowRoot && !this.shadowRoot.innerHTML) {
+        this._render();
+      }
+    }
+
+    disconnectedCallback() {
+      if (this._copiedTimer) {
+        clearTimeout(this._copiedTimer);
+        this._copiedTimer = null;
+      }
+    }
+
+    getCardSize() {
+      return 10;
+    }
+
+    getGridOptions() {
+      return { columns: "full", min_columns: 6 };
+    }
+
+    setConfig(config) {
+      this._config = { ...(config || {}) };
+      if (this._config.default_dose !== undefined && !this._hasSavedState()) {
+        const d = Number(this._config.default_dose);
+        if (Number.isFinite(d) && d >= 7 && d <= 28) {
+          this._pg.dose = pgRound1(d);
+        }
+      }
+      this._render();
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      if (first) {
+        this._tryAutoSyncDose();
+        this._render();
+        // Lightweight non-blocking WS bootstrap to discover active coffee/dose
+        const stamp = this._computeEntityStamp(hass);
+        this._lastEntityStamp = stamp;
+        this._fetchBootstrap();
+      } else {
+        const stamp = this._computeEntityStamp(hass);
+        if (stamp && stamp !== this._lastEntityStamp) {
+          this._lastEntityStamp = stamp;
+          this._fetchBootstrap();
+        } else {
+          this._updateLiveHeaderBadges();
+        }
+      }
+    }
+
+    async _onStateLoaded() {
+      this._tryAutoSyncDose();
+    }
+
+    _hasSavedState() {
+      try {
+        return Boolean(window.localStorage.getItem(PG_STORAGE_KEY));
+      } catch {
+        return false;
+      }
+    }
+
+    _loadSavedState() {
+      try {
+        const raw = window.localStorage.getItem(PG_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            return { ...PG_DEFAULTS, ...parsed };
+          }
+        }
+      } catch {
+        // Ignore storage errors in restricted webviews
+      }
+      return { ...PG_DEFAULTS };
+    }
+
+    _saveState() {
+      try {
+        window.localStorage.setItem(PG_STORAGE_KEY, JSON.stringify(this._pg));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    _getHaDose() {
+      // Priority 1: Explicit configured dose_entity (e.g. Mahlkönig E64 WS or MARO dose sensor)
+      const entId = this._config?.dose_entity;
+      if (entId && this._hass?.states?.[entId]) {
+        const val = Number(this._hass.states[entId].state);
+        if (Number.isFinite(val) && val >= 7 && val <= 28) {
+          return pgRound1(val);
+        }
+      }
+      // Priority 2: Latest MARO shot dose from WS bootstrap
+      const wsDose = Number(this._state?.latest_shot?.dose);
+      if (Number.isFinite(wsDose) && wsDose >= 7 && wsDose <= 28) {
+        return pgRound1(wsDose);
+      }
+      // Priority 3: Any MARO last_shot_dose sensor in hass.states
+      if (this._hass?.states) {
+        const key = Object.keys(this._hass.states).find((id) =>
+          /^sensor\.(?:[a-z0-9_]+_)?maro_model_1_.*last_shot_dose$/.test(id)
+        );
+        if (key) {
+          const val = Number(this._hass.states[key].state);
+          if (Number.isFinite(val) && val >= 7 && val <= 28) {
+            return pgRound1(val);
+          }
+        }
+      }
+      return null;
+    }
+
+    _getActiveBeanLabel() {
+      const lp = this._state?.local_profiles?.active_profile;
+      if (lp && (lp.roaster || lp.coffee)) {
+        return [lp.roaster, lp.coffee].filter(Boolean).join(" · ");
+      }
+      const ls = this._state?.latest_shot;
+      if (ls && (ls.roaster || ls.coffee)) {
+        return [nestedName(ls.roaster), nestedName(ls.coffee)].filter(Boolean).join(" · ");
+      }
+      return "";
+    }
+
+    _tryAutoSyncDose() {
+      if (this._doseAutoApplied || this._hasSavedState() || this._config?.default_dose !== undefined) {
+        return;
+      }
+      const haDose = this._getHaDose();
+      if (haDose !== null) {
+        this._pg.dose = haDose;
+        this._doseAutoApplied = true;
+      }
+    }
+
+    _updateLiveHeaderBadges() {
+      const haDose = this._getHaDose();
+      const syncBtn = this.shadowRoot?.getElementById("btn-sync-dose");
+      if (syncBtn && haDose !== null) {
+        const lang = getLang(this._hass);
+        const L = PG_I18N[lang] || PG_I18N.en;
+        const same = Math.abs(haDose - Number(this._pg.dose)) < 0.05;
+        syncBtn.textContent = same ? `✓ ${haDose.toFixed(1)} g (${L.synced_ha_dose})` : `⚡ ${haDose.toFixed(1)} g ${L.sync_ha_dose}`;
+        syncBtn.classList.toggle("ok-pill", same);
+      }
+    }
+
+    _buildSvgChart(sim, profile, L) {
+      const W = 680;
+      const H = 228;
+      const pad = { l: 38, r: 38, t: 22, b: 26 };
+      const innerW = W - pad.l - pad.r;
+      const innerH = H - pad.t - pad.b;
+      const tMax = Math.max(sim.totalTime, 1);
+      const pMax = 12;
+      const fMax = 5;
+      const wMax = Math.max(profile.stopWeight * 1.12, 20);
+
+      const xs = (t) => pad.l + (t / tMax) * innerW;
+      const ysP = (p) => H - pad.b - (Math.min(p, pMax) / pMax) * innerH;
+      const ysF = (f) => H - pad.b - (Math.min(f, fMax) / fMax) * innerH;
+      const ysW = (w) => H - pad.b - (Math.min(w, wMax) / wMax) * innerH;
+
+      // Stage boundaries & alternating shading
+      const boundaries = [];
+      let prevStage = sim.points[0]?.stage || "";
+      for (let i = 1; i < sim.points.length; i++) {
+        if (sim.points[i].stage !== prevStage) {
+          boundaries.push({ t: sim.points[i].t, next: sim.points[i].stage });
+          prevStage = sim.points[i].stage;
+        }
+      }
+
+      let bands = "";
+      let labels = "";
+      let segStart = 0;
+      let segName = sim.points[0]?.stage || "";
+      const allSegs = [...boundaries, { t: tMax, next: "" }];
+      allSegs.forEach((b, idx) => {
+        const x1 = xs(segStart);
+        const x2 = xs(b.t);
+        if (idx % 2 === 0) {
+          bands += `<rect x="${x1.toFixed(1)}" y="${pad.t}" width="${Math.max(0, x2 - x1).toFixed(1)}" height="${innerH}" fill="rgba(197,91,197,0.06)"/>`;
+        }
+        if (idx > 0) {
+          bands += `<line x1="${x1.toFixed(1)}" y1="${pad.t}" x2="${x1.toFixed(1)}" y2="${H - pad.b}" stroke="rgba(197,91,197,0.22)" stroke-width="1" stroke-dasharray="3,3"/>`;
+        }
+        if (x2 - x1 > 34) {
+          const mid = (x1 + x2) / 2;
+          labels += `<text x="${mid.toFixed(1)}" y="${pad.t - 6}" fill="var(--maro-muted)" font-size="9.5" font-weight="700" text-anchor="middle" letter-spacing="0.4">${esc(segName.toUpperCase())}</text>`;
+        }
+        segStart = b.t;
+        segName = b.next;
+      });
+
+      // Grid & axes
+      let grid = "";
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.t + (i / 4) * innerH;
+        const pv = pMax - (i / 4) * pMax;
+        const fv = fMax - (i / 4) * fMax;
+        grid += `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="var(--maro-border)" stroke-width="1"/>`;
+        grid += `<text x="${pad.l - 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-accent-bright)" font-size="10" font-weight="600" text-anchor="end">${pv.toFixed(0)}</text>`;
+        grid += `<text x="${W - pad.r + 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-flow)" font-size="10" font-weight="600" text-anchor="start">${fv.toFixed(1)}</text>`;
+      }
+      const xTicks = 6;
+      for (let i = 0; i <= xTicks; i++) {
+        const x = pad.l + (i / xTicks) * innerW;
+        const tv = (i / xTicks) * tMax;
+        grid += `<text x="${x.toFixed(1)}" y="${H - 6}" fill="var(--maro-muted)" font-size="10" text-anchor="middle">${tv.toFixed(0)}s</text>`;
+      }
+
+      const pPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysP(pt.p).toFixed(1)}`);
+      const fPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysF(pt.f).toFixed(1)}`);
+      const wPts = sim.points.map((pt) => `${xs(pt.t).toFixed(1)},${ysW(pt.w).toFixed(1)}`);
+
+      const pPath = pPts.length ? `M ${pPts.join(" L ")}` : "";
+      const fPath = fPts.length ? `M ${fPts.join(" L ")}` : "";
+      const wPath = wPts.length ? `M ${wPts.join(" L ")}` : "";
+      const pArea =
+        pPts.length > 1
+          ? `M ${xs(sim.points[0].t).toFixed(1)},${H - pad.b} L ${pPts.join(" L ")} L ${xs(sim.points[sim.points.length - 1].t).toFixed(1)},${H - pad.b} Z`
+          : "";
+
+      return `
+        <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;" role="img" aria-label="${esc(L.chart_title)}">
+          <defs>
+            <linearGradient id="pg-press-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#c55bc5" stop-opacity="0.26"/>
+              <stop offset="100%" stop-color="#c55bc5" stop-opacity="0.01"/>
+            </linearGradient>
+          </defs>
+          ${bands}
+          ${grid}
+          ${labels}
+          ${pArea ? `<path d="${pArea}" fill="url(#pg-press-fill)"/>` : ""}
+          ${wPath ? `<path d="${wPath}" fill="none" stroke="var(--maro-gold)" stroke-width="1.6" stroke-dasharray="4,3" opacity="0.8"/>` : ""}
+          ${fPath ? `<path d="${fPath}" fill="none" stroke="var(--maro-flow)" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
+          ${pPath ? `<path d="${pPath}" fill="none" stroke="var(--maro-accent-bright)" stroke-width="2.6" stroke-linejoin="round"/>` : ""}
+        </svg>
+      `;
+    }
+
+    _copyProfileToClipboard(profile, sim, L) {
+      const bean = this._getActiveBeanLabel();
+      const lines = [
+        `MARO Model 1 Profile${bean ? ` (${bean})` : ""}`,
+        `Dose: ${profile.dose} g | Ratio: 1:${profile.ratio} | Stop Weight: ${profile.stopWeight} g | Temp: ${profile.temp} °C | Est. Time: ~${sim.totalTime} s`,
+        "",
+      ];
+      profile.stages.forEach((st, i) => {
+        const targetTxt = `${st.target.value} ${st.target.unit}`;
+        const limitTxt = `${st.limit.value} ${st.limit.unit}`;
+        const transTxt = `${st.transitionTime}s`;
+        const sentence =
+          i === 0
+            ? L.sentence_first(targetTxt, transTxt, limitTxt)
+            : L.sentence_next(targetTxt, transTxt, limitTxt);
+        const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
+        lines.push(`${i + 1}. ${st.name} [${st.mode.toUpperCase()}]: ${sentence} | ${stopLbl}: ${st.stop.value} ${st.stop.unit}`);
+      });
+      if (profile.grindHint) {
+        lines.push("", `${L.grind_title}: ${profile.grindHint}`);
+      }
+      const text = lines.join("\n");
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      this._copied = true;
+      const btn = this.shadowRoot?.getElementById("btn-copy-profile");
+      if (btn) btn.textContent = `✓ ${L.copied}`;
+      if (this._copiedTimer) clearTimeout(this._copiedTimer);
+      this._copiedTimer = setTimeout(() => {
+        this._copied = false;
+        const b = this.shadowRoot?.getElementById("btn-copy-profile");
+        if (b) b.textContent = L.copy_profile;
+      }, 1800);
+    }
+
+    _renderPills(field, options, activeVal) {
+      return `
+        <div class="pg-pills" data-field="${field}">
+          ${options
+            .map(([val, lbl, hint]) => {
+              const sel = val === activeVal ? " active" : "";
+              const hintHtml = hint ? `<span class="pg-pill-hint">${esc(hint)}</span>` : "";
+              return `<button type="button" class="pg-pill${sel}" data-field="${field}" data-val="${esc(val)}">${esc(lbl)}${hintHtml}</button>`;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
+    _render() {
+      if (!this.shadowRoot || this._draggingDose) return;
+      const lang = getLang(this._hass);
+      const L = PG_I18N[lang] || PG_I18N.en;
+      const profile = buildGeneratedProfile(this._pg, lang);
+      const sim = simulateGeneratedProfile(profile, this._pg.dose);
+      const haDose = this._getHaDose();
+      const activeBean = this._getActiveBeanLabel();
+      const title = this._config.title || L.title;
+      const doseSame = haDose !== null && Math.abs(haDose - Number(this._pg.dose)) < 0.05;
+
+      const stageCardsHtml = profile.stages
+        .map((st, i) => {
+          const isPress = st.mode === "pressure";
+          const modeLabel = isPress ? "Pressure" : "Flow";
+          const targetCol = isPress ? "var(--maro-accent-bright)" : "var(--maro-flow)";
+          const limitCol = isPress ? "var(--maro-flow)" : "var(--maro-accent-bright)";
+          const targetHtml = `<strong style="color:${targetCol}">${st.target.value} ${esc(st.target.unit)}</strong>`;
+          const limitHtml = `<strong style="color:${limitCol}">${st.limit.value} ${esc(st.limit.unit)}</strong>`;
+          const transHtml = `<strong>${st.transitionTime}s</strong>`;
+          const sentence =
+            i === 0
+              ? L.sentence_first(targetHtml, transHtml, limitHtml)
+              : L.sentence_next(targetHtml, transHtml, limitHtml);
+          const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
+          return `
+            <div class="pg-stage">
+              <div class="pg-stage-num">${i + 1}</div>
+              <div class="pg-stage-body">
+                <div class="pg-stage-head">
+                  <span class="pg-stage-name">${esc(st.name)}</span>
+                  <span class="pg-mode-badge ${st.mode}">${modeLabel}</span>
+                </div>
+                <div class="pg-stage-sentence">${sentence}</div>
+                <div class="pg-stage-stop">
+                  <span class="pg-stop-lbl">${esc(stopLbl)}:</span>
+                  <strong style="color:var(--maro-gold)">${st.stop.value} ${esc(st.stop.unit)}</strong>
+                </div>
+                <div class="pg-stage-note">${esc(st.notes)}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const grindBlock = profile.grindHint
+        ? `<div class="pg-grind-box">
+             <div class="pg-grind-title">${esc(L.grind_title)}</div>
+             <div>${esc(profile.grindHint)}</div>
+           </div>`
+        : "";
+
+      this.shadowRoot.innerHTML = `
+        <style>
+          ${BASE_STYLES}
+          .pg-layout {
+            display: grid;
+            grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+            gap: 16px;
+            align-items: start;
+          }
+          @media (max-width: 820px) {
+            .pg-layout { grid-template-columns: 1fr; }
+          }
+          .pg-panel {
+            background: rgba(127, 127, 127, 0.05);
+            border: 1px solid var(--maro-border);
+            border-radius: 14px;
+            padding: 14px;
+          }
+          .pg-sec-title {
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--maro-accent-bright);
+            margin: 0 0 10px;
+          }
+          .pg-sec-title.spaced {
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid var(--maro-border);
+          }
+          .pg-field { margin-bottom: 11px; }
+          .pg-field:last-child { margin-bottom: 0; }
+          .pg-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--maro-muted);
+            margin-bottom: 5px;
+          }
+          .pg-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+          }
+          .pg-pill {
+            font: inherit;
+            font-size: 0.76rem;
+            padding: 5px 9px;
+            border-radius: 9px;
+            border: 1px solid var(--maro-border);
+            background: rgba(127, 127, 127, 0.08);
+            color: var(--maro-text);
+            cursor: pointer;
+            transition: all 0.14s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            line-height: 1.25;
+          }
+          .pg-pill:hover {
+            border-color: var(--maro-accent-bright);
+            background: rgba(144, 33, 138, 0.14);
+          }
+          .pg-pill.active {
+            background: var(--maro-accent);
+            border-color: var(--maro-accent-bright);
+            color: #ffffff;
+            font-weight: 600;
+          }
+          .pg-pill-hint {
+            font-size: 0.66rem;
+            opacity: 0.72;
+          }
+          .pg-select {
+            width: 100%;
+            font: inherit;
+            font-size: 0.8rem;
+            padding: 7px 10px;
+            border-radius: 10px;
+            border: 1px solid var(--maro-border);
+            background: var(--maro-surface);
+            color: var(--maro-text);
+            cursor: pointer;
+          }
+          .pg-dose-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+          }
+          .pg-range {
+            flex: 1;
+            accent-color: var(--maro-accent-bright);
+            cursor: pointer;
+          }
+          .pg-dose-val {
+            min-width: 52px;
+            text-align: right;
+            font-weight: 700;
+            font-size: 0.88rem;
+            color: var(--maro-gold);
+            font-variant-numeric: tabular-nums;
+          }
+          .pg-results {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            min-width: 0;
+          }
+          .pg-box {
+            background: rgba(127, 127, 127, 0.05);
+            border: 1px solid var(--maro-border);
+            border-radius: 14px;
+            padding: 13px 14px;
+          }
+          .pg-box-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 10px;
+          }
+          .pg-box-title {
+            font-size: 0.82rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--maro-text);
+          }
+          .pg-legend {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 0.72rem;
+            color: var(--maro-muted);
+          }
+          .pg-legend span {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+          }
+          .pg-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+          }
+          .pg-stages {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 9px;
+          }
+          .pg-stage {
+            display: flex;
+            gap: 10px;
+            padding: 10px 11px;
+            border-radius: 12px;
+            background: rgba(127, 127, 127, 0.06);
+            border: 1px solid var(--maro-border);
+          }
+          .pg-stage-num {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: rgba(144, 33, 138, 0.24);
+            border: 1px solid rgba(197, 91, 197, 0.45);
+            color: var(--maro-accent-bright);
+            font-size: 0.76rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            margin-top: 1px;
+          }
+          .pg-stage-body { min-width: 0; flex: 1; }
+          .pg-stage-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 4px;
+          }
+          .pg-stage-name {
+            font-weight: 700;
+            font-size: 0.84rem;
+          }
+          .pg-mode-badge {
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 2px 7px;
+            border-radius: 999px;
+          }
+          .pg-mode-badge.pressure {
+            background: rgba(144, 33, 138, 0.2);
+            color: var(--maro-accent-bright);
+            border: 1px solid rgba(197, 91, 197, 0.35);
+          }
+          .pg-mode-badge.flow {
+            background: rgba(94, 163, 247, 0.18);
+            color: var(--maro-flow);
+            border: 1px solid rgba(94, 163, 247, 0.35);
+          }
+          .pg-stage-sentence {
+            font-size: 0.8rem;
+            line-height: 1.4;
+            margin-bottom: 5px;
+          }
+          .pg-stage-stop {
+            font-size: 0.76rem;
+            margin-bottom: 4px;
+          }
+          .pg-stop-lbl { color: var(--maro-muted); }
+          .pg-stage-note {
+            font-size: 0.72rem;
+            color: var(--maro-muted);
+            line-height: 1.35;
+            border-top: 1px dashed var(--maro-border);
+            padding-top: 5px;
+            margin-top: 4px;
+          }
+          .pg-notes {
+            margin: 0;
+            padding-left: 18px;
+            font-size: 0.8rem;
+            line-height: 1.5;
+            color: var(--maro-text);
+          }
+          .pg-notes li { margin-bottom: 4px; }
+          .pg-grind-box {
+            margin-top: 10px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            color: var(--maro-gold);
+            font-size: 0.8rem;
+            line-height: 1.45;
+          }
+          .pg-grind-title {
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            margin-bottom: 3px;
+          }
+          .pg-footer {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid var(--maro-border);
+            font-size: 0.7rem;
+            color: var(--maro-muted);
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+          }
+          button.btn.ok-pill {
+            border-color: rgba(74, 222, 128, 0.4);
+            color: #4ade80;
+            background: rgba(34, 197, 94, 0.12);
+          }
+        </style>
+        <ha-card>
+          <div class="header-row">
+            <div>
+              <div class="kicker">
+                <span>${esc(L.kicker)}</span>
+                ${activeBean ? `<span class="badge">${esc(L.active_bean)}: ${esc(activeBean)}</span>` : ""}
+              </div>
+              <h2 class="title">${esc(title)}</h2>
+              <div class="subtitle">${esc(L.subtitle)}</div>
+            </div>
+            <div class="controls">
+              ${
+                haDose !== null
+                  ? `<button type="button" id="btn-sync-dose" class="btn${doseSame ? " ok-pill" : ""}">${
+                      doseSame ? `✓ ${haDose.toFixed(1)} g (${esc(L.synced_ha_dose)})` : `⚡ ${haDose.toFixed(1)} g ${esc(L.sync_ha_dose)}`
+                    }</button>`
+                  : ""
+              }
+              <button type="button" id="btn-copy-profile" class="btn active">${this._copied ? `✓ ${esc(L.copied)}` : esc(L.copy_profile)}</button>
+              <button type="button" id="btn-reset-profile" class="btn">${esc(L.reset)}</button>
+            </div>
+          </div>
+
+          <div class="pg-layout">
+            <div class="pg-panel">
+              <div class="pg-sec-title">${esc(L.sec_beans)}</div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.roast)}</span></div>
+                ${this._renderPills("roast", L.roast_opts, this._pg.roast)}
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.quality)}</span></div>
+                ${this._renderPills("quality", L.quality_opts, this._pg.quality)}
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.blend)}</span></div>
+                <select id="sel-blend" class="pg-select">
+                  ${L.blend_opts
+                    .map(([v, lbl]) => `<option value="${esc(v)}"${v === this._pg.blend ? " selected" : ""}>${esc(lbl)}</option>`)
+                    .join("")}
+                </select>
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.highlight)}</span></div>
+                ${this._renderPills("highlight", L.highlight_opts, this._pg.highlight)}
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.avoid)}</span></div>
+                ${this._renderPills("avoid", L.avoid_opts, this._pg.avoid)}
+              </div>
+
+              <div class="pg-sec-title spaced">${esc(L.sec_shot)}</div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.intensity)}</span></div>
+                <select id="sel-intensity" class="pg-select">
+                  ${L.intensity_opts
+                    .map(([v, lbl]) => `<option value="${esc(v)}"${v === this._pg.intensity ? " selected" : ""}>${esc(lbl)}</option>`)
+                    .join("")}
+                </select>
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.dose)}</span></div>
+                <div class="pg-dose-row">
+                  <input id="rng-dose" class="pg-range" type="range" min="7" max="28" step="0.5" value="${this._pg.dose}">
+                  <span id="val-dose" class="pg-dose-val">${Number(this._pg.dose).toFixed(1)} g</span>
+                </div>
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.puck)}</span></div>
+                ${this._renderPills("puck", L.puck_opts, this._pg.puck)}
+              </div>
+
+              <div class="pg-field">
+                <div class="pg-label"><span>${esc(L.freshness)}</span></div>
+                ${this._renderPills("freshness", L.freshness_opts, this._pg.freshness)}
+              </div>
+            </div>
+
+            <div class="pg-results">
+              <div class="kpi-grid" style="margin-bottom:0;">
+                <div class="kpi">
+                  <div class="kpi-label">${esc(L.kpi_ratio)}</div>
+                  <div class="kpi-val">1:${profile.ratio}</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">${esc(L.kpi_weight)}</div>
+                  <div class="kpi-val" style="color:var(--maro-gold)">${profile.stopWeight} g</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">${esc(L.kpi_temp)}</div>
+                  <div class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">${esc(L.kpi_time)}</div>
+                  <div class="kpi-val">~${sim.totalTime} s</div>
+                </div>
+              </div>
+
+              <div class="pg-box">
+                <div class="pg-box-head">
+                  <div class="pg-box-title">${esc(L.chart_title)}</div>
+                  <div class="pg-legend">
+                    <span><i class="pg-dot" style="background:var(--maro-accent-bright)"></i>${esc(L.leg_pressure)}</span>
+                    <span><i class="pg-dot" style="background:var(--maro-flow)"></i>${esc(L.leg_flow)}</span>
+                    <span><i class="pg-dot" style="background:var(--maro-gold)"></i>${esc(L.leg_weight)}</span>
+                  </div>
+                </div>
+                ${this._buildSvgChart(sim, profile, L)}
+              </div>
+
+              <div class="pg-box">
+                <div class="pg-box-head">
+                  <div class="pg-box-title">${esc(L.stages_title)}</div>
+                  <span style="font-size:0.72rem;color:var(--maro-muted)">${esc(L.stages_hint)}</span>
+                </div>
+                <div class="pg-stages">${stageCardsHtml}</div>
+              </div>
+
+              <div class="pg-box">
+                <div class="pg-box-head" style="margin-bottom:6px;">
+                  <div class="pg-box-title">${esc(L.why_title)}</div>
+                </div>
+                <ul class="pg-notes">
+                  ${profile.notes.map((n) => `<li>${esc(n)}</li>`).join("")}
+                </ul>
+                ${grindBlock}
+              </div>
+            </div>
+          </div>
+
+          <div class="pg-footer">
+            <span>
+              ${esc(L.credit_prefix)}
+              <a class="link" href="https://github.com/ElFerminador/maro-profile-generator" target="_blank" rel="noopener noreferrer">ElFerminador/maro-profile-generator</a> (MIT),
+              ${esc(L.credit_inspired)}
+            </span>
+          </div>
+        </ha-card>
+      `;
+
+      // Bind interactive listeners
+      this.shadowRoot.querySelectorAll(".pg-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const field = btn.getAttribute("data-field");
+          const val = btn.getAttribute("data-val");
+          if (field && val !== null) {
+            this._pg[field] = val;
+            this._saveState();
+            this._render();
+          }
+        });
+      });
+
+      this.shadowRoot.getElementById("sel-blend")?.addEventListener("change", (ev) => {
+        this._pg.blend = ev.target.value;
+        this._saveState();
+        this._render();
+      });
+
+      this.shadowRoot.getElementById("sel-intensity")?.addEventListener("change", (ev) => {
+        this._pg.intensity = ev.target.value;
+        this._saveState();
+        this._render();
+      });
+
+      const rngDose = this.shadowRoot.getElementById("rng-dose");
+      rngDose?.addEventListener("pointerdown", () => {
+        this._draggingDose = true;
+      });
+      rngDose?.addEventListener("input", (ev) => {
+        this._pg.dose = pgRound1(Number(ev.target.value) || 18);
+        const valEl = this.shadowRoot.getElementById("val-dose");
+        if (valEl) valEl.textContent = `${this._pg.dose.toFixed(1)} g`;
+      });
+      rngDose?.addEventListener("change", (ev) => {
+        this._draggingDose = false;
+        this._pg.dose = pgRound1(Number(ev.target.value) || 18);
+        this._saveState();
+        this._render();
+      });
+
+      this.shadowRoot.getElementById("btn-sync-dose")?.addEventListener("click", () => {
+        const d = this._getHaDose();
+        if (d !== null) {
+          this._pg.dose = d;
+          this._saveState();
+          this._render();
+        }
+      });
+
+      this.shadowRoot.getElementById("btn-copy-profile")?.addEventListener("click", () => {
+        this._copyProfileToClipboard(profile, sim, L);
+      });
+
+      this.shadowRoot.getElementById("btn-reset-profile")?.addEventListener("click", () => {
+        this._pg = { ...PG_DEFAULTS };
+        if (this._config.default_dose !== undefined) {
+          const d = Number(this._config.default_dose);
+          if (Number.isFinite(d) && d >= 7 && d <= 28) this._pg.dose = pgRound1(d);
+        }
+        try {
+          window.localStorage.removeItem(PG_STORAGE_KEY);
+        } catch {
+          // Ignore
+        }
+        this._render();
+      });
+    }
+  }
+
+  // ===========================================================================
   // Visual Card Config Editors (Home Assistant native <ha-form>, zero YAML!)
   // ===========================================================================
   const EDITOR_LABELS = {
@@ -2379,6 +3792,8 @@
       tab_library: "Bezugsdatenbank",
       tab_profiles: "Profilsuche",
       tab_roasters: "Kaffees & Röster",
+      dose_entity: "Dosis-Sensor / Mühlen-Entität für Auto-Sync (optional)",
+      default_dose: "Standard-Dosis in Gramm (optional)",
     },
     en: {
       title: "Card title (optional)",
@@ -2390,6 +3805,8 @@
       tab_library: "Shot Library",
       tab_profiles: "Profile Search",
       tab_roasters: "Coffees & Roasters",
+      dose_entity: "Dose sensor / grinder entity for auto-sync (optional)",
+      default_dose: "Default dose in grams (optional)",
     },
   };
 
@@ -2429,7 +3846,7 @@
           for (const [key, val] of Object.entries(raw)) {
             if (val === "" || val === undefined || val === null) {
               delete next[key];
-            } else if (key === "default_days") {
+            } else if (key === "default_days" || key === "default_dose") {
               next[key] = Number(val);
             } else {
               next[key] = val;
@@ -2513,6 +3930,12 @@
         },
       },
     ],
+    "maro-profile-generator-card-editor": () => [
+      { name: "title", selector: { text: {} } },
+      { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
+      { name: "dose_entity", selector: { entity: { domain: ["sensor", "number", "input_number"] } } },
+      { name: "default_dose", selector: { number: { min: 7, max: 28, step: 0.5, unit_of_measurement: "g", mode: "box" } } },
+    ],
   };
 
   for (const [editorTag, factory] of Object.entries(EDITOR_SCHEMAS)) {
@@ -2527,6 +3950,7 @@
     ["maro-stats-card", MaroStatsCard, "MARO Model 1: Statistics & Top Beans", "7/30/90-day daily shot chart and top roasters, coffees & profiles"],
     ["maro-maintenance-card", MaroMaintenanceCard, "MARO Model 1: Machine Cockpit", "Live local status, Preheat/Sleep & Profile control, maintenance rings, water, energy & smart plug"],
     ["maro-explore-card", MaroExploreCard, "MARO Model 1: Library & Explorer", "Search shots, community profiles with QR codes & roaster catalog"],
+    ["maro-profile-generator-card", MaroProfileGeneratorCard, "MARO Model 1: Profile Generator", "Offline rule-based 4-stage Extreme Mode profile generator with curve preview & HA dose sync"],
   ];
 
   window.customCards = window.customCards || [];
