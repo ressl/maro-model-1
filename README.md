@@ -83,7 +83,7 @@ The integration automatically serves and registers **`/maro_model_1/maro-model-1
 | `custom:maro-shot-card` | Hybrid / Cloud | **10 Hz Interactive Shotviewer:** pressure, flow, targets, Bluetooth/virtual scale, puck resistance, stage shading, shot-vs-shot comparison, animated replay, 5-zone grind feedback bar, channeling badge, stage breakdown, and offline SVG QR sharing. |
 | `custom:maro-stats-card` | Hybrid / Cloud | **Analytics & Leaderboards:** selectable 7 / 30 / 90-day daily consumption bar chart + expandable Top Roasters, Top Coffees, and Top Profiles rankings. |
 | `custom:maro-explore-card` | Hybrid / Cloud | **Library & Explorer:** 3-tab explorer for your Shot Library, Community & Curated Profile Search (with scannable offline QR codes), and Coffees & Roasters catalog. |
-| `custom:maro-profile-generator-card` | Local / Hybrid / Cloud *(100 % Offline)* | **MARO Profile Studio:** Rule-based 4-stage Extreme & Expert profile generator (MIT-adapted from [`ElFerminador/maro-profile-generator`](https://github.com/ElFerminador/maro-profile-generator)) with 5 archetypes (*Rule Engine, Blooming, Turbo 6 bar, Lever, Slayer*), processing rules (*Washed, Natural, Honey, Anaerobic, Decaf*), realistic headroom-filling & puck-erosion SVG simulation with interactive hover crosshair, live Last-Shot *Actual vs. Target* overlay, Dial-In Coach with Mahlkönig E64 WS grinder µm guidance, per-stage live fine-tuning, entry checklist, local saved recipes, and Text / Discourse Forum Markdown export. |
+| `custom:maro-profile-generator-card` | Local / Hybrid / Cloud *(Core 100 % Offline)* | **MARO Profile Studio:** Rule-based 4-stage Extreme & Expert profile generator (MIT-adapted from [`ElFerminador/maro-profile-generator`](https://github.com/ElFerminador/maro-profile-generator); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) with 5 archetypes (*Rule Engine, Blooming, Turbo 6 bar, Lever, Slayer*), processing rules (*Washed, Natural, Honey, Anaerobic, Decaf*), headroom-filling & puck-erosion SVG simulation with hover crosshair, per-stage live fine-tuning, entry checklist, local saved recipes, Text & Discourse Forum Markdown export, plus optional Hybrid/Cloud Last-Shot *Actual vs. Target* overlay and Dial-In Coach with Mahlkönig E64 WS grinder µm guidance. |
 
 ![MARO Model 1 30-Day Statistics and Bean Rankings](docs/images/analytics-stats.png)
 
@@ -176,7 +176,7 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 ## Credits & Acknowledgments
 
-- **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
+- **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator) (Copyright © 2026 ElFerminador and contributors — full license text in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
 
 ## Author, Support & License
 

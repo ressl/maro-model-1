@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.4.0";
+  const VERSION = "2.4.1";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -2368,13 +2368,26 @@
 
   // ===========================================================================
   // CARD 5: custom:maro-profile-generator-card — Offline MARO Profile Studio
-  // Rule engine adapted under MIT License from ElFerminador/maro-profile-generator
-  // (inspired by Stéphane Ribes' Decent Espresso Profile Generator), enhanced with
-  // Stop-Weight accuracy, processing & archetype presets, MARO headroom-filling
-  // & puck-erosion physics, live HA last-shot Ist-vs.-Soll overlay, Dial-In Coach
-  // with grinder µm guidance, live stage fine-tuning, Expert/Extreme view, entry
-  // checklist, local bean favorites, and Discourse Forum Markdown export.
+  //
+  // Third-Party Attribution (MIT License):
+  // Rule-engine baseline adapted from ElFerminador/maro-profile-generator
+  // (https://github.com/ElFerminador/maro-profile-generator), inspired by
+  // Stéphane Ribes' Decent Espresso Profile Generator.
+  //
+  // Copyright (c) 2026 ElFerminador and contributors
+  // Permission is hereby granted, free of charge, to any person obtaining a copy
+  // of this software and associated documentation files (the "Software"), to deal
+  // in the Software without restriction, including without limitation the rights
+  // to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  // copies of the Software, and to permit persons to whom the Software is
+  // furnished to do so, subject to the following conditions:
+  // The above copyright notice and this permission notice shall be included in
+  // all copies or substantial portions of the Software.
+  // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
   // ===========================================================================
+  const PG_STORAGE_KEY_V1 = "maro_model_1_profile_generator_v1";
   const PG_STORAGE_KEY = "maro_model_1_profile_generator_v2";
   const PG_PRESETS_KEY = "maro_model_1_profile_presets_v1";
   const PG_DEFAULTS = {
@@ -2389,6 +2402,19 @@
     dose: 18,
     puck: "ok",
     freshness: "optimal",
+  };
+
+  const PG_VALID = {
+    archetype: new Set(["rules", "blooming", "turbo", "lever", "slayer"]),
+    roast: new Set(["light", "city", "fullcity", "unknown"]),
+    process: new Set(["washed", "natural", "honey", "anaerobic", "decaf", "unknown"]),
+    quality: new Set(["under", "smoky", "outstanding", "unknown"]),
+    blend: new Set(["100a", "80a", "70a", "60a", "50a", "20a", "0a"]),
+    highlight: new Set(["body", "sweet", "floral", "choco", "unknown"]),
+    avoid: new Set(["sour", "bitter", "none"]),
+    intensity: new Set(["allonge", "low", "medium", "high", "ristretto"]),
+    puck: new Set(["bad", "ok", "excellent"]),
+    freshness: new Set(["fresh", "optimal", "tired", "old"]),
   };
 
   const PG_I18N = {
@@ -2455,11 +2481,11 @@
       ],
       intensity: "Intensität",
       intensity_opts: [
-        ["allonge", "Allongé (1:5,0 · 4.5–5.5 % TDS)"],
-        ["low", "Tief (1:2,8 · 7.0–8.0 % TDS)"],
-        ["medium", "Mittel (1:2,2 · 8.0–9.5 % TDS)"],
-        ["high", "Hoch (1:1,8 · 9.5–11.0 % TDS)"],
-        ["ristretto", "Ristretto (1:1,5 · 11.0–12.5 % TDS)"],
+        ["allonge", "Allongé (1:5,0 · 4,5–5,5 % TDS)"],
+        ["low", "Tief (1:2,8 · 7,0–8,0 % TDS)"],
+        ["medium", "Mittel (1:2,2 · 8,0–9,5 % TDS)"],
+        ["high", "Hoch (1:1,8 · 9,5–11,0 % TDS)"],
+        ["ristretto", "Ristretto (1:1,5 · 11,0–12,5 % TDS)"],
       ],
       dose: "Dosis (g)",
       puck: "Puck Prep",
@@ -2487,9 +2513,11 @@
       leg_actual_p: "Ist Druck",
       leg_actual_f: "Ist Fluss",
       overlay_btn: "Letzter Shot (Ist)",
-      stages_title: "Profile Sequence",
+      stages_title: "Profil-Sequenz",
       mode_extreme: "Extreme (4 Stages)",
       mode_expert: "Expert (Kompakt)",
+      mode_pressure: "Druck",
+      mode_flow: "Fluss",
       finetune_btn: "Feintuning",
       finetune_reset: "Feintuning löschen",
       checklist_hint: "Nummer anklicken zum Abhaken am Display",
@@ -2506,29 +2534,40 @@
       coach_title: "Dial-In-Coach (Letzter Shot)",
       coach_adapt: "Auf letzten Shot anpassen",
       coach_grinder_label: "Mühle",
-      coach_grind_finer: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm feiner testen (Richtung ${next} µm).`,
-      coach_grind_ok_finer: (um, next) => `Mahlgrad aktuell ${um} µm: minimal feiner testen (ca. 3–5 µm Richtung ${next} µm).`,
-      coach_grind_coarser: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm gröber testen (Richtung ${next} µm).`,
-      coach_grind_ok_coarser: (um, next) => `Mahlgrad aktuell ${um} µm: minimal gröber testen (ca. 3–5 µm Richtung ${next} µm).`,
-      coach_grind_perfect: (um) => `Mahlgrad aktuell ${um} µm sitzt bereits im Sweetspot.`,
+      coach_grind_finer_um: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm feiner testen (Richtung ${next} µm).`,
+      coach_grind_ok_finer_um: (um, next) => `Mahlgrad aktuell ${um} µm: minimal feiner testen (ca. 3–5 µm Richtung ${next} µm).`,
+      coach_grind_coarser_um: (um, next) => `Mahlgrad aktuell ${um} µm: ca. 8–12 µm gröber testen (Richtung ${next} µm).`,
+      coach_grind_ok_coarser_um: (um, next) => `Mahlgrad aktuell ${um} µm: minimal gröber testen (ca. 3–5 µm Richtung ${next} µm).`,
+      coach_grind_finer_generic: (val, unit) => `Aktuelle Mühlen-Einstellung ${val}${unit ? ` ${unit}` : ""}: etwas feiner stellen.`,
+      coach_grind_ok_finer_generic: (val, unit) => `Aktuelle Mühlen-Einstellung ${val}${unit ? ` ${unit}` : ""}: minimal feiner stellen.`,
+      coach_grind_coarser_generic: (val, unit) => `Aktuelle Mühlen-Einstellung ${val}${unit ? ` ${unit}` : ""}: etwas gröber stellen.`,
+      coach_grind_ok_coarser_generic: (val, unit) => `Aktuelle Mühlen-Einstellung ${val}${unit ? ` ${unit}` : ""}: minimal gröber stellen.`,
+      coach_grind_perfect: (val, unit) => `Mahlgrad aktuell ${val}${unit ? ` ${unit}` : ""} sitzt bereits im Sweetspot.`,
       coach_adapted_toast: "Profil-Parameter an letzten Shot angepasst!",
       copy_profile: "Text",
       copy_forum: "Forum-MD",
       copied: "Kopiert!",
+      copy_failed: "Kopieren blockiert",
       save_fav: "Speichern",
       save_placeholder: "Rezeptname (z. B. MARO MIX MIX Lever)",
       save_confirm: "Sichern",
       save_cancel: "Abbrechen",
+      delete_preset: "Löschen",
+      default_preset_prefix: "Profil",
       favs_label: "Gespeicherte Rezepte",
       reset: "Reset",
       sync_ha_dose: "aus HA",
       synced_ha_dose: "HA-Dosis",
       active_bean: "Aktiv",
       hover_hint: "Maus/Finger über Kurve für Details",
+      hover_actual: "Ist",
       ft_target: "Ziel",
       ft_trans: "Rampe",
       ft_limit: "Limit",
       ft_stop: "Stop",
+      export_title: "MARO Model 1 Profil",
+      export_cols: ["#", "Stage", "Modus", "Verlauf & Limit", "Stop"],
+      export_meta: (p, s) => `Dosis: ${p.dose} g · Ratio: 1:${p.ratio} · Stop-Gewicht: ${p.stopWeight} g · Temperatur: ${p.temp} °C · Shot-Zeit: ~${s.totalTime} s`,
       stage_names: {
         pi: "Pre-Infusion",
         bloom: "Bloom / Soak",
@@ -2542,6 +2581,7 @@
         sat: "Druck aufbauen und Puck gleichmäßig sättigen",
         main_flow: "Hauptextraktion mit konstantem Fluss bis kurz vor Zielgewicht",
         main_pressure: "Hauptextraktion am Peak-Druck bis kurz vor Zielgewicht",
+        main_lever: "Klassischer Lever-Druckabfall (Decline) bis kurz vor Zielgewicht",
         main_turbo: "Schnelle 6-bar-Turbo-Extraktion mit hohem Fluss und minimalem Channeling",
         dec: "Sanftes Lever-Ausklingen exakt bis zum Stop-Gewicht gegen Bitterkeit",
       },
@@ -2559,27 +2599,34 @@
         arch_lever: "Lever / Londonium-Archetyp: sanfte Vorbrühung, voller Peak und klassisch abfallender Druckverlauf.",
         arch_slayer: "Slayer-Style-Archetyp: besonders langsame Nadelventil-Pre-Infusion (1,2 ml/s) vor vollem Extraktionsdruck.",
         roast_light: "Helle Röstung: +2,0 °C, längere Pre-Infusion und sanfterer Peak, um dichte Bohnen gleichmäßig zu extrahieren.",
+        roast_light_no_pi: "Helle Röstung: +2,0 °C und sanfterer Peak für dichte Bohnen.",
         roast_dark: "Dunkle Röstung: -2,0 °C und sanfterer Peak-Druck, um Bitternoten zu vermeiden.",
         proc_washed: "Washed-Aufbereitung: +0,5 °C für klare Säurestruktur und saubere Extraktion.",
         proc_natural: "Natural-Aufbereitung: -0,5 °C und -0,3 bar gegen überextrahierte Fermentnoten.",
         proc_honey: "Honey-Aufbereitung: -0,3 °C für ausgewogene Süße ohne Adstringenz.",
-        proc_anaerobic: "Anaerobic / Experimental: -1,5 °C, -0,8 bar und kürzere Pre-Infusion, da die Bohne sehr porös und schnell löslich ist.",
+        proc_anaerobic: "Anaerobic / Experimental: -1,5 °C, -0,8 bar und kürzere Pre-Infusion für poröse, schnell lösliche Bohnen.",
+        proc_anaerobic_no_pi: "Anaerobic / Experimental: -1,5 °C und -0,8 bar für poröse, schnell lösliche Bohnen.",
         proc_decaf: "Decaf: -1,5 °C und -1,0 bar für fragilen, porösen Puck gegen Channeling.",
         qual_under: "Unterentwickelte Röstung: +1,0 °C, um scharfe Säure zu mildern.",
         qual_smoky: "Rauchige / überröstete Bohne: -1,5 °C und geringerer Druck gegen Bitterkeit.",
-        robusta_high: (pct) => `Hoher Robusta-Anteil (${pct} %): tiefere Temperatur, sanfterer Peak und kürzere Pre-Infusion, damit die Crema nicht ins Bittere kippt.`,
+        robusta_high: (pct) => `Hoher Robusta-Anteil (${pct} %): tiefere Temperatur und sanfterer Peak, damit die Crema nicht ins Bittere kippt.`,
         robusta_low: (pct) => `Robusta-Anteil (${pct} %): leicht kühler und sanfter extrahieren (mehr Zellulose, weniger Öl).`,
         hl_body: "Body hervorheben: Pressure-Profil mit höherem Peak-Druck und exaktem Stop-Gewicht.",
+        hl_body_param: "Body hervorheben: leicht höherer Ziel-Druck (+0,5 bar) für volleres Mundgefühl.",
         hl_sweet: "Süße & Säure hervorheben: Flow-Profil mit moderatem Druck.",
+        hl_sweet_param: "Süße & Säure hervorheben: moderaterer Ziel-Druck (-0,5 bar) für sauberere Süße.",
         hl_floral: "Florale / fruchtige Noten hervorheben: tieferer Druck, niedrigerer Fluss und längere Pre-Infusion.",
+        hl_floral_param: "Florale / fruchtige Noten hervorheben: sanfterer Peak-Druck (-1,0 bar) für feine Aromatik.",
         hl_choco: "Schokolade & Nüsse hervorheben: leicht höherer Druck und volleres Mundgefühl.",
         avoid_sour: "Säure vermeiden: +0,5 °C und längere Pre-Infusion für höhere Extraktion.",
+        avoid_sour_no_pi: "Säure vermeiden: +0,5 °C für höhere Extraktion.",
         avoid_bitter: "Bitterkeit vermeiden: -0,5 °C, tieferer Peak und sanfter Decline bis zum Stop-Gewicht.",
         puck_bad: "Schwächerer Puck Prep: sanfterer Druck und Fluss zur Reduktion von Channeling.",
         puck_excellent: "Exzellenter Puck Prep: Profil kann sauber am Ziel-Optimum gefahren werden.",
         fresh_fresh: "Sehr frische Bohnen (< 4 Tage): längere Pre-Infusion zum CO₂-Entgasen und sanfterer Peak gegen Channeling.",
-        fresh_tired: "Müde Bohnen (länger offen): +0,5 °C und kürzere Pre-Infusion zum Ausgleich.",
-        fresh_old: "Alte Bohnen (> 6 Wochen): +1,0 °C, kürzere Pre-Infusion und sanfterer Druck gegen Tail-End-Bitterkeit.",
+        fresh_fresh_no_pi: "Sehr frische Bohnen (< 4 Tage): sanfterer Peak gegen CO₂-Channeling.",
+        fresh_tired: "Müde Bohnen (länger offen): +0,5 °C zum Ausgleich verlorener Aromastoffe.",
+        fresh_old: "Alte Bohnen (> 6 Wochen): +1,0 °C und sanfterer Druck gegen Tail-End-Bitterkeit.",
         default_balanced: "Ausgewogenes Standard-4-Stage-Profil als Ausgangspunkt für dein Dial-In.",
       },
       grind: {
@@ -2691,6 +2738,8 @@
       stages_title: "Profile Sequence",
       mode_extreme: "Extreme (4 Stages)",
       mode_expert: "Expert (Compact)",
+      mode_pressure: "Pressure",
+      mode_flow: "Flow",
       finetune_btn: "Fine-Tune",
       finetune_reset: "Clear Tweaks",
       checklist_hint: "Tap step numbers to check off while entering on machine",
@@ -2707,29 +2756,40 @@
       coach_title: "Dial-In Coach (Last Shot)",
       coach_adapt: "Adapt to Last Shot",
       coach_grinder_label: "Grinder",
-      coach_grind_finer: (um, next) => `Current grind ${um} µm: try ~8–12 µm finer (toward ${next} µm).`,
-      coach_grind_ok_finer: (um, next) => `Current grind ${um} µm: try ~3–5 µm finer (toward ${next} µm).`,
-      coach_grind_coarser: (um, next) => `Current grind ${um} µm: try ~8–12 µm coarser (toward ${next} µm).`,
-      coach_grind_ok_coarser: (um, next) => `Current grind ${um} µm: try ~3–5 µm coarser (toward ${next} µm).`,
-      coach_grind_perfect: (um) => `Current grind ${um} µm is already in the sweet spot.`,
+      coach_grind_finer_um: (um, next) => `Current grind ${um} µm: try ~8–12 µm finer (toward ${next} µm).`,
+      coach_grind_ok_finer_um: (um, next) => `Current grind ${um} µm: try ~3–5 µm finer (toward ${next} µm).`,
+      coach_grind_coarser_um: (um, next) => `Current grind ${um} µm: try ~8–12 µm coarser (toward ${next} µm).`,
+      coach_grind_ok_coarser_um: (um, next) => `Current grind ${um} µm: try ~3–5 µm coarser (toward ${next} µm).`,
+      coach_grind_finer_generic: (val, unit) => `Current grinder setting ${val}${unit ? ` ${unit}` : ""}: dial slightly finer.`,
+      coach_grind_ok_finer_generic: (val, unit) => `Current grinder setting ${val}${unit ? ` ${unit}` : ""}: dial a touch finer.`,
+      coach_grind_coarser_generic: (val, unit) => `Current grinder setting ${val}${unit ? ` ${unit}` : ""}: dial slightly coarser.`,
+      coach_grind_ok_coarser_generic: (val, unit) => `Current grinder setting ${val}${unit ? ` ${unit}` : ""}: dial a touch coarser.`,
+      coach_grind_perfect: (val, unit) => `Current grind ${val}${unit ? ` ${unit}` : ""} is already in the sweet spot.`,
       coach_adapted_toast: "Profile adapted to your last shot!",
       copy_profile: "Text",
       copy_forum: "Forum MD",
       copied: "Copied!",
+      copy_failed: "Copy blocked",
       save_fav: "Save",
       save_placeholder: "Recipe name (e.g. Ethiopia Blooming)",
       save_confirm: "Save",
       save_cancel: "Cancel",
+      delete_preset: "Delete",
+      default_preset_prefix: "Profile",
       favs_label: "Saved Recipes",
       reset: "Reset",
       sync_ha_dose: "from HA",
       synced_ha_dose: "HA dose",
       active_bean: "Active",
       hover_hint: "Hover/drag over curve for exact values",
+      hover_actual: "Actual",
       ft_target: "Target",
       ft_trans: "Ramp",
       ft_limit: "Limit",
       ft_stop: "Stop",
+      export_title: "MARO Model 1 Profile",
+      export_cols: ["#", "Stage", "Mode", "Transition & Limit", "Stop"],
+      export_meta: (p, s) => `Dose: ${p.dose} g · Ratio: 1:${p.ratio} · Stop Weight: ${p.stopWeight} g · Temp: ${p.temp} °C · Shot Time: ~${s.totalTime} s`,
       stage_names: {
         pi: "Pre-Infusion",
         bloom: "Bloom / Soak",
@@ -2743,6 +2803,7 @@
         sat: "Build pressure and saturate the puck evenly",
         main_flow: "Main extraction with steady flow control up to finish tail",
         main_pressure: "Main extraction at peak target pressure up to finish tail",
+        main_lever: "Classic lever-style declining pressure ramp up to finish tail",
         main_turbo: "Fast 6-bar turbo extraction with high flow and low channeling risk",
         dec: "Gentle lever-style decline straight to exact Stop Weight",
       },
@@ -2760,27 +2821,34 @@
         arch_lever: "Lever / Londonium archetype: soft low-pressure pre-infusion, full peak, and classic declining finish.",
         arch_slayer: "Slayer-Style archetype: ultra-slow needle-valve pre-infusion (1.2 ml/s) before ramping to full brew pressure.",
         roast_light: "Light roast: +2.0 °C, longer pre-infusion, and softer peak to penetrate dense beans.",
+        roast_light_no_pi: "Light roast: +2.0 °C and softer peak for dense beans.",
         roast_dark: "Dark roast: -2.0 °C and gentler peak pressure to prevent bitter notes.",
         proc_washed: "Washed process: +0.5 °C for clean clarity and balanced acidity.",
         proc_natural: "Natural process: -0.5 °C and -0.3 bar to avoid harsh over-extracted ferment notes.",
         proc_honey: "Honey process: -0.3 °C for syrupy sweetness without astringency.",
         proc_anaerobic: "Anaerobic / Experimental: -1.5 °C, -0.8 bar, and shorter pre-infusion for porous, fast-extracting beans.",
+        proc_anaerobic_no_pi: "Anaerobic / Experimental: -1.5 °C and -0.8 bar for porous, fast-extracting beans.",
         proc_decaf: "Decaf: -1.5 °C and -1.0 bar to protect the fragile, porous puck against channeling.",
         qual_under: "Underdeveloped roast: +1.0 °C to tame sharp acidity.",
         qual_smoky: "Smoky / over-roasted beans: -1.5 °C and lower pressure to reduce bitterness.",
-        robusta_high: (pct) => `High Robusta share (${pct}%): lower temp, softer peak, and shorter pre-infusion to keep crema smooth.`,
+        robusta_high: (pct) => `High Robusta share (${pct}%): lower temp and softer peak to keep crema smooth.`,
         robusta_low: (pct) => `Robusta share (${pct}%): slightly cooler and gentler extraction (more cellulose, less oil).`,
         hl_body: "Highlight body: pressure-driven profile with higher peak pressure and exact stop weight.",
+        hl_body_param: "Highlight body: slightly higher target pressure (+0.5 bar) for fuller mouthfeel.",
         hl_sweet: "Highlight sweetness & acidity: flow-driven profile at moderate pressure.",
+        hl_sweet_param: "Highlight sweetness & acidity: gentler peak pressure (-0.5 bar) for cleaner sweetness.",
         hl_floral: "Highlight floral / fruity notes: lower pressure, lower flow, and extended pre-infusion.",
+        hl_floral_param: "Highlight floral / fruity notes: softer peak pressure (-1.0 bar) to preserve delicate aromatics.",
         hl_choco: "Highlight chocolate & nuts: slightly higher pressure and richer mouthfeel.",
         avoid_sour: "Avoid sourness: +0.5 °C and longer pre-infusion to increase extraction.",
+        avoid_sour_no_pi: "Avoid sourness: +0.5 °C to increase extraction.",
         avoid_bitter: "Avoid bitterness: -0.5 °C, lower peak, and smooth declining finish to exact Stop Weight.",
         puck_bad: "Weaker puck prep: gentler pressure and flow to reduce channeling risk.",
         puck_excellent: "Excellent puck prep: profile can safely target peak extraction.",
         fresh_fresh: "Very fresh beans (< 4 days): longer pre-infusion to degas CO₂ and gentler peak against channeling.",
-        fresh_tired: "Tired beans (open for days): +0.5 °C and shorter pre-infusion to compensate.",
-        fresh_old: "Old beans (> 6 weeks): +1.0 °C, shorter pre-infusion, and softer pressure against tail-end bitterness.",
+        fresh_fresh_no_pi: "Very fresh beans (< 4 days): gentler peak against CO₂ channeling.",
+        fresh_tired: "Tired beans (open for days): +0.5 °C to compensate for lower extraction yield.",
+        fresh_old: "Old beans (> 6 weeks): +1.0 °C and softer pressure against tail-end bitterness.",
         default_balanced: "Balanced 4-stage baseline profile as a starting point for dialing in.",
       },
       grind: {
@@ -2804,11 +2872,53 @@
     return Math.round(x * 100) / 100;
   }
 
+  function pgSanitizeState(raw) {
+    const out = { ...PG_DEFAULTS };
+    if (!raw || typeof raw !== "object") return out;
+    for (const [k, allowed] of Object.entries(PG_VALID)) {
+      if (typeof raw[k] === "string" && allowed.has(raw[k])) {
+        out[k] = raw[k];
+      }
+    }
+    const d = Number(raw.dose);
+    if (Number.isFinite(d)) {
+      out.dose = pgRound1(Math.max(7, Math.min(28, d)));
+    }
+    return out;
+  }
+
+  function pgMdEsc(str) {
+    return String(str ?? "")
+      .replace(/[\r\n]+/g, " ")
+      .replace(/\|/g, "\\|")
+      .trim();
+  }
+
+  function pgStageBounds(st, idx, stages) {
+    const targetMin = st.mode === "pressure" ? 1.0 : 0.1;
+    const targetMax = st.mode === "pressure" ? 10.0 : 6.0;
+    const transMin = 0.5;
+    const transMax = 20.0;
+    const limitMin = 1.0;
+    const limitMax = st.limit.unit === "bar" ? 10.0 : 6.0;
+    let stopMin = st.stop.type === "weight" ? 2.0 : 1.0;
+    let stopMax = st.stop.type === "weight" ? 160.0 : 45.0;
+    // Enforce stage 3 weight stop strictly below stage 4 weight stop (>= 1.0 g gap)
+    if (idx === 2 && st.stop.type === "weight" && stages[3]?.stop?.type === "weight") {
+      stopMax = Math.max(stopMin, pgRound1(stages[3].stop.value - 1.0));
+    } else if (idx === 3 && st.stop.type === "weight" && stages[2]?.stop?.type === "weight") {
+      stopMin = Math.min(stopMax, pgRound1(stages[2].stop.value + 1.0));
+    }
+    return { targetMin, targetMax, transMin, transMax, limitMin, limitMax, stopMin, stopMax };
+  }
+
   function buildGeneratedProfile(rawState, lang = "en", tweaks = null) {
     const L = PG_I18N[lang] || PG_I18N.en;
-    const s = { ...PG_DEFAULTS, ...(rawState || {}) };
-    const dose = pgRound1(Math.max(7, Math.min(28, Number(s.dose) || 18)));
-    const archetype = s.archetype || "rules";
+    const s = pgSanitizeState(rawState);
+    const dose = s.dose;
+    const archetype = s.archetype;
+    const usesPiTime = archetype !== "turbo";
+    const usesModeBias = archetype === "rules";
 
     let temp = 92.5;
     let peakPressure = 8.5;
@@ -2827,9 +2937,9 @@
     // Roast level
     if (s.roast === "light") {
       temp += 2.0;
-      preInfTime += 4;
+      if (usesPiTime) preInfTime += 4;
       peakPressure -= 0.5;
-      notes.push(L.notes.roast_light);
+      notes.push(usesPiTime ? L.notes.roast_light : L.notes.roast_light_no_pi);
     } else if (s.roast === "fullcity") {
       temp -= 2.0;
       peakPressure -= 0.5;
@@ -2850,13 +2960,13 @@
     } else if (s.process === "anaerobic") {
       temp -= 1.5;
       peakPressure -= 0.8;
-      preInfTime -= 2;
-      notes.push(L.notes.proc_anaerobic);
+      if (usesPiTime) preInfTime -= 2;
+      notes.push(usesPiTime ? L.notes.proc_anaerobic : L.notes.proc_anaerobic_no_pi);
       grindHints.push(L.grind.anaerobic);
     } else if (s.process === "decaf") {
       temp -= 1.5;
       peakPressure -= 1.0;
-      preInfTime -= 1;
+      if (usesPiTime) preInfTime -= 1;
       notes.push(L.notes.proc_decaf);
       grindHints.push(L.grind.decaf);
     }
@@ -2877,28 +2987,28 @@
     if (robustaShare > 0) {
       temp -= 2.0 * robustaShare;
       peakPressure -= 1.0 * robustaShare;
-      preInfTime -= 2 * robustaShare;
+      if (usesPiTime) preInfTime -= 2 * robustaShare;
       const pct = Math.round(robustaShare * 100);
       notes.push(robustaShare >= 0.5 ? L.notes.robusta_high(pct) : L.notes.robusta_low(pct));
     }
 
-    // Highlight
+    // Highlight (accurate wording for both rules and fixed-mode archetypes)
     let modeBias = "mixed";
     if (s.highlight === "body") {
       peakPressure += 0.5;
       modeBias = "pressure";
-      notes.push(L.notes.hl_body);
+      notes.push(usesModeBias ? L.notes.hl_body : L.notes.hl_body_param);
     } else if (s.highlight === "sweet") {
       peakPressure -= 0.5;
       mainFlow = 1.8;
       modeBias = "flow";
-      notes.push(L.notes.hl_sweet);
+      notes.push(usesModeBias ? L.notes.hl_sweet : L.notes.hl_sweet_param);
     } else if (s.highlight === "floral") {
       peakPressure -= 1.0;
       mainFlow = 1.7;
-      preInfTime += 2;
+      if (usesPiTime) preInfTime += 2;
       modeBias = "flow";
-      notes.push(L.notes.hl_floral);
+      notes.push(usesModeBias ? L.notes.hl_floral : L.notes.hl_floral_param);
     } else if (s.highlight === "choco") {
       peakPressure += 0.3;
       mainFlow = 2.2;
@@ -2909,8 +3019,8 @@
     // Avoid
     if (s.avoid === "sour") {
       temp += 0.5;
-      preInfTime += 1;
-      notes.push(L.notes.avoid_sour);
+      if (usesPiTime) preInfTime += 1;
+      notes.push(usesPiTime ? L.notes.avoid_sour : L.notes.avoid_sour_no_pi);
     } else if (s.avoid === "bitter") {
       peakPressure -= 0.3;
       temp -= 0.5;
@@ -2932,19 +3042,19 @@
 
     // Bean freshness
     if (s.freshness === "fresh") {
-      preInfTime += 3;
+      if (usesPiTime) preInfTime += 3;
       peakPressure -= 0.3;
       grindHints.push(L.grind.fresh);
-      notes.push(L.notes.fresh_fresh);
+      notes.push(usesPiTime ? L.notes.fresh_fresh : L.notes.fresh_fresh_no_pi);
     } else if (s.freshness === "tired") {
       temp += 0.5;
-      preInfTime -= 1;
+      if (usesPiTime) preInfTime -= 1;
       grindHints.push(L.grind.tired);
       notes.push(L.notes.fresh_tired);
     } else if (s.freshness === "old") {
       temp += 1.0;
       peakPressure -= 0.4;
-      preInfTime -= 2;
+      if (usesPiTime) preInfTime -= 2;
       grindHints.push(L.grind.old);
       notes.push(L.notes.fresh_old);
     }
@@ -2960,7 +3070,7 @@
     preInfTime = pgRound1(Math.max(5.0, preInfTime));
     const stopWeight = pgRound1(dose * ratio);
 
-    // Tail weight for Stage 4 Decline so Stage 3 + Stage 4 ALWAYS finish cleanly on stopWeight!
+    // Tail weight for Stage 4 Decline so Stage 3 + Stage 4 ALWAYS finish cleanly on stopWeight
     const tailWeight = pgRound1(Math.max(3.5, Math.min(12.0, stopWeight * 0.18)));
     const mainStopWeight = pgRound1(Math.max(2.0, stopWeight - tailWeight));
 
@@ -3077,7 +3187,7 @@
           transitionTime: 8.0,
           limit: { value: 4.5, unit: "ml/s" },
           stop: { type: "weight", value: mainStopWeight, unit: "g" },
-          notes: L.stage_notes.main_pressure,
+          notes: L.stage_notes.main_lever,
         },
         {
           name: L.stage_names.dec,
@@ -3131,8 +3241,6 @@
         },
       ];
     } else {
-      // Standard Rule Engine (MIT adapted from ElFerminador/maro-profile-generator,
-      // upgraded so both Pressure-bias and Flow-bias cleanly finish on exact stopWeight!)
       const satPressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
       const declinePressure = pgRound1(Math.max(4.5, peakPressure - 3.0));
       stages = [
@@ -3185,37 +3293,72 @@
       ];
     }
 
-    // Apply optional live fine-tune overrides
+    // Snapshot un-tweaked base values so fine-tune deltas can be cleanly clamped
+    const baseTemp = temp;
+    const baseStages = stages.map((st) => ({
+      mode: st.mode,
+      target: st.target.value,
+      targetUnit: st.target.unit,
+      trans: st.transitionTime,
+      limit: st.limit.value,
+      limitUnit: st.limit.unit,
+      stop: st.stop.value,
+      stopType: st.stop.type,
+    }));
+
+    // Apply optional live fine-tune overrides (dropping unit/mode mismatches!)
     if (tweaks && typeof tweaks === "object") {
       if (Number.isFinite(Number(tweaks.tempDelta))) {
         temp = pgRound1(Math.max(84.0, Math.min(98.0, temp + Number(tweaks.tempDelta))));
       }
       if (tweaks.stages && typeof tweaks.stages === "object") {
-        stages.forEach((st, idx) => {
+        // Apply Stage 4 stop first so Stage 3 can respect Stage 4's tweaked stop cleanly
+        const order = [0, 1, 3, 2];
+        for (const idx of order) {
+          const st = stages[idx];
           const ov = tweaks.stages[idx];
-          if (!ov) return;
-          if (Number.isFinite(Number(ov.targetDelta))) {
-            const maxT = st.mode === "pressure" ? 10.0 : 6.0;
-            const minT = st.mode === "pressure" ? 1.0 : 0.1;
-            st.target.value = pgRound1(Math.max(minT, Math.min(maxT, st.target.value + Number(ov.targetDelta))));
+          if (!st || !ov || typeof ov !== "object") continue;
+          const b = pgStageBounds(st, idx, stages);
+          if (
+            Number.isFinite(Number(ov.targetDelta)) &&
+            (!ov.targetUnit || ov.targetUnit === st.target.unit)
+          ) {
+            st.target.value = pgRound1(
+              Math.max(b.targetMin, Math.min(b.targetMax, st.target.value + Number(ov.targetDelta)))
+            );
           }
           if (Number.isFinite(Number(ov.transDelta))) {
-            st.transitionTime = pgRound1(Math.max(0.5, Math.min(20.0, st.transitionTime + Number(ov.transDelta))));
+            st.transitionTime = pgRound1(
+              Math.max(b.transMin, Math.min(b.transMax, st.transitionTime + Number(ov.transDelta)))
+            );
           }
-          if (Number.isFinite(Number(ov.limitDelta))) {
-            const maxL = st.limit.unit === "bar" ? 10.0 : 6.0;
-            st.limit.value = pgRound1(Math.max(1.0, Math.min(maxL, st.limit.value + Number(ov.limitDelta))));
+          if (
+            Number.isFinite(Number(ov.limitDelta)) &&
+            (!ov.limitUnit || ov.limitUnit === st.limit.unit)
+          ) {
+            st.limit.value = pgRound1(
+              Math.max(b.limitMin, Math.min(b.limitMax, st.limit.value + Number(ov.limitDelta)))
+            );
           }
-          if (Number.isFinite(Number(ov.stopDelta))) {
-            const minS = st.stop.type === "weight" ? 2.0 : 1.0;
-            const maxS = st.stop.type === "weight" ? 160.0 : 45.0;
-            st.stop.value = pgRound1(Math.max(minS, Math.min(maxS, st.stop.value + Number(ov.stopDelta))));
+          if (
+            Number.isFinite(Number(ov.stopDelta)) &&
+            (!ov.stopType || ov.stopType === st.stop.type)
+          ) {
+            const bNow = pgStageBounds(st, idx, stages);
+            st.stop.value = pgRound1(
+              Math.max(bNow.stopMin, Math.min(bNow.stopMax, st.stop.value + Number(ov.stopDelta)))
+            );
           }
-        });
+        }
+        // Final invariant guard: Stage 3 weight stop strictly <= Stage 4 weight stop - 1.0 g
+        if (stages[2]?.stop?.type === "weight" && stages[3]?.stop?.type === "weight") {
+          if (stages[2].stop.value > stages[3].stop.value - 1.0) {
+            stages[2].stop.value = pgRound1(Math.max(2.0, stages[3].stop.value - 1.0));
+          }
+        }
       }
     }
 
-    // Derive final effective stopWeight & peakPressure after any fine-tuning
     const finalStage = stages[stages.length - 1];
     const effectiveStopWeight =
       finalStage?.stop?.type === "weight" ? finalStage.stop.value : stopWeight;
@@ -3229,12 +3372,14 @@
       archetype,
       dose,
       temp,
+      baseTemp,
       ratio: pgRound2(effectiveStopWeight / dose),
       stopWeight: effectiveStopWeight,
       peakPressure: effectivePeakPressure,
       preInfTime: stages[0]?.stop?.type === "time" ? stages[0].stop.value : preInfTime,
       mainFlow,
       stages,
+      baseStages,
       notes,
       grindHint: grindHints.join(" "),
     };
@@ -3242,18 +3387,17 @@
 
   function simulateGeneratedProfile(profile, dose, archetype = "rules") {
     // Realistic MARO Model 1 physical approximation:
-    // 1) Headroom Filling (~9 ml chamber): water flows briskly while pressure stays low.
-    // 2) Puck Saturation (~dose * 1.65 ml): first drip occurs as puck saturates.
-    // 3) Puck Erosion: hydraulic resistance gradually softens (~24%) across extraction
-    //    so flow naturally rises during pressure plateaus & pressure gently tapers during flow control.
+    // 1) Headroom Filling (~5.5 ml chamber): water fills freely while pressure builds softly (no early spike!).
+    // 2) Progressive Puck Wetting: dry puck resistance scales smoothly from 0.18x -> 1.0x as water traverses it
+    //    (~dose * 0.62 ml to breakthrough so first drops hit the cup ~5–10 s into a real MARO shot).
+    // 3) Puck Erosion: after saturation, hydraulic resistance softens up to ~25% across extraction.
     const points = [];
     let t = 0;
     const dt = 0.2;
     const safeDose = Math.max(7, Math.min(28, Number(dose) || 18));
-    const headspaceVol = 9.0;
-    const puckAbsorbVol = safeDose * 1.65;
-    // Turbo shots use a coarser grind (lower puck resistance)
-    const baseResistance = archetype === "turbo" ? 1.85 : 3.35;
+    const headspaceVol = 5.5;
+    const puckAbsorbVol = safeDose * 0.62;
+    const baseResistance = archetype === "turbo" ? 1.85 : 3.25;
 
     let totalVolume = 0;
     let weight = 0;
@@ -3268,38 +3412,51 @@
       const targetVal = stage.target.value;
       const trans = Math.max(0.2, stage.transitionTime || 1);
 
-      while (stageT < 85 && t < 120) {
+      while (stageT < 120 && t < 180) {
         const ramp = Math.min(stageT / trans, 1);
         const headspaceFilled = Math.min(1.0, totalVolume / headspaceVol);
-        // Erosion reduces resistance smoothly as liquid flows through the puck
-        const erodedRatio = Math.min(0.26, Math.max(0, weight / Math.max(18, profile.stopWeight)) * 0.26);
-        const resistance = Math.max(1.15, baseResistance * (1.0 - erodedRatio));
+        const wetFrac = Math.min(1.0, Math.max(0, (totalVolume - headspaceVol) / puckAbsorbVol));
+        const erodedRatio = Math.min(0.25, Math.max(0, weight / Math.max(18, profile.stopWeight)) * 0.25);
+        // Resistance grows smoothly during dry-puck saturation, then erodes gently during extraction
+        const saturationFactor = 0.18 + 0.82 * Math.sqrt(wetFrac);
+        const resistance = Math.max(0.65, baseResistance * saturationFactor * (1.0 - erodedRatio));
 
         let p;
         let f;
         if (stage.mode === "pressure") {
           const desiredP = startPressure + (targetVal - startPressure) * ramp;
           if (headspaceFilled < 1.0) {
-            // Headspace filling: pump runs near flow limit until chamber fills
-            f = Math.min(stage.limit.value, Math.max(2.6, stage.limit.value * 0.78));
-            p = Math.min(desiredP, 0.35 + headspaceFilled * headspaceFilled * Math.min(desiredP, 2.2));
+            f = Math.min(stage.limit.value, Math.max(2.4, stage.limit.value * 0.78));
+            p = Math.min(desiredP, 0.25 + headspaceFilled * headspaceFilled * Math.min(desiredP, 1.8));
           } else {
-            p = desiredP;
-            f = Math.min(stage.limit.value, Math.max(0.1, p / resistance));
+            const unlimF = desiredP / resistance;
+            if (unlimF > stage.limit.value) {
+              // Flow limit binds: pressure settles to what produces limit flow through puck
+              f = stage.limit.value;
+              p = Math.min(desiredP, Math.max(0.1, f * resistance));
+            } else {
+              p = desiredP;
+              f = Math.max(0.1, unlimF);
+            }
           }
         } else {
-          // Flow-controlled stage
           const desiredF = startFlow + (targetVal - startFlow) * ramp;
-          if (headspaceFilled < 1.0 && desiredF >= 0.8) {
+          if (headspaceFilled < 1.0) {
+            // Pure headspace fill: never falls into full puck resistance below 0.8 ml/s!
             f = desiredF;
-            p = Math.min(stage.limit.value, 0.25 + headspaceFilled * headspaceFilled * Math.min(stage.limit.value, 1.5));
+            p = Math.min(stage.limit.value, 0.15 + headspaceFilled * headspaceFilled * Math.min(stage.limit.value, 1.2));
+          } else if (desiredF <= 0.15) {
+            // Blooming soak: gentle pressure decay
+            f = desiredF;
+            p = Math.min(stage.limit.value, Math.max(0.35, lastPressure * 0.965));
           } else {
-            f = desiredF;
-            const naturalP = desiredF <= 0.15 ? Math.max(0.4, lastPressure * 0.96) : f * resistance;
-            p = Math.min(stage.limit.value, Math.max(0.1, naturalP));
-            if (naturalP > stage.limit.value && desiredF > 0.2) {
-              // Pressure-limited flow
-              f = Math.min(desiredF, stage.limit.value / resistance);
+            const naturalP = desiredF * resistance;
+            if (naturalP > stage.limit.value) {
+              p = stage.limit.value;
+              f = Math.min(desiredF, Math.max(0.1, p / resistance));
+            } else {
+              f = desiredF;
+              p = Math.max(0.1, naturalP);
             }
           }
         }
@@ -3358,15 +3515,18 @@
       this._showFineTune = false;
       this._showOverlay = false;
       this._showSaveBar = false;
+      this._presetDraftName = "";
       this._checkedStages = new Set();
       this._doseAutoApplied = false;
       this._draggingDose = false;
       this._copiedTimer = null;
       this._copiedMode = null;
+      this._copyFailed = false;
       this._coachToast = "";
       this._lastSim = null;
       this._lastProfile = null;
       this._chartMeta = null;
+      this._lastExtStamp = "";
     }
 
     connectedCallback() {
@@ -3376,6 +3536,9 @@
     }
 
     disconnectedCallback() {
+      this._draggingDose = false;
+      this._copiedMode = null;
+      this._copyFailed = false;
       if (this._copiedTimer) {
         clearTimeout(this._copiedTimer);
         this._copiedTimer = null;
@@ -3387,7 +3550,7 @@
     }
 
     getGridOptions() {
-      return { columns: "full", min_columns: 6 };
+      return { columns: "full", min_columns: 8 };
     }
 
     setConfig(config) {
@@ -3401,23 +3564,45 @@
       this._render();
     }
 
+    _computeExternalSensorStamp(hass) {
+      if (!hass?.states) return "";
+      const ids = [];
+      if (this._config?.dose_entity) ids.push(this._config.dose_entity);
+      if (this._config?.grinder_entity) ids.push(this._config.grinder_entity);
+      ids.push(
+        "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
+        "sensor.mahlkonig_e64_ws_grind_setting"
+      );
+      return ids
+        .map((id) => {
+          const st = hass.states[id];
+          return st ? `${id}:${st.state}` : "";
+        })
+        .filter(Boolean)
+        .join("|");
+    }
+
     set hass(hass) {
       const first = !this._hass;
       this._hass = hass;
+      const maroStamp = this._computeEntityStamp(hass);
+      const extStamp = this._computeExternalSensorStamp(hass);
       if (first) {
+        this._lastEntityStamp = maroStamp;
+        this._lastExtStamp = extStamp;
         this._tryAutoSyncDose();
         this._render();
-        const stamp = this._computeEntityStamp(hass);
-        this._lastEntityStamp = stamp;
         this._fetchBootstrap();
+      } else if (maroStamp && maroStamp !== this._lastEntityStamp) {
+        this._lastEntityStamp = maroStamp;
+        this._lastExtStamp = extStamp;
+        this._fetchBootstrap();
+      } else if (extStamp !== this._lastExtStamp) {
+        this._lastExtStamp = extStamp;
+        // Live grinder dial or dose entity changed -> re-render Coach & badge without extra WS call
+        this._render();
       } else {
-        const stamp = this._computeEntityStamp(hass);
-        if (stamp && stamp !== this._lastEntityStamp) {
-          this._lastEntityStamp = stamp;
-          this._fetchBootstrap();
-        } else {
-          this._updateLiveHeaderBadges();
-        }
+        this._updateLiveHeaderBadges();
       }
     }
 
@@ -3427,7 +3612,10 @@
 
     _hasSavedState() {
       try {
-        return Boolean(window.localStorage.getItem(PG_STORAGE_KEY));
+        return Boolean(
+          window.localStorage.getItem(PG_STORAGE_KEY) ||
+            window.localStorage.getItem(PG_STORAGE_KEY_V1)
+        );
       } catch {
         return false;
       }
@@ -3435,21 +3623,25 @@
 
     _loadSavedState() {
       try {
-        const raw = window.localStorage.getItem(PG_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === "object") {
-            if (parsed.pg && typeof parsed.pg === "object") {
-              return {
-                pg: { ...PG_DEFAULTS, ...parsed.pg },
-                tweaks: parsed.tweaks && typeof parsed.tweaks === "object" ? parsed.tweaks : {},
-              };
-            }
-            return { pg: { ...PG_DEFAULTS, ...parsed }, tweaks: {} };
+        let raw = window.localStorage.getItem(PG_STORAGE_KEY);
+        if (!raw) {
+          const legacy = window.localStorage.getItem(PG_STORAGE_KEY_V1);
+          if (legacy) {
+            const parsedV1 = JSON.parse(legacy);
+            const migrated = { pg: pgSanitizeState(parsedV1), tweaks: {} };
+            window.localStorage.setItem(PG_STORAGE_KEY, JSON.stringify(migrated));
+            return migrated;
           }
+          return { pg: { ...PG_DEFAULTS }, tweaks: {} };
+        }
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const srcPg = parsed.pg && typeof parsed.pg === "object" ? parsed.pg : parsed;
+          const srcTw = parsed.tweaks && typeof parsed.tweaks === "object" ? parsed.tweaks : {};
+          return { pg: pgSanitizeState(srcPg), tweaks: srcTw };
         }
       } catch {
-        // Ignore storage errors in restricted webviews
+        // Ignore storage errors or corrupted JSON
       }
       return { pg: { ...PG_DEFAULTS }, tweaks: {} };
     }
@@ -3469,7 +3661,15 @@
       try {
         const raw = window.localStorage.getItem(PG_PRESETS_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+          .filter((pr) => pr && typeof pr === "object" && typeof pr.name === "string" && pr.name.trim())
+          .map((pr) => ({
+            name: pr.name.trim().slice(0, 48),
+            pg: pgSanitizeState(pr.pg),
+            tweaks: pr.tweaks && typeof pr.tweaks === "object" ? pr.tweaks : {},
+          }))
+          .slice(0, 12);
       } catch {
         return [];
       }
@@ -3483,29 +3683,74 @@
       }
     }
 
-    _hasTweaks() {
-      if (!this._tweaks) return false;
-      if (Number(this._tweaks.tempDelta || 0) !== 0) return true;
-      const st = this._tweaks.stages || {};
-      return Object.values(st).some(
-        (ov) =>
-          ov &&
-          (Number(ov.targetDelta || 0) !== 0 ||
-            Number(ov.transDelta || 0) !== 0 ||
-            Number(ov.limitDelta || 0) !== 0 ||
-            Number(ov.stopDelta || 0) !== 0)
-      );
+    _hasTweaks(profile) {
+      if (!profile) return false;
+      if (Math.abs(profile.temp - profile.baseTemp) > 0.01) return true;
+      return profile.stages.some((st, idx) => {
+        const bs = profile.baseStages[idx];
+        return (
+          bs &&
+          (Math.abs(st.target.value - bs.target) > 0.01 ||
+            Math.abs(st.transitionTime - bs.trans) > 0.01 ||
+            Math.abs(st.limit.value - bs.limit) > 0.01 ||
+            Math.abs(st.stop.value - bs.stop) > 0.01)
+        );
+      });
     }
 
     _applyTweak(stageIdx, key, delta) {
+      const lang = getLang(this._hass);
+      const cur = buildGeneratedProfile(this._pg, lang, this._tweaks);
       if (stageIdx === null) {
-        this._tweaks.tempDelta = pgRound1((Number(this._tweaks.tempDelta) || 0) + delta);
+        const nextTemp = pgRound1(Math.max(84.0, Math.min(98.0, cur.temp + delta)));
+        const effDelta = pgRound1(nextTemp - cur.baseTemp);
+        if (effDelta === 0) delete this._tweaks.tempDelta;
+        else this._tweaks.tempDelta = effDelta;
       } else {
+        const st = cur.stages[stageIdx];
+        const bs = cur.baseStages[stageIdx];
+        if (!st || !bs) return;
+        const b = pgStageBounds(st, stageIdx, cur.stages);
         this._tweaks.stages = this._tweaks.stages || {};
-        this._tweaks.stages[stageIdx] = this._tweaks.stages[stageIdx] || {};
-        this._tweaks.stages[stageIdx][key] = pgRound1(
-          (Number(this._tweaks.stages[stageIdx][key]) || 0) + delta
-        );
+        const ov = (this._tweaks.stages[stageIdx] = this._tweaks.stages[stageIdx] || {});
+
+        if (key === "targetDelta") {
+          const nextVal = pgRound1(Math.max(b.targetMin, Math.min(b.targetMax, st.target.value + delta)));
+          const eff = pgRound1(nextVal - bs.target);
+          if (eff === 0) {
+            delete ov.targetDelta;
+            delete ov.targetUnit;
+          } else {
+            ov.targetDelta = eff;
+            ov.targetUnit = st.target.unit;
+          }
+        } else if (key === "transDelta") {
+          const nextVal = pgRound1(Math.max(b.transMin, Math.min(b.transMax, st.transitionTime + delta)));
+          const eff = pgRound1(nextVal - bs.trans);
+          if (eff === 0) delete ov.transDelta;
+          else ov.transDelta = eff;
+        } else if (key === "limitDelta") {
+          const nextVal = pgRound1(Math.max(b.limitMin, Math.min(b.limitMax, st.limit.value + delta)));
+          const eff = pgRound1(nextVal - bs.limit);
+          if (eff === 0) {
+            delete ov.limitDelta;
+            delete ov.limitUnit;
+          } else {
+            ov.limitDelta = eff;
+            ov.limitUnit = st.limit.unit;
+          }
+        } else if (key === "stopDelta") {
+          const nextVal = pgRound1(Math.max(b.stopMin, Math.min(b.stopMax, st.stop.value + delta)));
+          const eff = pgRound1(nextVal - bs.stop);
+          if (eff === 0) {
+            delete ov.stopDelta;
+            delete ov.stopType;
+          } else {
+            ov.stopDelta = eff;
+            ov.stopType = st.stop.type;
+          }
+        }
+        this._checkedStages.delete(stageIdx);
       }
       this._saveState();
       this._render();
@@ -3539,11 +3784,10 @@
         if (Number.isFinite(val) && val > 0) {
           return {
             value: pgRound1(val),
-            unit: st.attributes?.unit_of_measurement || "µm",
+            unit: String(st.attributes?.unit_of_measurement || "").trim(),
           };
         }
       }
-      // Auto-discover Mahlkönig E64 WS live WSS or regular grind setting sensor
       if (this._hass?.states) {
         const candidates = [
           "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
@@ -3554,7 +3798,10 @@
           if (st) {
             const val = Number(st.state);
             if (Number.isFinite(val) && val > 0) {
-              return { value: pgRound1(val), unit: st.attributes?.unit_of_measurement || "µm" };
+              return {
+                value: pgRound1(val),
+                unit: String(st.attributes?.unit_of_measurement || "µm").trim(),
+              };
             }
           }
         }
@@ -3616,7 +3863,11 @@
         else if (ratio <= 3.6) this._pg.intensity = "low";
         else this._pg.intensity = "allonge";
       }
-      if (ana?.channeling_level === "high" || ana?.channeling_level === "severe" || ana?.channeling_level === "moderate") {
+      if (
+        ana?.channeling_level === "high" ||
+        ana?.channeling_level === "severe" ||
+        ana?.channeling_level === "moderate"
+      ) {
         this._pg.puck = "bad";
       }
       if (ana?.flow_category === "turbo" && (ana?.brew_ratio || 2) >= 2.2) {
@@ -3653,7 +3904,17 @@
 
       const tMax = Math.max(sim.totalTime, hasActual ? actDuration : 0, 1);
       const pMax = 12;
-      const fMax = 5;
+      let maxObservedFlow = 6.0;
+      for (const pt of sim.points) {
+        if (pt.f > maxObservedFlow) maxObservedFlow = pt.f;
+      }
+      if (hasActual) {
+        for (let i = 0; i < actFlow.length; i++) {
+          const fv = Number(actFlow[i]);
+          if (Number.isFinite(fv) && fv > maxObservedFlow) maxObservedFlow = fv;
+        }
+      }
+      const fMax = Math.ceil(Math.min(10, maxObservedFlow));
       const wMax = Math.max(profile.stopWeight * 1.12, 20);
 
       const xs = (t) => pad.l + (t / tMax) * innerW;
@@ -3661,9 +3922,8 @@
       const ysF = (f) => H - pad.b - (Math.min(Math.max(0, f), fMax) / fMax) * innerH;
       const ysW = (w) => H - pad.b - (Math.min(Math.max(0, w), wMax) / wMax) * innerH;
 
-      this._chartMeta = { W, H, pad, innerW, innerH, tMax, pMax, fMax, wMax };
+      this._chartMeta = { W, H, pad, innerW, innerH, tMax, pMax, fMax, wMax, hasActual };
 
-      // Stage boundaries & alternating shading
       const boundaries = [];
       let prevStage = sim.points[0]?.stage || "";
       for (let i = 1; i < sim.points.length; i++) {
@@ -3695,7 +3955,6 @@
         segName = b.next;
       });
 
-      // Grid & axes
       let grid = "";
       for (let i = 0; i <= 4; i++) {
         const y = pad.t + (i / 4) * innerH;
@@ -3712,7 +3971,6 @@
         grid += `<text x="${x.toFixed(1)}" y="${H - 6}" fill="var(--maro-muted)" font-size="10" text-anchor="middle">${tv.toFixed(0)}s</text>`;
       }
 
-      // Optional live last-shot overlay paths (decimated cleanly for snappy SVG rendering)
       let actualPaths = "";
       if (hasActual) {
         const step = Math.max(1, Math.floor(actTimes.length / 160));
@@ -3766,7 +4024,7 @@
       `;
     }
 
-    _updateHoverCrosshair(clientX) {
+    _updateHoverCrosshair(clientX, L) {
       const svg = this.shadowRoot?.getElementById("pg-svg");
       const hoverLayer = this.shadowRoot?.getElementById("pg-hover-layer");
       const readout = this.shadowRoot?.getElementById("pg-hover-readout");
@@ -3779,38 +4037,75 @@
       const svgX = ((clientX - rect.left) / rect.width) * meta.W;
       const rel = Math.max(0, Math.min(1, (svgX - meta.pad.l) / Math.max(1, meta.innerW)));
       const hoverT = rel * meta.tMax;
+      const x = meta.pad.l + (hoverT / meta.tMax) * meta.innerW;
 
-      // Nearest simulated point
-      let best = sim.points[0];
-      let bestDist = Infinity;
-      for (const pt of sim.points) {
-        const d = Math.abs(pt.t - hoverT);
-        if (d < bestDist) {
-          bestDist = d;
-          best = pt;
+      const inSimRange = hoverT <= sim.totalTime + 0.15;
+      let simPt = null;
+      if (inSimRange) {
+        let bestDist = Infinity;
+        for (const pt of sim.points) {
+          const d = Math.abs(pt.t - hoverT);
+          if (d < bestDist) {
+            bestDist = d;
+            simPt = pt;
+          }
         }
       }
 
-      const x = meta.pad.l + (best.t / meta.tMax) * meta.innerW;
-      const yp = meta.H - meta.pad.b - (Math.min(best.p, meta.pMax) / meta.pMax) * meta.innerH;
-      const yf = meta.H - meta.pad.b - (Math.min(best.f, meta.fMax) / meta.fMax) * meta.innerH;
-      const yw = meta.H - meta.pad.b - (Math.min(best.w, meta.wMax) / meta.wMax) * meta.innerH;
+      // Sample actual overlay shot at hoverT if enabled
+      let actP = null;
+      let actF = null;
+      if (meta.hasActual && this._state?.latest_shot?.time?.length > 1) {
+        const at = this._state.latest_shot.time;
+        const ap = this._state.latest_shot.pressure || [];
+        const af = this._state.latest_shot.flow || [];
+        if (hoverT <= Number(at[at.length - 1]) + 0.2) {
+          let bestIdx = 0;
+          let bestD = Infinity;
+          for (let i = 0; i < at.length; i++) {
+            const d = Math.abs(Number(at[i]) - hoverT);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = i;
+            }
+          }
+          if (ap[bestIdx] !== undefined) actP = Number(ap[bestIdx]);
+          if (af[bestIdx] !== undefined) actF = Number(af[bestIdx]);
+        }
+      }
 
-      hoverLayer.innerHTML = `
-        <line x1="${x.toFixed(1)}" y1="${meta.pad.t}" x2="${x.toFixed(1)}" y2="${meta.H - meta.pad.b}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
-        <circle cx="${x.toFixed(1)}" cy="${yp.toFixed(1)}" r="4" fill="#c55bc5" stroke="#fff" stroke-width="1.2"/>
-        <circle cx="${x.toFixed(1)}" cy="${yf.toFixed(1)}" r="3.5" fill="#5ea3f7" stroke="#fff" stroke-width="1.2"/>
-        <circle cx="${x.toFixed(1)}" cy="${yw.toFixed(1)}" r="3" fill="#ffc452" stroke="#18121b" stroke-width="1"/>
-      `;
+      const ysP = (p) => meta.H - meta.pad.b - (Math.min(Math.max(0, p), meta.pMax) / meta.pMax) * meta.innerH;
+      const ysF = (f) => meta.H - meta.pad.b - (Math.min(Math.max(0, f), meta.fMax) / meta.fMax) * meta.innerH;
+      const ysW = (w) => meta.H - meta.pad.b - (Math.min(Math.max(0, w), meta.wMax) / meta.wMax) * meta.innerH;
+
+      let markers = `<line x1="${x.toFixed(1)}" y1="${meta.pad.t}" x2="${x.toFixed(1)}" y2="${meta.H - meta.pad.b}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>`;
+      if (simPt) {
+        const sx = meta.pad.l + (simPt.t / meta.tMax) * meta.innerW;
+        markers += `
+          <circle cx="${sx.toFixed(1)}" cy="${ysP(simPt.p).toFixed(1)}" r="4" fill="#c55bc5" stroke="#fff" stroke-width="1.2"/>
+          <circle cx="${sx.toFixed(1)}" cy="${ysF(simPt.f).toFixed(1)}" r="3.5" fill="#5ea3f7" stroke="#fff" stroke-width="1.2"/>
+          <circle cx="${sx.toFixed(1)}" cy="${ysW(simPt.w).toFixed(1)}" r="3" fill="#ffc452" stroke="#18121b" stroke-width="1"/>
+        `;
+      }
+      if (actP !== null) {
+        markers += `<circle cx="${x.toFixed(1)}" cy="${ysP(actP).toFixed(1)}" r="3.5" fill="#ffffff" stroke="#18121b" stroke-width="1"/>`;
+      }
+      hoverLayer.innerHTML = markers;
 
       if (readout) {
-        readout.innerHTML = `
-          <span><strong>${best.t.toFixed(1)} s</strong></span>
-          <span style="color:var(--maro-accent-bright)">${best.p.toFixed(1)} bar</span>
-          <span style="color:var(--maro-flow)">${best.f.toFixed(1)} ml/s</span>
-          <span style="color:var(--maro-gold)">${best.w.toFixed(1)} g</span>
-          <span style="color:var(--maro-muted)">${esc(best.stage)}</span>
-        `;
+        const parts = [`<span><strong>${hoverT.toFixed(1)} s</strong></span>`];
+        if (simPt) {
+          parts.push(`<span style="color:var(--maro-accent-bright)">${simPt.p.toFixed(1)} bar</span>`);
+          parts.push(`<span style="color:var(--maro-flow)">${simPt.f.toFixed(1)} ml/s</span>`);
+          parts.push(`<span style="color:var(--maro-gold)">${simPt.w.toFixed(1)} g</span>`);
+          parts.push(`<span style="color:var(--maro-muted)">${esc(simPt.stage)}</span>`);
+        }
+        if (actP !== null) {
+          parts.push(
+            `<span style="color:#ffffff;opacity:0.85;">${esc(L.hover_actual)}: ${actP.toFixed(1)} bar${actF !== null ? ` · ${actF.toFixed(1)} ml/s` : ""}</span>`
+          );
+        }
+        readout.innerHTML = parts.join("");
       }
     }
 
@@ -3821,11 +4116,41 @@
       if (readout) readout.textContent = L.hover_hint;
     }
 
-    _copyProfileToClipboard(profile, sim, L, format = "text") {
+    async _writeClipboardSafe(text) {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {
+          // Fall through to execCommand fallback for plain-HTTP HA instances
+        }
+      }
+      try {
+        if (document.body && typeof document.execCommand === "function") {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+          return Boolean(ok);
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    }
+
+    async _copyProfileToClipboard(profile, sim, L, format = "text") {
       const bean = this._getActiveBeanLabel();
       let text = "";
       if (format === "markdown") {
+        const cols = L.export_cols;
         const rows = profile.stages.map((st, i) => {
+          const modeLabel = st.mode === "pressure" ? L.mode_pressure : L.mode_flow;
           const targetTxt = `${st.target.value} ${st.target.unit}`;
           const limitTxt = `${st.limit.value} ${st.limit.unit}`;
           const transTxt = `${st.transitionTime}s`;
@@ -3834,24 +4159,25 @@
               ? L.sentence_first(targetTxt, transTxt, limitTxt)
               : L.sentence_next(targetTxt, transTxt, limitTxt);
           const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
-          return `| ${i + 1} | **${st.name}** | ${st.mode === "pressure" ? "Pressure" : "Flow"} | ${sentence} | ${stopLbl}: **${st.stop.value} ${st.stop.unit}** |`;
+          return `| ${i + 1} | **${pgMdEsc(st.name)}** | ${pgMdEsc(modeLabel)} | ${pgMdEsc(sentence)} | ${pgMdEsc(stopLbl)}: **${st.stop.value} ${pgMdEsc(st.stop.unit)}** |`;
         });
         text = [
-          `### MARO Model 1 Profil${bean ? `: ${bean}` : ""}`,
-          `**Dosis:** ${profile.dose} g · **Ratio:** 1:${profile.ratio} · **Stop-Gewicht:** ${profile.stopWeight} g · **Temperatur:** ${profile.temp} °C · **Shot-Zeit:** ~${sim.totalTime} s`,
+          `### ${L.export_title}${bean ? `: ${pgMdEsc(bean)}` : ""}`,
+          L.export_meta(profile, sim),
           "",
-          "| # | Stage | Modus | Verlauf & Limit | Stop |",
+          `| ${cols.join(" | ")} |`,
           "| :-: | :--- | :--- | :--- | :--- |",
           ...rows,
-          ...(profile.grindHint ? ["", `> **${L.grind_title}:** ${profile.grindHint}`] : []),
+          ...(profile.grindHint ? ["", `> **${L.grind_title}:** ${pgMdEsc(profile.grindHint)}`] : []),
         ].join("\n");
       } else {
         const lines = [
-          `MARO Model 1 Profile${bean ? ` (${bean})` : ""}`,
-          `Dose: ${profile.dose} g | Ratio: 1:${profile.ratio} | Stop Weight: ${profile.stopWeight} g | Temp: ${profile.temp} °C | Est. Time: ~${sim.totalTime} s`,
+          `${L.export_title}${bean ? ` (${bean})` : ""}`,
+          L.export_meta(profile, sim),
           "",
         ];
         profile.stages.forEach((st, i) => {
+          const modeLabel = st.mode === "pressure" ? L.mode_pressure : L.mode_flow;
           const targetTxt = `${st.target.value} ${st.target.unit}`;
           const limitTxt = `${st.limit.value} ${st.limit.unit}`;
           const transTxt = `${st.transitionTime}s`;
@@ -3860,27 +4186,27 @@
               ? L.sentence_first(targetTxt, transTxt, limitTxt)
               : L.sentence_next(targetTxt, transTxt, limitTxt);
           const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
-          lines.push(`${i + 1}. ${st.name} [${st.mode.toUpperCase()}]: ${sentence} | ${stopLbl}: ${st.stop.value} ${st.stop.unit}`);
+          lines.push(`${i + 1}. ${st.name} [${modeLabel}]: ${sentence} | ${stopLbl}: ${st.stop.value} ${st.stop.unit}`);
         });
         if (profile.grindHint) lines.push("", `${L.grind_title}: ${profile.grindHint}`);
         text = lines.join("\n");
       }
 
-      if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).catch(() => {});
-      }
-      this._copiedMode = format;
+      const ok = await this._writeClipboardSafe(text);
+      this._copiedMode = ok ? format : null;
+      this._copyFailed = !ok;
       const btnId = format === "markdown" ? "btn-copy-forum" : "btn-copy-profile";
       const btn = this.shadowRoot?.getElementById(btnId);
-      if (btn) btn.textContent = `✓ ${L.copied}`;
+      if (btn) btn.textContent = ok ? `✓ ${L.copied}` : `! ${L.copy_failed}`;
       if (this._copiedTimer) clearTimeout(this._copiedTimer);
       this._copiedTimer = setTimeout(() => {
         this._copiedMode = null;
+        this._copyFailed = false;
         const b1 = this.shadowRoot?.getElementById("btn-copy-profile");
         const b2 = this.shadowRoot?.getElementById("btn-copy-forum");
         if (b1) b1.textContent = L.copy_profile;
         if (b2) b2.textContent = L.copy_forum;
-      }, 1800);
+      }, 2000);
     }
 
     _renderPills(field, options, activeVal) {
@@ -3911,15 +4237,35 @@
       const chText = I18N[lang]?.ch?.[chLvl] || chLvl;
       const chClass = chLvl === "low" ? "ok" : chLvl === "moderate" ? "warn" : "danger";
 
+      // Read real ShotAnalytics.to_dict() keys: duration_s & peak_pressure_bar
+      const durVal = ana.duration_s ?? ana.duration_seconds;
+      const peakBar = ana.peak_pressure_bar ?? ana.peak_pressure;
+
       const grinder = this._getHaGrindSetting();
       let grinderAdvice = "";
       if (grinder) {
-        const um = grinder.value;
-        if (gfKey === "finer") grinderAdvice = L.coach_grind_finer(um, pgRound1(Math.max(20, um - 10)));
-        else if (gfKey === "ok_finer") grinderAdvice = L.coach_grind_ok_finer(um, pgRound1(Math.max(20, um - 4)));
-        else if (gfKey === "coarser") grinderAdvice = L.coach_grind_coarser(um, pgRound1(um + 10));
-        else if (gfKey === "ok_coarser") grinderAdvice = L.coach_grind_ok_coarser(um, pgRound1(um + 4));
-        else if (gfKey === "perfect") grinderAdvice = L.coach_grind_perfect(um);
+        const val = grinder.value;
+        const unit = grinder.unit;
+        const isMicron = unit === "µm" || unit.toLowerCase() === "um";
+        if (gfKey === "finer") {
+          grinderAdvice = isMicron
+            ? L.coach_grind_finer_um(val, pgRound1(Math.max(20, val - 10)))
+            : L.coach_grind_finer_generic(val, unit);
+        } else if (gfKey === "ok_finer") {
+          grinderAdvice = isMicron
+            ? L.coach_grind_ok_finer_um(val, pgRound1(Math.max(20, val - 4)))
+            : L.coach_grind_ok_finer_generic(val, unit);
+        } else if (gfKey === "coarser") {
+          grinderAdvice = isMicron
+            ? L.coach_grind_coarser_um(val, pgRound1(val + 10))
+            : L.coach_grind_coarser_generic(val, unit);
+        } else if (gfKey === "ok_coarser") {
+          grinderAdvice = isMicron
+            ? L.coach_grind_ok_coarser_um(val, pgRound1(val + 4))
+            : L.coach_grind_ok_coarser_generic(val, unit);
+        } else if (gfKey === "perfect") {
+          grinderAdvice = L.coach_grind_perfect(val, unit);
+        }
       }
 
       const summary = lang === "de" ? ana.summary_de : ana.summary_en;
@@ -3934,10 +4280,10 @@
             <button type="button" id="btn-adapt-shot" class="btn">${esc(L.coach_adapt)}</button>
           </div>
           <div class="pg-coach-badges">
-            <span class="badge">${fmtNum(ana.duration_seconds, 1)} s · ${fmtNum(shot.yield, 1)} g (1:${fmtNum(ana.brew_ratio, 1)}) · ${fmtNum(ana.peak_pressure, 1)} bar</span>
+            <span class="badge">${fmtNum(durVal, 1)} s · ${fmtNum(shot.yield, 1)} g (1:${fmtNum(ana.brew_ratio, 1)}) · ${fmtNum(peakBar, 1)} bar</span>
             ${gfKey ? `<span class="badge ${gfBadgeClass}">${esc(t(this._hass, "grind"))}: ${esc(gfText)}</span>` : ""}
             <span class="badge ${chClass}">${esc(t(this._hass, "channeling"))}: ${esc(chText)}</span>
-            ${grinder ? `<span class="badge gold">${esc(L.coach_grinder_label)}: ${grinder.value} ${esc(grinder.unit)}</span>` : ""}
+            ${grinder ? `<span class="badge gold">${esc(L.coach_grinder_label)}: ${grinder.value}${grinder.unit ? ` ${esc(grinder.unit)}` : ""}</span>` : ""}
           </div>
           ${summary ? `<div class="pg-coach-summary">${esc(summary)}</div>` : ""}
           ${grinderAdvice ? `<div class="pg-coach-grinder">${esc(grinderAdvice)}</div>` : ""}
@@ -3948,6 +4294,15 @@
 
     _render() {
       if (!this.shadowRoot || this._draggingDose) return;
+      // Preserve in-progress preset name input if user is typing during a background HA refresh
+      const activeInp = this.shadowRoot.getElementById("inp-preset-name");
+      if (this._showSaveBar && activeInp) {
+        this._presetDraftName = activeInp.value;
+        if (this.shadowRoot.activeElement === activeInp) {
+          return;
+        }
+      }
+
       const lang = getLang(this._hass);
       const L = PG_I18N[lang] || PG_I18N.en;
       const profile = buildGeneratedProfile(this._pg, lang, this._tweaks);
@@ -3960,7 +4315,7 @@
       const title = this._config.title || L.title;
       const doseSame = haDose !== null && Math.abs(haDose - Number(this._pg.dose)) < 0.05;
       const hasActualShot = Boolean(this._state?.latest_shot?.time?.length > 1);
-      const hasTweaks = this._hasTweaks();
+      const hasTweaks = this._hasTweaks(profile);
 
       const piWord =
         profile.preInfTime <= 8
@@ -3972,7 +4327,7 @@
       const stageCardsHtml = profile.stages
         .map((st, i) => {
           const isPress = st.mode === "pressure";
-          const modeLabel = isPress ? "Pressure" : "Flow";
+          const modeLabel = isPress ? L.mode_pressure : L.mode_flow;
           const targetCol = isPress ? "var(--maro-accent-bright)" : "var(--maro-flow)";
           const limitCol = isPress ? "var(--maro-flow)" : "var(--maro-accent-bright)";
           const targetHtml = `<strong style="color:${targetCol}">${st.target.value} ${esc(st.target.unit)}</strong>`;
@@ -3984,15 +4339,14 @@
               : L.sentence_next(targetHtml, transHtml, limitHtml);
           const stopLbl = L.stop_labels[st.stop.type] || st.stop.type;
           const checked = this._checkedStages.has(i);
-          const stepT = isPress ? 0.2 : 0.2;
-          const stepStop = st.stop.type === "weight" ? 1.0 : 1.0;
+          const b = pgStageBounds(st, i, profile.stages);
 
           const ftHtml = this._showFineTune
             ? `<div class="pg-ft-row">
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_target)}</span><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="-${stepT}">−</button><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="${stepT}">+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_trans)}</span><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="-0.5">−</button><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="0.5">+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_limit)}</span><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="-0.5">−</button><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="0.5">+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_stop)}</span><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="-${stepStop}">−</button><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="${stepStop}">+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_target)}</span><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="-0.2"${st.target.value <= b.targetMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="0.2"${st.target.value >= b.targetMax ? " disabled" : ""}>+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_trans)}</span><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="-0.5"${st.transitionTime <= b.transMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="0.5"${st.transitionTime >= b.transMax ? " disabled" : ""}>+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_limit)}</span><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="-0.5"${st.limit.value <= b.limitMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="0.5"${st.limit.value >= b.limitMax ? " disabled" : ""}>+</button></div>
+                 <div class="pg-ft-ctrl"><span>${esc(L.ft_stop)}</span><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="-1"${st.stop.value <= b.stopMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="1"${st.stop.value >= b.stopMax ? " disabled" : ""}>+</button></div>
                </div>`
             : "";
 
@@ -4002,7 +4356,7 @@
               <div class="pg-stage-body">
                 <div class="pg-stage-head">
                   <span class="pg-stage-name">${esc(st.name)}</span>
-                  <span class="pg-mode-badge ${st.mode}">${modeLabel}</span>
+                  <span class="pg-mode-badge ${st.mode}">${esc(modeLabel)}</span>
                 </div>
                 <div class="pg-stage-sentence">${sentence}</div>
                 <div class="pg-stage-stop">
@@ -4047,16 +4401,19 @@
                    (pr, idx) => `
                      <span class="pg-fav-chip">
                        <button type="button" class="pg-fav-load" data-load-preset="${idx}">${esc(pr.name)}</button>
-                       <button type="button" class="pg-fav-del" data-del-preset="${idx}" aria-label="Delete">×</button>
+                       <button type="button" class="pg-fav-del" data-del-preset="${idx}" aria-label="${esc(L.delete_preset)}">×</button>
                      </span>`
                  )
                  .join("")}
              </div>`
           : "";
 
+      const defaultPresetName = activeBean
+        ? `${activeBean} (${this._pg.archetype})`
+        : `${L.default_preset_prefix} 1:${profile.ratio}`;
       const saveBarHtml = this._showSaveBar
         ? `<div class="pg-save-bar">
-             <input id="inp-preset-name" class="inp" style="flex:1;min-width:180px;" type="text" maxlength="48" placeholder="${esc(L.save_placeholder)}" value="${esc(activeBean ? `${activeBean} (${this._pg.archetype})` : `${this._pg.roast} · 1:${profile.ratio}`)}">
+             <input id="inp-preset-name" class="inp" style="flex:1;min-width:180px;" type="text" maxlength="48" placeholder="${esc(L.save_placeholder)}" value="${esc(this._presetDraftName || defaultPresetName)}">
              <button type="button" id="btn-save-confirm" class="btn active">${esc(L.save_confirm)}</button>
              <button type="button" id="btn-save-cancel" class="btn">${esc(L.save_cancel)}</button>
            </div>`
@@ -4072,11 +4429,17 @@
       this.shadowRoot.innerHTML = `
         <style>
           ${BASE_STYLES}
+          ha-card {
+            container-type: inline-size;
+          }
           .pg-layout {
             display: grid;
-            grid-template-columns: minmax(275px, 345px) minmax(0, 1fr);
+            grid-template-columns: minmax(265px, 340px) minmax(0, 1fr);
             gap: 16px;
             align-items: start;
+          }
+          @container (max-width: 760px) {
+            .pg-layout { grid-template-columns: 1fr; }
           }
           @media (max-width: 840px) {
             .pg-layout { grid-template-columns: 1fr; }
@@ -4325,9 +4688,13 @@
             line-height: 1;
             padding: 0;
           }
-          .pg-step:hover {
+          .pg-step:hover:not(:disabled) {
             border-color: var(--maro-accent-bright);
             background: rgba(144, 33, 138, 0.2);
+          }
+          .pg-step:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
           }
           .pg-expert-grid {
             display: grid;
@@ -4512,7 +4879,7 @@
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.dose)}</span></div>
                 <div class="pg-dose-row">
-                  <input id="rng-dose" class="pg-range" type="range" min="7" max="28" step="0.5" value="${this._pg.dose}">
+                  <input id="rng-dose" class="pg-range" type="range" min="7" max="28" step="0.5" value="${esc(this._pg.dose)}">
                   <span id="val-dose" class="pg-dose-val">${Number(this._pg.dose).toFixed(1)} g</span>
                 </div>
               </div>
@@ -4544,7 +4911,7 @@
                     <span class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</span>
                     ${
                       this._showFineTune
-                        ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5">−</button><button type="button" class="pg-step" data-temp-d="0.5">+</button></span>`
+                        ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5"${profile.temp <= 84 ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-temp-d="0.5"${profile.temp >= 98 ? " disabled" : ""}>+</button></span>`
                         : ""
                     }
                   </div>
@@ -4642,36 +5009,57 @@
 
       this.shadowRoot.getElementById("sel-blend")?.addEventListener("change", (ev) => {
         this._pg.blend = ev.target.value;
+        this._checkedStages.clear();
         this._saveState();
         this._render();
       });
 
       this.shadowRoot.getElementById("sel-intensity")?.addEventListener("change", (ev) => {
         this._pg.intensity = ev.target.value;
+        this._checkedStages.clear();
         this._saveState();
         this._render();
       });
 
+      // Hardened dose slider drag handling: ALWAYS clear _draggingDose on every pointer/blur exit!
       const rngDose = this.shadowRoot.getElementById("rng-dose");
-      rngDose?.addEventListener("pointerdown", () => {
-        this._draggingDose = true;
-      });
-      rngDose?.addEventListener("input", (ev) => {
-        this._pg.dose = pgRound1(Number(ev.target.value) || 18);
-        const valEl = this.shadowRoot.getElementById("val-dose");
-        if (valEl) valEl.textContent = `${this._pg.dose.toFixed(1)} g`;
-      });
-      rngDose?.addEventListener("change", (ev) => {
-        this._draggingDose = false;
-        this._pg.dose = pgRound1(Number(ev.target.value) || 18);
-        this._saveState();
-        this._render();
-      });
+      if (rngDose) {
+        const endDrag = () => {
+          if (!this._draggingDose) return;
+          this._draggingDose = false;
+          const next = pgRound1(Math.max(7, Math.min(28, Number(rngDose.value) || 18)));
+          const changed = next !== this._pg.dose;
+          this._pg.dose = next;
+          if (changed) this._checkedStages.clear();
+          this._saveState();
+          this._render();
+        };
+        rngDose.addEventListener("pointerdown", () => {
+          this._draggingDose = true;
+        });
+        rngDose.addEventListener("input", (ev) => {
+          this._pg.dose = pgRound1(Math.max(7, Math.min(28, Number(ev.target.value) || 18)));
+          const valEl = this.shadowRoot.getElementById("val-dose");
+          if (valEl) valEl.textContent = `${this._pg.dose.toFixed(1)} g`;
+        });
+        rngDose.addEventListener("change", () => {
+          this._draggingDose = false;
+          this._pg.dose = pgRound1(Math.max(7, Math.min(28, Number(rngDose.value) || 18)));
+          this._checkedStages.clear();
+          this._saveState();
+          this._render();
+        });
+        rngDose.addEventListener("pointerup", endDrag);
+        rngDose.addEventListener("pointercancel", endDrag);
+        rngDose.addEventListener("lostpointercapture", endDrag);
+        rngDose.addEventListener("blur", endDrag);
+      }
 
       this.shadowRoot.getElementById("btn-sync-dose")?.addEventListener("click", () => {
         const d = this._getHaDose();
         if (d !== null) {
           this._pg.dose = d;
+          this._checkedStages.clear();
           this._saveState();
           this._render();
         }
@@ -4700,6 +5088,7 @@
       });
       this.shadowRoot.getElementById("btn-clear-ft")?.addEventListener("click", () => {
         this._tweaks = {};
+        this._checkedStages.clear();
         this._saveState();
         this._render();
       });
@@ -4732,15 +5121,20 @@
       // Favorites save/load/delete
       this.shadowRoot.getElementById("btn-toggle-save")?.addEventListener("click", () => {
         this._showSaveBar = !this._showSaveBar;
+        if (!this._showSaveBar) this._presetDraftName = "";
         this._render();
+      });
+      this.shadowRoot.getElementById("inp-preset-name")?.addEventListener("input", (ev) => {
+        this._presetDraftName = ev.target.value;
       });
       this.shadowRoot.getElementById("btn-save-cancel")?.addEventListener("click", () => {
         this._showSaveBar = false;
+        this._presetDraftName = "";
         this._render();
       });
       this.shadowRoot.getElementById("btn-save-confirm")?.addEventListener("click", () => {
         const inp = this.shadowRoot.getElementById("inp-preset-name");
-        const name = (inp?.value || "").trim() || `Profile 1:${profile.ratio}`;
+        const name = (inp?.value || "").trim().slice(0, 48) || `${L.default_preset_prefix} 1:${profile.ratio}`;
         const next = {
           name,
           pg: { ...this._pg },
@@ -4749,6 +5143,7 @@
         this._presets = [next, ...this._presets.filter((p) => p.name !== name)].slice(0, 12);
         this._savePresets();
         this._showSaveBar = false;
+        this._presetDraftName = "";
         this._render();
       });
 
@@ -4757,7 +5152,7 @@
           const idx = Number(btn.getAttribute("data-load-preset"));
           const pr = this._presets[idx];
           if (pr && pr.pg) {
-            this._pg = { ...PG_DEFAULTS, ...pr.pg };
+            this._pg = pgSanitizeState(pr.pg);
             this._tweaks = pr.tweaks && typeof pr.tweaks === "object" ? JSON.parse(JSON.stringify(pr.tweaks)) : {};
             this._checkedStages.clear();
             this._saveState();
@@ -4793,24 +5188,33 @@
         }
         try {
           window.localStorage.removeItem(PG_STORAGE_KEY);
+          window.localStorage.removeItem(PG_STORAGE_KEY_V1);
         } catch {
           // Ignore
         }
         this._render();
       });
 
-      // 60-FPS Interactive SVG hover / touch crosshair (no full DOM re-render!)
+      // 60-FPS Interactive SVG hover & touch crosshair (no full DOM re-render!)
       const svg = this.shadowRoot.getElementById("pg-svg");
       if (svg) {
-        svg.addEventListener("mousemove", (ev) => this._updateHoverCrosshair(ev.clientX));
+        svg.addEventListener("mousemove", (ev) => this._updateHoverCrosshair(ev.clientX, L));
+        svg.addEventListener(
+          "touchstart",
+          (ev) => {
+            if (ev.touches[0]) this._updateHoverCrosshair(ev.touches[0].clientX, L);
+          },
+          { passive: true }
+        );
         svg.addEventListener(
           "touchmove",
           (ev) => {
-            if (ev.touches[0]) this._updateHoverCrosshair(ev.touches[0].clientX);
+            if (ev.touches[0]) this._updateHoverCrosshair(ev.touches[0].clientX, L);
           },
           { passive: true }
         );
         svg.addEventListener("mouseleave", () => this._clearHoverCrosshair(L));
+        svg.addEventListener("touchend", () => this._clearHoverCrosshair(L));
       }
     }
   }
