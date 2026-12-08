@@ -2,10 +2,11 @@
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ressl&repository=maro-model-1&category=integration)
 [![GitHub Release](https://badgen.net/github/tag/ressl/maro-model-1?color=90218A&label=release)](https://github.com/ressl/maro-model-1/releases)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
+[![HACS Custom](https://badgen.net/badge/HACS/Custom/41BDF5)](https://hacs.xyz/)
+[![Home Assistant](https://badgen.net/badge/Home%20Assistant/2024.12%2B/18BCF2)](https://www.home-assistant.io/)
 [![Validate](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml/badge.svg)](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
+[![License: MIT](https://badgen.net/badge/License/MIT/purple)](LICENSE)
+[![Buy Me a Coffee](https://badgen.net/badge/Buy%20Me%20a%20Coffee/ressl/FF813F)](https://buymeacoffee.com/ressl)
 
 Full-featured **Home Assistant Custom Integration**, **4 zero-dependency Lovelace Custom Cards with visual UI editors**, **Barista Dashboards**, and **Automation Blueprints** for the **MARO Model 1** espresso machine.
 
@@ -169,9 +170,11 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 ---
 
-## Author & License
+## Author, Support & License
 
 Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch) · [@ressl](https://github.com/ressl)).
+
+If this integration makes your daily espresso routine better, consider supporting development: [Buy Me a Coffee](https://buymeacoffee.com/ressl).
 
 Licensed under the [MIT License](LICENSE).
 
