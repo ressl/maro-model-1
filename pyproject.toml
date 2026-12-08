@@ -4,7 +4,13 @@ version = "2.2.0"
 description = "Home Assistant custom integration & Lovelace dashboard for MARO Model 1 espresso machines"
 readme = "README.md"
 license = { text = "MIT" }
+authors = [{ name = "Robert Ressl" }]
 requires-python = ">=3.12,<3.14"
+
+[project.urls]
+Homepage = "https://ressl.ch"
+Repository = "https://github.com/ressl/maro-model-1"
+Issues = "https://github.com/ressl/maro-model-1/issues"
 
 [dependency-groups]
 dev = [

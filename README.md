@@ -13,7 +13,7 @@ Built **Local-First** for MARO **Firmware 2.2+** with **TLS 1.3 certificate pinn
 
 ![MARO Model 1 Hybrid Barista Cockpit and 10 Hz Shotviewer](docs/images/cockpit-and-shotviewer.png)
 
-> **Community Project:** This is an unofficial community integration and is **not affiliated with, endorsed by, or supported by MARO Coffee Engineering GmbH**. Please do not contact MARO support for issues with this integration.
+> **Community Project:** Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch)). This is an unofficial community integration and is **not affiliated with, endorsed by, or supported by MARO Coffee Engineering GmbH**. Please do not contact MARO support for issues with this integration.
 
 ---
 
@@ -168,6 +168,12 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 ```
 
 ---
+
+## Author & License
+
+Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch) · [@ressl](https://github.com/ressl)).
+
+Licensed under the [MIT License](LICENSE).
 
 ## Disclaimer
 
