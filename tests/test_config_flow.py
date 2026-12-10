@@ -786,3 +786,182 @@ async def test_dhcp_links_mac_to_manual_and_tracks_hybrid_ip_change(hass: HomeAs
         )
     assert dup["type"] is FlowResultType.ABORT
     assert dup["reason"] == "already_configured"
+
+
+async def test_reauth_cloud_failure_shows_account_clarity_and_completes_email_otp(
+    hass: HomeAssistant,
+) -> None:
+    """Hybrid Cloud failure clearly identifies Cloud account + unaffected Local IP and runs email_otp step."""
+    from custom_components.maro_model_1.auth import (
+        MaroAuthOtpRequiredError,
+        PendingOtpChallenge,
+        create_pkce_auth_request,
+    )
+    from custom_components.maro_model_1.const import CONF_OTP_CODE, CONF_SESSION_COOKIES
+    from custom_components.maro_model_1.coordinator import get_auth_failure, record_auth_failure
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_hybrid_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    record_auth_failure(
+        hass,
+        entry.entry_id,
+        source="cloud",
+        account="barista@example.com",
+        host=SAMPLE_LOCAL_HOST,
+        code="email_verification_required",
+        reason="Microsoft Entra requested an email verification code (FabricAuthMethodCollection).",
+    )
+
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["step_id"] == "reauth_confirm"
+    assert menu["menu_options"] == ["credentials", "pkce", "local"]
+    placeholders = menu["description_placeholders"]
+    assert "barista@example.com" in placeholders["affected_summary"]
+    assert SAMPLE_LOCAL_HOST in placeholders["unaffected_note"]
+    assert "FabricAuthMethodCollection" in placeholders["problem_detail"]
+
+    cred_form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "credentials"}
+    )
+    assert cred_form["type"] is FlowResultType.FORM
+    assert cred_form["step_id"] == "credentials"
+
+    pending_challenge = PendingOtpChallenge(
+        pkce=create_pkce_auth_request(),
+        email="barista@example.com",
+        password="my-password",
+        cookies={"fpc": "c1"},
+        post_url="https://maroverse.ciamlogin.com/32828e10-8c3c-45ed-af58-2f28ae89214d/login",
+        referer_url="https://maroverse.ciamlogin.com/",
+        pgid="FabricAuthMethodCollection",
+        step_cfg={"sFT": "ft-1"},
+        masked_email="ba***@example.com",
+    )
+    verified_token = TokenData(
+        access_token=SAMPLE_ACCESS_TOKEN,
+        refresh_token="rt-verified-otp",
+        id_token=SAMPLE_ID_TOKEN,
+        expires_at=9999999999.0,
+        auth_method=AUTH_METHOD_CREDENTIALS,
+        session_cookies={"ESTSAUTHPERSISTENT": "saved-session-1"},
+    )
+
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroAuthClient.async_login_with_credentials",
+            new=AsyncMock(side_effect=MaroAuthOtpRequiredError(pending_challenge)),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroAuthClient.async_submit_otp_code",
+            new=AsyncMock(return_value=verified_token),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroApiClient.async_get_stats",
+            new=AsyncMock(return_value=SAMPLE_STATS),
+        ),
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        otp_form = await hass.config_entries.flow.async_configure(
+            cred_form["flow_id"],
+            {CONF_EMAIL: "barista@example.com", CONF_PASSWORD: "my-password"},
+        )
+        assert otp_form["type"] is FlowResultType.FORM
+        assert otp_form["step_id"] == "email_otp"
+        assert otp_form["description_placeholders"]["masked_email"] == "ba***@example.com"
+
+        done = await hass.config_entries.flow.async_configure(
+            otp_form["flow_id"],
+            {CONF_OTP_CODE: "12345678"},
+        )
+
+    assert done["type"] is FlowResultType.ABORT
+    assert done["reason"] == "reauth_successful"
+    assert entry.data["refresh_token"] == "rt-verified-otp"
+    assert entry.data[CONF_SESSION_COOKIES] == {"ESTSAUTHPERSISTENT": "saved-session-1"}
+    assert get_auth_failure(hass, entry.entry_id) is None
+
+
+async def test_reauth_local_failure_on_hybrid_routes_directly_to_local(
+    hass: HomeAssistant,
+) -> None:
+    """When Local API HTTP 401 triggered reauth on a Hybrid entry, jump straight to local token update."""
+    from custom_components.maro_model_1.coordinator import record_auth_failure
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data=make_hybrid_config_entry_data(),
+    )
+    entry.add_to_hass(hass)
+
+    record_auth_failure(
+        hass,
+        entry.entry_id,
+        source="local",
+        account=SAMPLE_LOCAL_HOST,
+        host=SAMPLE_LOCAL_HOST,
+        code="local_invalid_token",
+        reason=f"MARO Model 1 ({SAMPLE_LOCAL_HOST}) rejected the local Bearer API token (HTTP 401).",
+    )
+
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "local"
+    assert "HTTP 401" in step["description_placeholders"]["error_detail"]
+
+
+async def test_diagnostics_redacts_session_cookies_and_auth_failure_account(
+    hass: HomeAssistant,
+) -> None:
+    """Diagnostics must redact persisted Entra session cookies and auth failure account/host."""
+    from unittest.mock import MagicMock
+
+    from custom_components.maro_model_1.const import CONF_SESSION_COOKIES
+    from custom_components.maro_model_1.coordinator import record_auth_failure
+    from custom_components.maro_model_1.diagnostics import async_get_config_entry_diagnostics
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="user-sub-001",
+        data={
+            **make_hybrid_config_entry_data(),
+            CONF_SESSION_COOKIES: {"ESTSAUTHPERSISTENT": "super-secret-cookie"},
+        },
+    )
+    entry.add_to_hass(hass)
+    coord = MagicMock()
+    coord.local_enabled = False
+    coord.local_coordinator = None
+    coord.cloud_enabled = False
+    entry.runtime_data = coord
+
+    record_auth_failure(
+        hass,
+        entry.entry_id,
+        source="cloud",
+        account="secret@example.com",
+        host="172.23.10.157",
+        code="email_verification_required",
+        reason="Microsoft Entra requested an email verification code.",
+    )
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    raw = str(diag)
+    assert "super-secret-cookie" not in raw
+    assert "secret@example.com" not in raw
+    assert "172.23.10.157" not in raw
+    assert diag["last_auth_failure"]["code"] == "email_verification_required"

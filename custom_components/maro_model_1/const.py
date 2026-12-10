@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "2.4.2"
+INTEGRATION_VERSION = "2.5.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -42,6 +42,8 @@ CONF_AUTH_METHOD = "auth_method"
 CONF_ACCOUNT_SUB = "account_sub"
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
+CONF_SESSION_COOKIES = "session_cookies"
+CONF_OTP_CODE = "otp_code"
 CONF_DISPLAY_NAME = "display_name"
 CONF_MACHINE_IDS = "machine_ids"
 CONF_CALLBACK_URL = "callback_url"

@@ -40,7 +40,9 @@ from .auth import (
     MaroAuthError,
     MaroAuthInvalidCallbackError,
     MaroAuthInvalidCredentialsError,
+    MaroAuthOtpRequiredError,
     MaroAuthStateMismatchError,
+    PendingOtpChallenge,
     PkceAuthRequest,
     TokenData,
     create_pkce_auth_request,
@@ -68,9 +70,11 @@ from .const import (
     CONF_LOCAL_SCAN_INTERVAL,
     CONF_LOCAL_VERIFY_SSL,
     CONF_MACHINE_IDS,
+    CONF_OTP_CODE,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
+    CONF_SESSION_COOKIES,
     CONF_SMART_PLUG_POWER,
     CONF_SMART_PLUG_SWITCH,
     CONF_STATS_SCAN_INTERVAL,
@@ -85,6 +89,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
     MIN_STATS_SCAN_INTERVAL,
 )
+from .coordinator import clear_auth_failure, get_auth_failure
 from .local_api import (
     MaroLocalApiClient,
     MaroLocalApiError,
@@ -114,6 +119,7 @@ _CLOUD_DATA_KEYS = (
     CONF_ACCOUNT_SUB,
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_SESSION_COOKIES,
     CONF_DISPLAY_NAME,
     CONF_MACHINE_IDS,
 )
@@ -176,9 +182,12 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize flow state."""
         self._pkce: PkceAuthRequest | None = None
         self._reauth_entry: ConfigEntry | None = None
+        self._reauth_failure: dict[str, Any] | None = None
         self._reconfigure_entry: ConfigEntry | None = None
         self._pending_local_data: dict[str, Any] | None = None
         self._pending_tofu: dict[str, Any] | None = None
+        self._pending_otp: PendingOtpChallenge | None = None
+        self._pending_otp_client: MaroAuthClient | None = None
         self._discovered_host: str | None = None
         self._discovered_hostname: str | None = None
         self._discovered_mac: str | None = None
@@ -264,6 +273,12 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         error_detail = ""
         target_entry = self._reconfigure_entry or self._reauth_entry
+        if (
+            user_input is None
+            and self._reauth_failure is not None
+            and self._reauth_failure.get("source") == "local"
+        ):
+            error_detail = str(self._reauth_failure.get("reason") or "")
         is_existing = target_entry is not None
         has_existing_token = bool(
             target_entry is not None and _entry_has_local(target_entry.data)
@@ -495,6 +510,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             local_data[CONF_LOCAL_MAC] = self._discovered_mac
 
         if self._reauth_entry is not None:
+            clear_auth_failure(self.hass, self._reauth_entry.entry_id)
             merged = {**self._reauth_entry.data, **local_data}
             return (
                 self.async_update_reload_and_abort(
@@ -604,31 +620,90 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reauth_entry = self.hass.config_entries.async_get_entry(
             self.context["entry_id"]
         )
+        self._reauth_failure = (
+            get_auth_failure(self.hass, self._reauth_entry.entry_id)
+            if self._reauth_entry is not None
+            else None
+        )
         self._pkce = None
-        if (
-            self._reauth_entry is not None
-            and _entry_has_local(self._reauth_entry.data)
-            and not _entry_has_cloud(self._reauth_entry.data)
-        ):
-            return await self.async_step_local()
+        self._pending_otp = None
+        self._pending_otp_client = None
+        if self._reauth_entry is not None and _entry_has_local(self._reauth_entry.data):
+            if not _entry_has_cloud(self._reauth_entry.data):
+                return await self.async_step_local()
+            if self._reauth_failure and self._reauth_failure.get("source") == "local":
+                return await self.async_step_local()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose re-authentication target (Local API token, Browser PKCE, or Email+Password)."""
-        menu_options = ["pkce", "credentials"]
-        if self._reauth_entry is not None and _entry_has_local(self._reauth_entry.data):
-            menu_options = ["local", "pkce", "credentials"]
+        """Choose re-authentication target with explicit affected account & failure context."""
+        has_local = self._reauth_entry is not None and _entry_has_local(self._reauth_entry.data)
+        failure = self._reauth_failure or {}
+        source = str(failure.get("source") or "")
+
+        if has_local:
+            menu_options = (
+                ["credentials", "pkce", "local"]
+                if source == "cloud"
+                else ["local", "pkce", "credentials"]
+            )
+        else:
+            menu_options = ["pkce", "credentials"]
+
+        account = str(failure.get("account") or "").strip()
+        host = str(
+            failure.get("host")
+            or (self._reauth_entry.data.get(CONF_LOCAL_HOST, "") if self._reauth_entry else "")
+        ).strip()
+        if not account and self._reauth_entry is not None:
+            account = (
+                str(self._reauth_entry.data.get(CONF_EMAIL) or "").strip()
+                or str(self._reauth_entry.data.get(CONF_DISPLAY_NAME) or "").strip()
+            )
+
+        if source == "cloud":
+            affected_summary = f"MARO Home Cloud ({account or 'Cloud account'})"
+            unaffected_note = (
+                f"Local REST API ({host}) is not affected and continues running normally."
+                if host
+                else ""
+            )
+        elif source == "local":
+            affected_summary = f"Local REST API ({host or account or 'MARO Model 1'})"
+            unaffected_note = ""
+        elif account:
+            affected_summary = f"MARO Home Cloud ({account})"
+            unaffected_note = (
+                f"Local REST API ({host}) is separate and only needs updating if its local token changed."
+                if host
+                else ""
+            )
+        else:
+            affected_summary = (
+                self._reauth_entry.title if self._reauth_entry is not None else "MARO Model 1"
+            )
+            unaffected_note = ""
+
+        problem_detail = str(failure.get("reason") or "").strip() or (
+            "Your saved credentials or API token were rejected or expired."
+        )
+
         return self.async_show_menu(
             step_id="reauth_confirm",
             menu_options=menu_options,
+            description_placeholders={
+                "affected_summary": affected_summary,
+                "problem_detail": problem_detail,
+                "unaffected_note": unaffected_note,
+            },
         )
 
     async def async_step_credentials(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Sign in with MARO Home email & password (auto-renews past 24h Entra SPA cap)."""
+        """Sign in with MARO Home email & password (supports interactive email OTP & silent SSO)."""
         errors: dict[str, str] = {}
         error_detail = ""
         target_entry = self._reauth_entry or self._reconfigure_entry
@@ -637,20 +712,44 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             if target_entry is not None
             else ""
         )
+        if (
+            user_input is None
+            and self._reauth_failure is not None
+            and self._reauth_failure.get("source") == "cloud"
+        ):
+            error_detail = str(self._reauth_failure.get("reason") or "")
 
         if user_input is not None:
             email = str(user_input.get(CONF_EMAIL, "")).strip()
             password = str(user_input.get(CONF_PASSWORD, ""))
             default_email = email
             session = async_get_clientsession(self.hass)
-            auth_client = MaroAuthClient(session)
+            saved_cookies = (
+                target_entry.data.get(CONF_SESSION_COOKIES)
+                if (
+                    target_entry is not None
+                    and email.lower() == str(target_entry.data.get(CONF_EMAIL, "")).strip().lower()
+                    and isinstance(target_entry.data.get(CONF_SESSION_COOKIES), dict)
+                )
+                else None
+            )
+            auth_client = MaroAuthClient(session, session_cookies=saved_cookies)
             try:
-                token_data = await auth_client.async_login_with_credentials(email, password)
+                token_data = await auth_client.async_login_with_credentials(
+                    email,
+                    password,
+                    allow_otp_challenge=True,
+                )
                 return await self._async_finalize_login(
                     auth_client=auth_client,
                     token_data=token_data,
                     extra_data={CONF_EMAIL: email, CONF_PASSWORD: password},
                 )
+            except MaroAuthOtpRequiredError as err:
+                _LOGGER.info("MARO Home requested an email verification code for %s", err.challenge.masked_email)
+                self._pending_otp = err.challenge
+                self._pending_otp_client = auth_client
+                return await self.async_step_email_otp()
             except MaroAuthInvalidCredentialsError as err:
                 _LOGGER.warning("MARO credential login rejected: %s", err)
                 errors["base"] = "invalid_credentials"
@@ -679,6 +778,65 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=schema,
             errors=errors,
             description_placeholders={"error_detail": error_detail},
+        )
+
+    async def async_step_email_otp(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect the emailed Microsoft Entra verification code directly inside Home Assistant."""
+        if self._pending_otp is None or self._pending_otp_client is None:
+            return await self.async_step_credentials()
+
+        errors: dict[str, str] = {}
+        error_detail = ""
+        challenge = self._pending_otp
+
+        if user_input is not None:
+            otp_code = str(user_input.get(CONF_OTP_CODE, "")).strip()
+            try:
+                token_data = await self._pending_otp_client.async_submit_otp_code(
+                    challenge,
+                    otp_code,
+                )
+                auth_client = self._pending_otp_client
+                self._pending_otp = None
+                self._pending_otp_client = None
+                return await self._async_finalize_login(
+                    auth_client=auth_client,
+                    token_data=token_data,
+                    extra_data={
+                        CONF_EMAIL: challenge.email,
+                        CONF_PASSWORD: challenge.password,
+                    },
+                )
+            except MaroAuthInvalidCredentialsError as err:
+                _LOGGER.warning("MARO email verification code rejected: %s", err)
+                errors["base"] = "invalid_otp"
+                error_detail = str(err)[:220]
+            except MaroAuthError as err:
+                _LOGGER.warning("MARO email verification failed: %s", err)
+                errors["base"] = "otp_expired" if "expired" in str(err).lower() else "invalid_auth"
+                error_detail = str(err)[:220]
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error submitting MARO email verification code")
+                errors["base"] = "unknown"
+                error_detail = str(err)[:220]
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_OTP_CODE): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.TEXT)
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="email_otp",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "masked_email": challenge.masked_email or challenge.email,
+                "error_detail": error_detail,
+            },
         )
 
     async def async_step_pkce(
@@ -773,9 +931,12 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             entry_data.update(self._pending_local_data)
 
         if self._reauth_entry is not None:
+            clear_auth_failure(self.hass, self._reauth_entry.entry_id)
             merged = {**self._reauth_entry.data, **entry_data}
             if clear_password:
                 merged.pop(CONF_PASSWORD, None)
+                if not token_data.session_cookies:
+                    merged.pop(CONF_SESSION_COOKIES, None)
             return self.async_update_reload_and_abort(
                 self._reauth_entry,
                 data=merged,
@@ -786,6 +947,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             merged = {**self._reconfigure_entry.data, **entry_data}
             if clear_password:
                 merged.pop(CONF_PASSWORD, None)
+                if not token_data.session_cookies:
+                    merged.pop(CONF_SESSION_COOKIES, None)
             return self.async_update_reload_and_abort(
                 self._reconfigure_entry,
                 data=merged,

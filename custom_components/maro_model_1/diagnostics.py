@@ -21,7 +21,9 @@ from .const import (
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
+    CONF_SESSION_COOKIES,
 )
+from .coordinator import get_auth_failure
 from .tls import MaroCertificateError, is_known_certificate, parse_certificate_info
 
 TO_REDACT: set[str] = {
@@ -33,15 +35,21 @@ TO_REDACT: set[str] = {
     CONF_ID_TOKEN,
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_SESSION_COOKIES,
     CONF_ACCOUNT_SUB,
     CONF_DISPLAY_NAME,
     CONF_MACHINE_IDS,
+    "account",
     "host",
     "machineId",
     "email",
     "sub",
     "preferred_username",
     "equipment",
+    "session_cookies",
+    "cookies",
+    "otc",
+    "otp_code",
 }
 
 
@@ -117,6 +125,8 @@ async def async_get_config_entry_diagnostics(
             }
         )
 
+    auth_failure = get_auth_failure(hass, entry.entry_id)
+
     return {
         "entry": {
             "version": entry.version,
@@ -126,4 +136,7 @@ async def async_get_config_entry_diagnostics(
         "certificate": cert_info,
         "local": local_diag,
         "cloud": cloud_diag,
+        "last_auth_failure": (
+            async_redact_data(auth_failure, TO_REDACT) if auth_failure else None
+        ),
     }

@@ -56,19 +56,26 @@
       },
       "reauth_confirm": {
         "title": "MARO Model 1 erneut anmelden",
-        "description": "Zugangsdaten oder API-Token wurden abgelehnt. Aktualisiere unten die betroffene Verbindung.",
+        "description": "**Betroffene Verbindung:** {affected_summary}\n\n**Problem:** {problem_detail}\n\n{unaffected_note}",
         "menu_options": {
           "local": "Lokales API-Token aktualisieren (Firmware 2.2+)",
           "pkce": "MARO Home Cloud — Manueller Browser-Login (PKCE, ohne Passwort)",
-          "credentials": "MARO Home Cloud — E-Mail & Passwort (optional für 24h-Erneuerung)"
+          "credentials": "MARO Home Cloud — E-Mail & Passwort (mit E-Mail-Code & Auto-Erneuerung)"
         }
       },
       "credentials": {
         "title": "MARO Home — E-Mail & Passwort",
-        "description": "Gib deine MARO-Home-Zugangsdaten (`home.maro.coffee`) ein.\n\n**Sicherheitshinweis:** Home Assistant speichert Integrationsdaten im Klartext in `.storage/core.config_entries` (und in unverschlüsselten Backups). Nutze diese Option nur bewusst mit verschlüsselten Backups, wenn du die 24-Stunden-SPA-Grenze überbrücken möchtest — wähle ansonsten den manuellen Browser-Login (PKCE).\n\n{error_detail}",
+        "description": "Gib deine MARO-Home-Zugangsdaten (`home.maro.coffee`) ein. Falls Microsoft Entra einen E-Mail-Bestätigungscode anfordert, fragt Home Assistant diesen direkt im nächsten Schritt ab.\n\n**Sicherheitshinweis:** Home Assistant speichert Integrationsdaten im Klartext in `.storage/core.config_entries` (und in unverschlüsselten Backups). Nutze diese Option nur bewusst mit verschlüsselten Backups, wenn du die 24-Stunden-SPA-Grenze überbrücken möchtest; wähle ansonsten den manuellen Browser-Login (PKCE).\n\n{error_detail}",
         "data": {
           "email": "MARO-Home E-Mail",
           "password": "MARO-Home Passwort"
+        }
+      },
+      "email_otp": {
+        "title": "MARO Home — E-Mail-Bestätigungscode",
+        "description": "Microsoft Entra hat einen Einmalcode zur Kontobestätigung an **{masked_email}** gesendet (in der Regel 15 bis 30 Minuten gültig).\n\nGib den Code aus deiner E-Mail unten ein, um die Anmeldung abzuschließen. Deine bestätigte Session wird für die automatische Verlängerung gespeichert.\n\n{error_detail}",
+        "data": {
+          "otp_code": "E-Mail-Bestätigungscode"
         }
       },
       "pkce": {
@@ -85,6 +92,8 @@
       "invalid_host": "Ungültige IP-Adresse oder ungültiger Hostname. Gib z. B. 192.168.1.50 ein.",
       "invalid_token": "Die MARO Model 1 hat das API-Token abgelehnt (HTTP 401). Prüfe Einstellungen → System → API-Token an der Maschine.",
       "invalid_credentials": "Ungültige E-Mail oder falsches Passwort (oder Anmeldung von MARO Home abgelehnt). Details siehe oben.",
+      "invalid_otp": "Der E-Mail-Bestätigungscode wurde abgelehnt. Prüfe den Code und versuche es erneut.",
+      "otp_expired": "Der E-Mail-Bestätigungscode oder die Sitzung ist abgelaufen. Schließe diesen Dialog und starte die Anmeldung erneut (oder nutze den manuellen Browser-Login).",
       "invalid_callback": "Im eingefügten Text wurde kein gültiger Authorization-Code gefunden. Bitte kopiere die vollständige redirect.html?code=... URL aus dem Netzwerk-Tab (oder den reinen Code).",
       "state_mismatch": "Die eingefügte URL stammt von einem älteren Anmeldeversuch. Lasse dieses Home-Assistant-Fenster offen, öffne den Login-Link oben in einem neuen Tab und füge die neue URL ein.",
       "invalid_auth": "Anmeldung fehlgeschlagen. Details siehe oben oder versuche den manuellen Browser-Login (PKCE).",

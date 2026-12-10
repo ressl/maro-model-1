@@ -56,19 +56,26 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate MARO Model 1",
-        "description": "Your MARO Model 1 credentials or API token were rejected. Update the affected connection below.",
+        "description": "**Affected connection:** {affected_summary}\n\n**Problem:** {problem_detail}\n\n{unaffected_note}",
         "menu_options": {
           "local": "Update Local API Token (Firmware 2.2+)",
           "pkce": "MARO Home Cloud — Manual Browser Login (PKCE, no password stored)",
-          "credentials": "MARO Home Cloud — Email & Password (optional 24h renewal)"
+          "credentials": "MARO Home Cloud — Email & Password (with email code & auto-renewal)"
         }
       },
       "credentials": {
         "title": "MARO Home — Email & Password",
-        "description": "Enter your MARO Home (`home.maro.coffee`) email address and password.\n\n**Security notice:** Home Assistant stores integration configuration in `.storage/core.config_entries` in plaintext (and in unencrypted backups). Only use this option if you want automatic renewal past Microsoft Entra's 24-hour SPA cap and use encrypted backups; otherwise choose Manual Browser Login (PKCE).\n\n{error_detail}",
+        "description": "Enter your MARO Home (`home.maro.coffee`) email address and password. If Microsoft Entra requests an email verification code, Home Assistant will prompt you for it in the next step.\n\n**Security notice:** Home Assistant stores integration configuration in `.storage/core.config_entries` in plaintext (and in unencrypted backups). Only use this option if you want automatic renewal past Microsoft Entra's 24-hour SPA cap and use encrypted backups; otherwise choose Manual Browser Login (PKCE).\n\n{error_detail}",
         "data": {
           "email": "MARO Home email",
           "password": "MARO Home password"
+        }
+      },
+      "email_otp": {
+        "title": "MARO Home — Email Verification Code",
+        "description": "Microsoft Entra sent a one-time verification code to **{masked_email}** (typically valid for 15 to 30 minutes).\n\nEnter the code from your email below to complete sign-in. Your verified session will be kept for silent token renewal.\n\n{error_detail}",
+        "data": {
+          "otp_code": "Email verification code"
         }
       },
       "pkce": {
@@ -85,6 +92,8 @@
       "invalid_host": "Invalid IP address or hostname. Enter e.g. 192.168.1.50 or your machine's hostname.",
       "invalid_token": "The MARO Model 1 rejected the API token (HTTP 401). Check Settings → System → API Token on your machine.",
       "invalid_credentials": "Invalid email or password (or account rejected by MARO Home). See details above.",
+      "invalid_otp": "The email verification code was rejected. Check the code and try again.",
+      "otp_expired": "The email verification code or session expired. Close this dialog and start sign-in again (or use Manual Browser Login).",
       "invalid_callback": "Could not find a valid authorization code in the pasted text. Please copy the full redirect.html?code=... URL from the Network tab (or paste the raw authorization code).",
       "state_mismatch": "The pasted URL belongs to a previous login attempt. Keep this Home Assistant dialog open, open the login link above in a new tab, and paste the newly generated URL.",
       "invalid_auth": "Authentication failed. See details above or try Manual Browser Login (PKCE).",

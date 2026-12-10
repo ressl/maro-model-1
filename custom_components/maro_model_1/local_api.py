@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import errno
 import logging
 import re
 import ssl
@@ -173,10 +174,20 @@ def normalize_local_host(raw_host: str) -> str:
 
 
 def _format_transport_error(err: BaseException) -> str:
-    """Format an exception with its class name so empty messages like TimeoutError are explicit."""
+    """Format an exception with its class name and POSIX errno (e.g. ECONNREFUSED vs EHOSTUNREACH)."""
     detail = str(err).strip()
     name = type(err).__name__
-    return f"{name}: {detail}" if detail else name
+    os_err = getattr(err, "os_error", None)
+    if os_err is None and isinstance(err, OSError):
+        os_err = err
+    err_no = getattr(os_err, "errno", None)
+    errno_tag = ""
+    if isinstance(err_no, int) and err_no != 0:
+        sym = errno.errorcode.get(err_no)
+        errno_tag = f" [errno {err_no}/{sym}]" if sym else f" [errno {err_no}]"
+    if detail:
+        return f"{name}{errno_tag}: {detail}"
+    return f"{name}{errno_tag}"
 
 
 def build_local_base_url(host: str) -> str:

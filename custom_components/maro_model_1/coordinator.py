@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import STATE_OFF
@@ -29,11 +29,12 @@ from .analytics import (
     parse_maro_timestamp,
 )
 from .api import MaroApiAuthError, MaroApiClient, MaroApiError, MaroApiRateLimitError
-from .auth import AccountClaims, MaroAuthClient
+from .auth import AccountClaims, MaroAuthClient, classify_auth_error
 from .const import (
     CONF_BACKFLUSH_THRESHOLD,
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
+    CONF_EMAIL,
     CONF_ENABLE_WRITE_ACTIONS,
     CONF_LOCAL_ADAPTIVE_POLLING,
     CONF_LOCAL_CERTIFICATE,
@@ -103,6 +104,59 @@ from .tls import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def record_auth_failure(
+    hass: HomeAssistant,
+    entry_id: str,
+    *,
+    source: str,
+    account: str,
+    host: str = "",
+    code: str = "auth_failed",
+    reason: str = "",
+) -> None:
+    """Persist structured authentication failure context for clear reauth UI & diagnostics."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    failures: dict[str, dict[str, Any]] = domain_data.setdefault("auth_failures", {})
+    failures[entry_id] = {
+        "source": source,
+        "account": account,
+        "host": host,
+        "code": code,
+        "reason": reason,
+        "timestamp": dt_util.utcnow().isoformat(),
+    }
+
+
+def get_auth_failure(hass: HomeAssistant, entry_id: str) -> dict[str, Any] | None:
+    """Return recorded authentication failure metadata for a config entry, if any."""
+    domain_data = hass.data.get(DOMAIN)
+    if not isinstance(domain_data, dict):
+        return None
+    failures = domain_data.get("auth_failures")
+    if not isinstance(failures, dict):
+        return None
+    item = failures.get(entry_id)
+    return dict(item) if isinstance(item, dict) else None
+
+
+def clear_auth_failure(
+    hass: HomeAssistant,
+    entry_id: str,
+    *,
+    source: str | None = None,
+) -> None:
+    """Clear recorded authentication failure metadata (all or matching source)."""
+    domain_data = hass.data.get(DOMAIN)
+    if not isinstance(domain_data, dict):
+        return
+    failures = domain_data.get("auth_failures")
+    if not isinstance(failures, dict) or entry_id not in failures:
+        return
+    if source is not None and failures[entry_id].get("source") != source:
+        return
+    failures.pop(entry_id, None)
 
 
 @dataclass(slots=True)
@@ -445,6 +499,24 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         """Register a callback fired whenever status transitions out of `brewing`."""
         self._on_brew_finished = callback
 
+    def _raise_local_auth_failed(self, err: MaroLocalAuthError) -> NoReturn:
+        """Record local Bearer token auth failure context and trigger HA reauth."""
+        host = self.local_api.host
+        record_auth_failure(
+            self.hass,
+            self.config_entry.entry_id,
+            source="local",
+            account=host,
+            host=host,
+            code="local_invalid_token",
+            reason=f"MARO Model 1 ({host}) rejected the local Bearer API token (HTTP 401).",
+        )
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_local_token",
+            translation_placeholders={"host": host},
+        ) from err
+
     def _handle_status_transition(
         self,
         old_status: str | None,
@@ -490,11 +562,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 return unpinned_snapshot
             status = await self.local_api.async_get_status()
         except MaroLocalAuthError as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN,
-                translation_key="invalid_local_token",
-                translation_placeholders={"host": self.local_api.host},
-            ) from err
+            self._raise_local_auth_failed(err)
         except MaroLocalCertificateError as err:
             _LOGGER.warning(
                 "MARO Model 1 (%s) TLS certificate verification failed (no token sent): %s",
@@ -624,11 +692,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     self._idle_since_mono = None
                     self._idle_since_dt = None
                 except MaroLocalAuthError as err:
-                    raise ConfigEntryAuthFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="invalid_local_token",
-                        translation_placeholders={"host": self.local_api.host},
-                    ) from err
+                    self._raise_local_auth_failed(err)
                 except MaroLocalCertificateError as err:
                     _LOGGER.warning(
                         "MARO Model 1 (%s) TLS certificate error during auto-sleep: %s",
@@ -669,11 +733,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 last_profiles_update = now_dt
                 self._last_profiles_mono = now_mono
             except MaroLocalAuthError as err:
-                raise ConfigEntryAuthFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_local_token",
-                    translation_placeholders={"host": self.local_api.host},
-                ) from err
+                self._raise_local_auth_failed(err)
             except MaroLocalCertificateError as err:
                 _LOGGER.warning(
                     "MARO Model 1 (%s) TLS certificate verification failed during profiles fetch: %s",
@@ -706,6 +766,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     err,
                 )
 
+        clear_auth_failure(self.hass, self.config_entry.entry_id, source="local")
         # Local brew telemetry: track brewing start -> completion duration & local shot count
         active_prof_obj = LocalProfilesResponse(active=active_profile_id, profiles=profiles).active_profile
         brew_event_to_emit: tuple[str, dict[str, Any]] | None = None
@@ -1015,6 +1076,41 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         """Return optional user-configured smart plug power sensor entity ID."""
         return self.config_entry.options.get(CONF_SMART_PLUG_POWER)
 
+    def _cloud_account_label(self) -> str:
+        """Return the MARO Home Cloud email or display name for clear error reporting."""
+        if self.auth is not None:
+            if self.auth.email:
+                return self.auth.email
+            claims = self.auth.claims
+            if claims.email:
+                return claims.email
+            if claims.display_name:
+                return claims.display_name
+        return (
+            str(self.config_entry.data.get(CONF_EMAIL) or "").strip()
+            or str(self.config_entry.data.get(CONF_DISPLAY_NAME) or "").strip()
+            or "MARO Home account"
+        )
+
+    def _raise_cloud_auth_failed(self, err: Exception) -> NoReturn:
+        """Record structured MARO Home Cloud auth failure details and trigger HA reauth."""
+        account = self._cloud_account_label()
+        local_host = self.local_host or ""
+        code, reason = classify_auth_error(err)
+        record_auth_failure(
+            self.hass,
+            self.config_entry.entry_id,
+            source="cloud",
+            account=account,
+            host=local_host,
+            code=code,
+            reason=reason,
+        )
+        local_note = f" (Local API {local_host} is unaffected)" if local_host else ""
+        raise ConfigEntryAuthFailed(
+            f"MARO Home Cloud ({account}) authentication failed{local_note}: {reason}"
+        ) from err
+
     @property
     def selected_shot_id(self) -> str | None:
         """Return currently selected shot ID (defaults to latest shot)."""
@@ -1116,7 +1212,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             _LOGGER.warning("MARO rate limit reached during shot check: %s", err)
             return False
         except MaroApiAuthError as err:
-            raise ConfigEntryAuthFailed(f"MARO Home authentication failed: {err}") from err
+            self._raise_cloud_auth_failed(err)
         except MaroApiError as err:
             _LOGGER.debug("Lightweight MARO new-shot probe failed: %s", err)
             return False
@@ -1386,7 +1482,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
                     try:
                         shot_stats = await self.api.async_get_shot_stats(force_refresh=force)
                     except MaroApiAuthError as err:
-                        raise ConfigEntryAuthFailed(str(err)) from err
+                        self._raise_cloud_auth_failed(err)
                     except MaroApiRateLimitError as err:
                         _LOGGER.warning("Rate limited refreshing /api/v1/shotStat: %s", err)
                     except MaroApiError as err:
@@ -1401,7 +1497,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
             self._last_poll_mono = now
         except MaroApiAuthError as err:
-            raise ConfigEntryAuthFailed(f"MARO Home authentication failed: {err}") from err
+            self._raise_cloud_auth_failed(err)
         except MaroApiRateLimitError as err:
             if self._initialized:
                 _LOGGER.warning("MARO API rate limited (429); backing off: %s", err)
@@ -1425,6 +1521,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             self._last_slow_update = now
 
         self._initialized = True
+        clear_auth_failure(self.hass, self.config_entry.entry_id, source="cloud")
 
         display_name = (
             self._display_name_override

@@ -261,6 +261,32 @@ async def test_local_api_empty_message_errors_include_exception_name() -> None:
             assert "ServerDisconnectedError" in msg2
             assert not msg2.rstrip().endswith(":")
 
+        import errno as _errno
+
+        conn_key = aiohttp.client_reqrep.ConnectionKey(
+            host="192.168.178.185",
+            port=443,
+            is_ssl=True,
+            ssl=True,
+            proxy=None,
+            proxy_auth=None,
+            proxy_headers_hash=None,
+        )
+        for err_code, expected_sym in (
+            (_errno.ECONNREFUSED, "ECONNREFUSED"),
+            (_errno.EHOSTUNREACH, "EHOSTUNREACH"),
+        ):
+            exc = aiohttp.ClientConnectorError(
+                conn_key, OSError(err_code, "Connect call failed ('192.168.178.185', 443)")
+            )
+            with aioresponses() as mocked:
+                mocked.get("https://192.168.178.96/api/status", exception=exc, repeat=True)
+                with pytest.raises(MaroLocalConnectionError) as exc_info3:
+                    await client.async_get_status()
+                msg3 = str(exc_info3.value)
+                assert "ClientConnectorError" in msg3
+                assert f"errno {err_code}/{expected_sym}" in msg3
+
 
 async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(hass) -> None:
     """If GET /api/status succeeds at startup but /api/profiles hits a connection error, start cleanly and retry."""

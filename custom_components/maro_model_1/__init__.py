@@ -36,12 +36,18 @@ from .const import (
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
+    CONF_SESSION_COOKIES,
     DOMAIN,
     FRONTEND_CARD_URL,
     FRONTEND_URL_BASE,
     LOCAL_CERTIFICATE_WARNING_DAYS,
 )
-from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
+from .coordinator import (
+    MaroDataUpdateCoordinator,
+    MaroLocalCoordinator,
+    clear_auth_failure,
+    record_auth_failure,
+)
 from .local_api import MaroLocalApiClient
 from .services import async_register_services, async_unregister_services
 from .tls import (
@@ -152,6 +158,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
                 ssl_context = await hass.async_add_executor_job(create_ssl_context, pinned_cert)
                 async_check_certificate_repair(hass, entry)
             except (MaroCertificateError, ssl.SSLError, ValueError) as err:
+                record_auth_failure(
+                    hass,
+                    entry.entry_id,
+                    source="local",
+                    account=local_host,
+                    host=local_host,
+                    code="local_certificate_error",
+                    reason=f"Pinned TLS certificate for MARO Model 1 ({local_host}) could not be loaded: {err}",
+                )
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key="certificate_mismatch",
@@ -196,16 +211,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
     api: MaroApiClient | None = None
     if has_cloud:
         cloud_session = async_get_clientsession(hass)
+        saved_cookies = entry.data.get(CONF_SESSION_COOKIES)
         initial_tokens = TokenData(
             access_token=str(entry.data.get(CONF_ACCESS_TOKEN, "")),
             refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
             id_token=entry.data.get(CONF_ID_TOKEN),
             expires_at=float(entry.data.get(CONF_EXPIRES_AT, 0.0)),
             auth_method=str(entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_PKCE_SPA)),
+            session_cookies=dict(saved_cookies) if isinstance(saved_cookies, dict) else None,
         )
 
         async def _async_persist_tokens(new_tokens: TokenData) -> None:
-            """Persist rotated refresh/access/id tokens into the ConfigEntry."""
+            """Persist rotated refresh/access/id tokens and Entra session cookies."""
             claims = extract_account_claims(new_tokens.id_token, new_tokens.access_token)
             updated_data = {
                 **entry.data,
@@ -225,6 +242,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
             on_token_update=_async_persist_tokens,
             email=entry.data.get(CONF_EMAIL),
             password=entry.data.get(CONF_PASSWORD),
+            session_cookies=saved_cookies if isinstance(saved_cookies, dict) else None,
         )
         api = MaroApiClient(session=cloud_session, auth=auth)
 
@@ -385,3 +403,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> boo
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up any Repair issues even if an entry was removed while failed/unloaded."""
     _clear_all_entry_issues(hass, entry)
+    clear_auth_failure(hass, entry.entry_id)
