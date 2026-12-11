@@ -728,6 +728,7 @@ async def test_switches_do_not_apply_old_shot_flags_to_new_shot(
 async def test_threshold_options_win_after_reload(hass: HomeAssistant, mock_maro_api: MagicMock) -> None:
     """Number writes persist, but subsequent options take priority over restored state."""
     entry = await _setup_integration(hass, mock_maro_api)
+    coordinator = entry.runtime_data
     await hass.services.async_call(
         "number", "set_value",
         {"entity_id": "number.maro_model_1_backflush_reminder_interval", "value": 45},
@@ -735,6 +736,8 @@ async def test_threshold_options_win_after_reload(hass: HomeAssistant, mock_maro
     )
     await hass.async_block_till_done()
     assert entry.options[CONF_BACKFLUSH_THRESHOLD] == 45
+    assert entry.runtime_data is coordinator
+    assert coordinator.backflush_threshold == 45
     with patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api):
         hass.config_entries.async_update_entry(
             entry, options={CONF_BACKFLUSH_THRESHOLD: 65, CONF_DESCALE_THRESHOLD: 375}

@@ -129,8 +129,14 @@ class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):
         threshold = int(value)
         entry = self.coordinator.config_entry
         options = {**entry.options, self._coordinator_attr: threshold}
-        self.hass.config_entries.async_update_entry(entry, options=options)
-        # This option is already applied live. Keep unrelated changes reloadable.
-        self.coordinator.last_options[self._coordinator_attr] = threshold
+        # HA can start the update listener inside async_update_entry. Mark only
+        # this live change as handled before it compares the options.
+        previous = self.coordinator.last_options
+        self.coordinator.last_options = {**previous, self._coordinator_attr: threshold}
+        try:
+            self.hass.config_entries.async_update_entry(entry, options=options)
+        except Exception:
+            self.coordinator.last_options = previous
+            raise
         setattr(self.coordinator, self._coordinator_attr, threshold)
         self.coordinator.async_update_listeners()
