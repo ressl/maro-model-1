@@ -1150,17 +1150,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             POST_BREW_CLOUD_SYNC_DELAYS,
         )
 
+        async def _on_timer(_now: datetime) -> None:
+            if self._last_seen_shot_id == shot_id_before:
+                await self.async_check_for_new_shot()
+
         for delay in POST_BREW_CLOUD_SYNC_DELAYS:
-
-            def _make_callback(expected_before: str | None) -> Callable[[datetime], None]:
-                def _on_timer(_now: datetime) -> None:
-                    if self._last_seen_shot_id != expected_before:
-                        return
-                    self.hass.async_create_task(self.async_check_for_new_shot())
-
-                return _on_timer
-
-            unsub = async_call_later(self.hass, delay, _make_callback(shot_id_before))
+            unsub = async_call_later(self.hass, delay, _on_timer)
             self._post_brew_unsubs.append(unsub)
 
     async def async_force_refresh(

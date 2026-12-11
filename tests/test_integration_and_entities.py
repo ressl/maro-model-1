@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import pathlib
 import re
 import time
@@ -20,8 +21,9 @@ from homeassistant.const import (
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.maro_model_1.api import MaroApiError
 from custom_components.maro_model_1.const import (
@@ -33,6 +35,7 @@ from custom_components.maro_model_1.const import (
     EVENT_STATUS_CHANGED,
     LOCAL_MIN_OFFLINE_SECONDS,
     LOCAL_SLEEP_CLOUD_GRACE_SECONDS,
+    POST_BREW_CLOUD_SYNC_DELAYS,
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
 from custom_components.maro_model_1.local_api import (
@@ -313,12 +316,27 @@ async def test_hybrid_setup_single_device_dashboard_post_brew_sync_and_sleep(
     await coordinator.local_coordinator.async_refresh()
     assert hass.states.get("binary_sensor.maro_model_1_brewing").state == STATE_ON
 
-    with patch.object(coordinator, "schedule_post_brew_cloud_sync") as mock_schedule:
-        # Rebind callback to mocked method to verify invocation cleanly
-        coordinator.local_coordinator.set_on_brew_finished(mock_schedule)
-        mock_maro_local_api._state["status"] = "idle"
-        await coordinator.local_coordinator.async_refresh()
-        mock_schedule.assert_called_once()
+    mock_maro_api.async_get_shots_list.reset_mock()
+    mock_maro_local_api._state["status"] = "idle"
+    await coordinator.local_coordinator.async_refresh()
+    brew_finished = dt_util.utcnow()
+    first_delay, retry_delay = POST_BREW_CLOUD_SYNC_DELAYS
+    mock_maro_api.async_get_shots_list.assert_not_awaited()
+
+    # Let Home Assistant dispatch the timers. The first probe still sees the old shot.
+    async_fire_time_changed(hass, brew_finished + timedelta(seconds=first_delay))
+    await hass.async_block_till_done()
+    mock_maro_api.async_get_shots_list.assert_awaited_once_with(
+        page=1, page_size=1, force_refresh=False
+    )
+
+    # The retry picks up the new shot before the next scheduled cloud poll.
+    new_shot = build_sample_shot(shot_id="newshot")
+    mock_maro_api.async_get_shots_list.return_value = {"shots": [new_shot]}
+    mock_maro_api.async_get_latest_shot.return_value = new_shot
+    async_fire_time_changed(hass, brew_finished + timedelta(seconds=retry_delay))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.maro_model_1_last_shot").attributes["shot_id"] == "newshot"
 
     # Sleep-aware cloud polling throttle: when sleeping past grace period, cloud poll skips API
     mock_maro_local_api._state["status"] = "sleeping"
