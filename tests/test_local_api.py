@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import errno
+import logging
 import ssl
 
 import aiohttp
 from aioresponses import aioresponses
+from homeassistant.core import HomeAssistant
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maro_model_1.const import (
+    CONF_LOCAL_API_TOKEN,
+    CONF_LOCAL_HOST,
+    CONF_LOCAL_MAC,
+    CONF_LOCAL_VERIFY_SSL,
+    DOMAIN,
+)
+from custom_components.maro_model_1.coordinator import (
+    MaroDataUpdateCoordinator,
+    MaroLocalCoordinator,
+)
+from custom_components.maro_model_1.diagnostics import async_get_config_entry_diagnostics
 from custom_components.maro_model_1.local_api import (
     LocalProfile,
     LocalProfilesResponse,
@@ -205,14 +221,6 @@ async def test_dhcp_matches_dot_local_hostname_and_links_mac(hass) -> None:
     from homeassistant import config_entries
     from homeassistant.data_entry_flow import FlowResultType
     from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    from custom_components.maro_model_1.const import (
-        CONF_LOCAL_API_TOKEN,
-        CONF_LOCAL_HOST,
-        CONF_LOCAL_MAC,
-        DOMAIN,
-    )
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -261,8 +269,6 @@ async def test_local_api_empty_message_errors_include_exception_name() -> None:
             assert "ServerDisconnectedError" in msg2
             assert not msg2.rstrip().endswith(":")
 
-        import errno as _errno
-
         conn_key = aiohttp.client_reqrep.ConnectionKey(
             host="192.168.178.185",
             port=443,
@@ -273,8 +279,8 @@ async def test_local_api_empty_message_errors_include_exception_name() -> None:
             proxy_headers_hash=None,
         )
         for err_code, expected_sym in (
-            (_errno.ECONNREFUSED, "ECONNREFUSED"),
-            (_errno.EHOSTUNREACH, "EHOSTUNREACH"),
+            (errno.ECONNREFUSED, "ECONNREFUSED"),
+            (errno.EHOSTUNREACH, "EHOSTUNREACH"),
         ):
             exc = aiohttp.ClientConnectorError(
                 conn_key, OSError(err_code, "Connect call failed ('192.168.178.185', 443)")
@@ -288,19 +294,73 @@ async def test_local_api_empty_message_errors_include_exception_name() -> None:
                 assert f"errno {err_code}/{expected_sym}" in msg3
 
 
+async def test_offline_poll_diagnostics_and_recovery(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Retain the socket error even when HA successfully publishes an offline snapshot."""
+    caplog.set_level(logging.DEBUG, logger=f"custom_components.{DOMAIN}")
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_VERIFY_SSL: True})
+    entry.add_to_hass(hass)
+    host = BASE.removeprefix("https://")
+    key = aiohttp.client_reqrep.ConnectionKey(
+        host=host,
+        port=443,
+        is_ssl=True,
+        ssl=True,
+        proxy=None,
+        proxy_auth=None,
+        proxy_headers_hash=None,
+    )
+    unreachable = aiohttp.ClientConnectorError(key, OSError(errno.EHOSTUNREACH, "unreachable"))
+    refused = aiohttp.ClientConnectorError(key, OSError(errno.ECONNREFUSED, "refused"))
+    async with aiohttp.ClientSession() as session:
+        api = MaroLocalApiClient(session, host, "secret-token")
+        local = MaroLocalCoordinator(hass, entry, api)
+        entry.runtime_data = MaroDataUpdateCoordinator(hass, entry, None, None, local)
+        with aioresponses() as mocked:
+            mocked.get(f"{BASE}/api/status", exception=unreachable)
+            mocked.get(f"{BASE}/api/status", exception=refused)
+            await local.async_refresh()
+            assert local.last_update_success and local.data.is_offline
+            assert any("retrying" in msg and "EHOSTUNREACH" in msg for msg in caplog.messages)
+            assert any("startup" in msg and "ECONNREFUSED" in msg for msg in caplog.messages)
+            diag = await async_get_config_entry_diagnostics(hass, entry)
+            assert diag["local"]["last_error_type"] == "ClientConnectorError"
+            assert diag["local"]["last_error_errno"] == errno.ECONNREFUSED
+
+            mocked.get(f"{BASE}/api/status", exception=unreachable)
+            mocked.get(f"{BASE}/api/status", exception=unreachable)
+            await local.async_refresh()
+            assert local.data.is_offline and local.consecutive_failures == 2
+            assert any(
+                "still offline" in msg and "EHOSTUNREACH" in msg for msg in caplog.messages
+            )
+            assert local.last_error_errno == errno.EHOSTUNREACH
+
+            mocked.get(f"{BASE}/api/status", exception=aiohttp.ConnectionTimeoutError())
+            await local.async_refresh()
+            assert any(
+                "still offline" in msg and "ConnectionTimeoutError" in msg for msg in caplog.messages
+            )
+            assert local.last_error_errno is None
+
+            mocked.post(f"{BASE}/api/action", exception=unreachable)
+            with pytest.raises(MaroLocalConnectionError):
+                await local.async_preheat()
+            assert any("preheat" in msg and "EHOSTUNREACH" in msg for msg in caplog.messages)
+            assert "secret-token" not in caplog.text
+
+            mocked.get(f"{BASE}/api/status", payload={"status": "sleeping"})
+            mocked.get(f"{BASE}/api/profiles", payload=PROFILES_PAYLOAD)
+            await local.async_refresh()
+            assert local.data.status == "sleeping"
+            assert local.consecutive_failures == 0
+            assert local.last_error_type is None and local.last_error_errno is None
+
+
 async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(hass) -> None:
     """If GET /api/status succeeds at startup but /api/profiles hits a connection error, start cleanly and retry."""
     from unittest.mock import AsyncMock, MagicMock
-
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    from custom_components.maro_model_1.const import (
-        CONF_LOCAL_API_TOKEN,
-        CONF_LOCAL_HOST,
-        CONF_LOCAL_VERIFY_SSL,
-        DOMAIN,
-    )
-    from custom_components.maro_model_1.coordinator import MaroLocalCoordinator
 
     entry = MockConfigEntry(
         domain=DOMAIN,

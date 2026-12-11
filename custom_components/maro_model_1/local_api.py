@@ -173,21 +173,28 @@ def normalize_local_host(raw_host: str) -> str:
     return candidate
 
 
-def _format_transport_error(err: BaseException) -> str:
-    """Format an exception with its class name and POSIX errno (e.g. ECONNREFUSED vs EHOSTUNREACH)."""
-    detail = str(err).strip()
+def transport_errno(err: BaseException) -> int | None:
+    """Extract the socket error number, including errors wrapped by aiohttp."""
+    os_err = getattr(err, "os_error", None) or err
+    code = getattr(os_err, "errno", None)
+    return code if isinstance(code, int) and code != 0 else None
+
+
+def transport_error_label(err: BaseException) -> str:
+    """Describe a transport failure without including the URL or request details."""
     name = type(err).__name__
-    os_err = getattr(err, "os_error", None)
-    if os_err is None and isinstance(err, OSError):
-        os_err = err
-    err_no = getattr(os_err, "errno", None)
-    errno_tag = ""
-    if isinstance(err_no, int) and err_no != 0:
-        sym = errno.errorcode.get(err_no)
-        errno_tag = f" [errno {err_no}/{sym}]" if sym else f" [errno {err_no}]"
-    if detail:
-        return f"{name}{errno_tag}: {detail}"
-    return f"{name}{errno_tag}"
+    code = transport_errno(err)
+    if code is None:
+        return name
+    symbol = errno.errorcode.get(code)
+    return f"{name} [errno {code}/{symbol}]" if symbol else f"{name} [errno {code}]"
+
+
+def _format_transport_error(err: BaseException) -> str:
+    """Include the original exception details in the API error."""
+    label = transport_error_label(err)
+    detail = str(err).strip()
+    return f"{label}: {detail}" if detail else label
 
 
 def build_local_base_url(host: str) -> str:
@@ -344,10 +351,10 @@ class MaroLocalApiClient:
             except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
                 if attempt < max_attempts:
                     _LOGGER.debug(
-                        "Transient transport reset on %s %s (%s); retrying once",
+                        "Transport error on %s %s (%s); retrying once",
                         method,
                         path,
-                        type(err).__name__,
+                        transport_error_label(err),
                     )
                     await asyncio.sleep(0.25)
                     continue

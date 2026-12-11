@@ -81,6 +81,7 @@ async def async_get_config_entry_diagnostics(
                 "last_update_success": lcoord.last_update_success,
                 "consecutive_failures": lcoord.consecutive_failures,
                 "last_error_type": lcoord.last_error_type,
+                "last_error_errno": lcoord.last_error_errno,
                 "verify_ssl": lcoord.local_api.verify_ssl,
                 "tls_pinned": bool(pinned_cert),
                 "status": ldata.status if ldata else None,
