@@ -69,6 +69,27 @@ def test_dashboards_yaml_valid_and_include_profile_generator() -> None:
             assert "grinder_entity:" in rendered
 
 
+def test_espresso_bar_uses_one_shot_source_and_separates_gbs_controls() -> None:
+    """Historical shot data belongs to the viewer. Bridge switches are manual inputs."""
+    path = DASHBOARDS_DIR / "maro_model_1_with_mahlkoenig_dashboard.yaml"
+    cockpit = yaml.safe_load(path.read_text(encoding="utf-8"))["views"][0]
+    cards = [card for section in cockpit["sections"] for card in section["cards"]]
+    assert cards[1]["type"] == "custom:maro-shot-card"
+    assert cards[1]["language"] == "de"
+    assert cards[1]["grind_unit"] == "µm"
+    assert all(badge["show_name"] for badge in cockpit["badges"])
+    for duplicate in ("_inspected_shot", "_last_shot_", "_active_brew_profile", "_preheat"):
+        assert duplicate not in str(cockpit)
+    manual = next(i for i, card in enumerate(cards) if "Manuelle GbS" in card.get("heading", ""))
+    assert all(cards[i]["entity"].startswith("switch.mahlkonig_e64_ws_gbs_")
+               for i in (manual + 1, manual + 2))
+    buttons = [card for card in cards if card.get("entity", "").startswith("button.")]
+    assert len(buttons) == 2
+    for card in buttons:
+        assert card["hide_state"]
+        assert card["tap_action"]["target"]["entity_id"] == card["entity"]
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
 def test_profile_generator_card_v241_hardened_audit_regressions() -> None:
     """Execute the real Lovelace card bundle against real ShotAnalytics.to_dict() payload."""
@@ -163,6 +184,7 @@ const sandbox = {
     },
   },
   setTimeout: () => 1,
+  requestAnimationFrame: () => 1,
   clearTimeout: () => {},
   TextEncoder,
   URL,
@@ -450,6 +472,75 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
   shot._compareShot = { time: [0, 20] };
   assert.equal(shot._sampleAtX(38 + 45, 178), 2);
   assert.equal(shot._sampleAtX(38 + 75, 178), null);
+
+  // Render the actual card with a pinned historical shot outside the recent list.
+  const viewer = setup("maro-shot-card");
+  viewer.setConfig({ language: "de", grind_unit: "µm" });
+  viewer._hass.locale = { language: "en" };
+  const brew = (shotId, yieldG) => ({ ...fixture.shot, shotId, yield: yieldG });
+  const publish = async (latest, selected = latest.shotId) => {
+    viewer._state.latest_shot = latest;
+    viewer._state.recent_shots = [latest];
+    viewer._state.selected_shot_id = selected;
+    await viewer._onStateLoaded();
+  };
+  const html = () => {
+    Object.getPrototypeOf(viewer)._render.call(viewer);
+    return viewer.shadowRoot.innerHTML;
+  };
+  await publish(brew("A", 38.1));
+  await publish(brew("B", 38.2));
+  assert.equal(viewer._shot.shotId, "B");
+  const inspect = viewer._loadShotById("A");
+  requests.pop().resolve({ shot: brew("A", 38.1) });
+  await inspect;
+  await publish(brew("C", 38.3));
+  assert.equal(viewer._shot.shotId, "A");
+  assert.match(html(), /value="A" selected/);
+  assert.match(html(), /Früherer Bezug/);
+  assert.match(html(), /Zum letzten Bezug/);
+  assert.match(html(), /38\.1 g/);
+  assert.match(html(), /95\.0 µm/);
+  assert.doesNotMatch(html(), /38\.3 g/);
+  const pending = viewer._loadShotById("B");
+  await viewer._loadShotById("C");
+  requests.pop().resolve({ shot: brew("B", 38.2) });
+  await pending;
+  assert.equal(viewer._shot.shotId, "C");
+  assert.doesNotMatch(html(), /Zum letzten Bezug/);
+  // Explicit HA selections override the local view. Repeated refreshes do not refetch.
+  const fromHA = publish(brew("C", 38.3), "A");
+  requests.pop().resolve({ shot: brew("A", 38.1) });
+  await fromHA;
+  await publish(brew("C", 38.3), "A");
+  assert.equal(viewer._shot.shotId, "A");
+  assert.equal(requests.length, 0);
+  viewer._showStages = true;
+  viewer._profileTemplate = { stages: [
+    { flow_target: [[0, 6], [0, 6]], pressure_target: [[0, -1]] },
+    { flow_target: [[0, -1]], pressure_target: [[0, -1]] },
+    { flow_target: [[0, null]], pressure_target: [[0, 0], [0, 9]] },
+    { pressure_target: [[0, -1], [0, 5]] },
+  ] };
+  assert.match(html(), /Durchfluss · 6\.0 ml\/s/);
+  assert.match(html(), /Kein aktiver Sollwert/);
+  assert.match(html(), /Druck · 0\.0 → 9\.0 bar/);
+  assert.match(html(), /Druck · 5\.0 bar/);
+  assert.doesNotMatch(html(), /-1\.0 (ml\/s|bar)/);
+  await publish(brew("C", 38.3));
+  assert.equal(viewer._profileTemplate, null);
+  assert.match(html(), /Letzter Bezug/);
+  viewer.setConfig({ language: "auto" });
+  assert.match(html(), /Latest shot/);
+  viewer._state = { recent_shots: [], latest_shot: null };
+  await viewer._onStateLoaded();
+  assert.equal(viewer._shot, null);
+  const maintenance = setup("maro-maintenance-card");
+  maintenance.setConfig({ language: "de" });
+  maintenance._state.machines = [{ machine_id: "one", version: "2.1" }];
+  Object.getPrototypeOf(maintenance)._render.call(maintenance);
+  assert.match(maintenance.shadowRoot.innerHTML, /Update-Status unbekannt/);
+  assert.match(maintenance.shadowRoot.innerHTML, /Rückspülen/);
 
   const stats = setup("maro-stats-card");
   const week = stats._loadRange(7);

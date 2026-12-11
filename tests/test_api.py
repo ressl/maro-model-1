@@ -49,7 +49,7 @@ async def test_all_read_endpoints() -> None:
     with aioresponses() as mocked:
         mocked.get(f"{API_BASE_URL}/api/v1/stats", payload=SAMPLE_STATS)
         mocked.get(
-            f"{API_BASE_URL}/api/v1/shotStat?startDate=2026-11-01&endDate=2026-11-28",
+            f"{API_BASE_URL}/api/v1/shotStat?startDate=2026-11-01&endDate=2026-11-29",
             payload=build_sample_shot_stats(),
         )
         mocked.get(f"{API_BASE_URL}/api/v1/shots/latest", payload=build_sample_shot())
@@ -100,6 +100,30 @@ async def test_all_read_endpoints() -> None:
             assert await client.async_get_events() == []
             assert (await client.async_get_latest_video())["videoId"] == "tekMsfDmRbs"
             assert len(await client.async_get_forum_posts()) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "exclusive"),
+    [
+        ("2026-12-11", "2026-12-11", "2026-12-12"),
+        ("2026-12-05", "2026-12-11", "2026-12-12"),
+        ("2026-11-12", "2026-12-11", "2026-12-12"),
+        ("2026-12-31", "2026-12-31", "2027-01-01"),
+        ("2028-02-28", "2028-02-29", "2028-03-01"),
+        ("2026-01-01", "2026-04-10", "2026-04-11"),
+    ],
+)
+async def test_stats_include_final_calendar_day(first: str, last: str, exclusive: str) -> None:
+    """Only the outgoing HTTP request uses an exclusive stop date."""
+    daily = [{"date": last, "recordCount": 3, "totalDose": 54}]
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{API_BASE_URL}/api/v1/shotStat?startDate={first}&endDate={exclusive}",
+            payload={"daily": daily},
+        )
+        async with aiohttp.ClientSession() as session:
+            api = MaroApiClient(session, _make_auth(session))
+            assert await api.async_get_shot_stats(start_date=first, end_date=last) == {"daily": daily}
 
 
 async def test_all_write_endpoints_and_validation() -> None:

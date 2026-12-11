@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 import logging
 import time
@@ -93,6 +93,8 @@ def validate_stats_range(start: date | str | None, end: date | str | None) -> tu
         raise ValueError("start_date and end_date must be YYYY-MM-DD")
     if last < first:
         raise ValueError("end_date must not precede start_date")
+    if last == date.max:
+        raise ValueError("end_date must have a representable following day")
     if (last - first).days >= MAX_DATE_RANGE_DAYS:
         raise ValueError(f"Date range exceeds MARO limit of {MAX_DATE_RANGE_DAYS} days")
     return first.isoformat(), last.isoformat()
@@ -281,7 +283,10 @@ class MaroApiClient:
         params: dict[str, str] | None = None
         if start_date is not None or end_date is not None:
             start, end = validate_stats_range(start_date, end_date)
-            params = {"startDate": start, "endDate": end}
+            # HA exposes inclusive calendar days. MARO excludes endDate, including
+            # for today's partial totals and the server-computed coffee rankings.
+            exclusive_end = date.fromisoformat(end) + timedelta(days=1)
+            params = {"startDate": start, "endDate": exclusive_end.isoformat()}
         data = await self._request(
             "GET",
             f"{self._api_base_url}/api/v1/shotStat",

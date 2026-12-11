@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.6.0";
+  const VERSION = "2.6.1";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -22,13 +22,25 @@
   const I18N = {
     de: {
       pressure: "Druck (bar)",
-      flow: "Flow (g/s)",
-      pressure_target: "Druckziel",
+      flow: "Durchfluss (g/s)",
+      pressure_target: "Sollwerte",
       flow_target: "Flowziel",
       scale: "Waage (g)",
       virtual_scale: "Virt. Waage (ml)",
       puck_resistance: "Puck-Widerstand",
-      stages: "Stages",
+      stages: "Stufen",
+      stage: "Stufe",
+      stage_pressure: "Druck",
+      stage_flow: "Durchfluss",
+      no_target: "Kein aktiver Sollwert",
+      exit: "Ende",
+      select_shot: "Bezug auswählen",
+      compare_shot: "Bezug vergleichen",
+      latest: "Letzter Bezug",
+      history: "Früherer Bezug",
+      to_latest: "Zum letzten Bezug",
+      load_error: "Bezug konnte nicht geladen werden.",
+      firmware_unknown: "Update-Status unbekannt",
       compare: "Vergleich",
       none: "Keiner",
       dose: "Dosis",
@@ -46,8 +58,8 @@
       share: "Teilen",
       unshare: "Freigabe aus",
       recipe: "Rezept",
-      stages_btn: "Profil-Stages",
-      refresh: "Sync",
+      stages_btn: "Profilstufen",
+      refresh: "Aktualisieren",
       play: "Abspielen",
       pause: "Pause",
       copy: "Kopieren",
@@ -133,12 +145,24 @@
     en: {
       pressure: "Pressure (bar)",
       flow: "Flow (g/s)",
-      pressure_target: "Pressure target",
+      pressure_target: "Targets",
       flow_target: "Flow target",
       scale: "Scale (g)",
       virtual_scale: "Virt. Scale (ml)",
       puck_resistance: "Puck Resistance",
       stages: "Stages",
+      stage: "Stage",
+      stage_pressure: "Pressure",
+      stage_flow: "Flow",
+      no_target: "No active target",
+      exit: "Exit",
+      select_shot: "Select shot",
+      compare_shot: "Compare shot",
+      latest: "Latest shot",
+      history: "Earlier shot",
+      to_latest: "Back to latest",
+      load_error: "Could not load shot.",
+      firmware_unknown: "Update status unknown",
       compare: "Compare",
       none: "None",
       dose: "Dose",
@@ -276,6 +300,24 @@
 
   function fmtNum(v, digits = 1) {
     return Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : "–";
+  }
+
+  // A negative setpoint disables that channel. Preserve zero and both
+  // endpoints of ramps, even when the other endpoint is inactive.
+  function stageTarget(h, stage) {
+    for (const [points, label, unit] of [
+      [stage?.pressure_target, "stage_pressure", "bar"],
+      [stage?.flow_target, "stage_flow", "ml/s"],
+    ]) {
+      if (!Array.isArray(points)) continue;
+      const values = points.map((point) => point?.[1])
+        .filter((value) => Number.isFinite(value) && value >= 0);
+      if (!values.length) continue;
+      const range = values.map((value) => fmtNum(value, 1))
+        .filter((value, i, all) => !i || value !== all[i - 1]).join(" → ");
+      return `${t(h, label)} · ${range} ${unit}`;
+    }
+    return t(h, "no_target");
   }
 
   function fmtDurationHuman(sec) {
@@ -742,10 +784,16 @@
       }
     }
 
+    get _labels() {
+      const { language } = this._config;
+      return language === "de" || language === "en" ? { language } : this._hass;
+    }
+
     _computeEntityStamp(hass) {
       if (!hass || !hass.states) return "";
       const trackedTranslationKeys = new Set([
         "last_shot",
+        "last_shot_timestamp",
         "shots_total",
         "shots_today",
         "shots_30d",
@@ -772,7 +820,7 @@
         });
       } else {
         const trackedRe =
-          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|total_shots|shots_today|shots_30_days|shots_library_total|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
+          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|last_shot_timestamp|total_shots|shots_today|shots_30_days|shots_library_total|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
         keys = Object.keys(hass.states).filter((id) => trackedRe.test(id));
       }
       return keys.map((k) => `${k}:${hass.states[k]?.state}:${hass.states[k]?.last_updated}`).join("|");
@@ -845,6 +893,8 @@
 
     constructor() {
       super();
+      this._externalShot = null;
+      this._pinned = false;
       this._shot = null;
       this._analytics = null;
       this._compareShot = null;
@@ -890,6 +940,12 @@
 
     _onEntryChanged() {
       this._stopPlayback();
+      this._requests.delete("shot");
+      this._requests.delete("template");
+      this._requests.delete("compare");
+      this._requests.delete("shotWrite");
+      this._externalShot = null;
+      this._pinned = false;
       this._shot = this._analytics = this._compareShot = this._profileTemplate = null;
       this._compareId = this._writeError = "";
       this._showShare = this._showStages = false;
@@ -897,53 +953,85 @@
     }
 
     async _onStateLoaded() {
-      if (!this._shot && this._state?.latest_shot) {
-        this._shot = this._state.latest_shot;
-        this._analytics = this._state.latest_analytics;
-      } else if (this._shot && this._state?.latest_shot) {
-        // Keep currently viewed shot fresh if it is the latest shot
-        if (this._shot.shotId === this._state.latest_shot.shotId) {
-          this._shot = this._state.latest_shot;
-          this._analytics = this._state.latest_analytics;
+      const { latest_shot: latest, latest_analytics: analytics, selected_shot_id: selected } = this._state;
+      // A changed HA selection takes priority. The default selection tracks the
+      // latest ID and must not cancel a user's local history view on every brew.
+      const external = selected && selected !== latest?.shotId ? selected : null;
+      if (external !== this._externalShot) {
+        this._externalShot = external;
+        if (external) return this._loadShotById(external);
+        this._requests.delete("shot");
+        this._pinned = false;
+      }
+      if (!latest && !this._state.recent_shots?.length) {
+        this._onEntryChanged();
+      } else if (!this._pinned || latest?.shotId === this._shot?.shotId) {
+        this._pinned = false;
+        this._showShot(latest, analytics);
+      }
+    }
+
+    _showShot(shot, analytics) {
+      if (this._shot?.shotId !== shot?.shotId) {
+        this._stopPlayback();
+        this._requests.delete("template");
+        this._requests.delete("shotWrite");
+        this._profileTemplate = this._hoverIdx = null;
+        this._showStages = this._showShare = this._copied = false;
+        this._writeError = "";
+        if (this._compareId === shot?.shotId) {
+          this._requests.delete("compare");
+          this._compareId = "";
+          this._compareShot = null;
         }
       }
+      this._shot = shot;
+      this._analytics = analytics;
     }
 
     async _loadShotById(shotId, shared = false) {
       if (!shotId) return;
-      this._stopPlayback();
       const current = this._beginRequest("shot");
+      this._writeError = "";
+      if (!shared && shotId === this._state?.latest_shot?.shotId) {
+        this._pinned = false;
+        this._showShot(this._state.latest_shot, this._state.latest_analytics);
+        this._render();
+        return;
+      }
       try {
         const res = await this._ws("shot_detail", { shot_id: shotId, shared });
-        if (current() && res?.shot) {
-          this._requests.delete("template");
-          this._writeError = "";
-          this._profileTemplate = this._hoverIdx = null;
-          this._showStages = this._showShare = false;
-          this._shot = res.shot;
-          this._analytics = res.analytics;
-          this._render();
-        }
+        if (!current()) return;
+        if (res?.shot?.shotId !== shotId) throw new Error("Missing shot detail");
+        this._pinned = true;
+        this._showShot(res.shot, res.analytics);
       } catch (err) {
+        if (!current()) return;
+        if (!this._shot) this._showShot(this._state?.latest_shot, this._state?.latest_analytics);
+        this._writeError = t(this._labels, "load_error");
         console.warn("[MARO ShotCard] Failed to load shot:", err);
       }
+      this._render();
     }
 
     async _loadCompareShot(shotId) {
       const current = this._beginRequest("compare");
+      this._writeError = "";
       this._compareId = shotId || "";
+      this._compareShot = null;
       if (!shotId) {
-        this._compareShot = null;
         this._render();
         return;
       }
       try {
         const res = await this._ws("shot_detail", { shot_id: shotId });
         if (!current()) return;
-        this._compareShot = res?.shot || null;
+        if (res?.shot?.shotId !== shotId) throw new Error("Missing comparison shot");
+        this._compareShot = res.shot;
       } catch {
         if (!current()) return;
-        this._compareShot = null;
+        this._compareId = "";
+        this._writeError = t(this._labels, "load_error");
       }
       this._render();
     }
@@ -1034,7 +1122,7 @@
     }
 
     _render() {
-      const h = this._hass;
+      const h = this._labels;
       const shot = this._shot;
       const ana = this._analytics;
       const recent = this._state?.recent_shots || [];
@@ -1056,6 +1144,7 @@
       const profile = nestedName(shot.profile);
       const title = `${roaster}${roaster && coffee ? " · " : ""}${coffee}` || shot.shotId;
       const uiMode = I18N[lang].mode[Number(shot.ui_mode) || 0] || "Explorer";
+      const grindUnit = this._config.grind_unit || shot.grind_unit || "";
       const ratio = ana?.brew_ratio ?? (shot.dose > 0 ? shot.yield / shot.dose : null);
       const shareUrl = `${SHARE_BASE}/${shot.shotId}`;
       const gfLabel = ana?.grind_feedback_label;
@@ -1068,7 +1157,11 @@
       const tmLevel = ana?.target_match;
       const tmClass = tmLevel === "close" ? "ok" : tmLevel === "slightly_off" ? "warn" : "danger";
 
-      const shotOpts = recent
+      const latestId = this._state?.latest_shot?.shotId;
+      const historical = this._pinned || shot.shotId !== latestId;
+      // Older library results can fall outside the recent-shots dropdown.
+      const choices = recent.some((s) => s.shotId === shot.shotId) ? recent : [shot, ...recent];
+      const shotOpts = choices
         .map((s) => {
           const sid = s.shotId;
           const lbl = `${nestedName(s.roaster)} ${nestedName(s.coffee)} (${s.date || sid})`.trim();
@@ -1076,9 +1169,11 @@
         })
         .join("");
 
+      const comparisons = this._compareShot && !recent.some((s) => s.shotId === this._compareId)
+        ? [this._compareShot, ...recent] : recent;
       const cmpOpts =
         `<option value="">${esc(t(h, "compare"))}: ${esc(t(h, "none"))}</option>` +
-        recent
+        comparisons
           .filter((s) => s.shotId !== shot.shotId)
           .map((s) => {
             const sid = s.shotId;
@@ -1095,22 +1190,16 @@
                 <span class="badge gold">${esc(t(h, "template_code"))}: ${esc(String(shot.shotId).toUpperCase())}</span>
               </div>
               <div style="display:grid;gap:6px;">
-                ${(this._profileTemplate.stages || [])
+                ${(Array.isArray(this._profileTemplate.stages) ? this._profileTemplate.stages : [])
                   .map((st, i) => {
-                    const ft = st.flow_target?.[0]?.[1];
-                    const pt = st.pressure_target?.[0]?.[1];
-                    const isPressure = pt != null && pt >= 0;
-                    const targetTxt = isPressure
-                      ? `${fmtNum(pt, 1)} bar`
-                      : `${fmtNum(ft, 1)} ml/s`;
                     const exits = [];
-                    if (st.exit_time?.[1] > 0) exits.push(`⏱ ${fmtNum(st.exit_time[1], 1)}s`);
-                    if (st.exit_pressure?.[1] > 0) exits.push(`📈 ${fmtNum(st.exit_pressure[1], 1)} bar`);
-                    if (st.exit_flow?.[1] > 0) exits.push(`💧 ${fmtNum(st.exit_flow[1], 1)} ml/s`);
-                    if (st.exit_volume?.[1] > 0) exits.push(`⚖ ${fmtNum(st.exit_volume[1], 1)} ml`);
+                    if (st?.exit_time?.[1] > 0) exits.push(`⏱ ${fmtNum(st.exit_time[1], 1)} s`);
+                    if (st?.exit_pressure?.[1] > 0) exits.push(`📈 ${fmtNum(st.exit_pressure[1], 1)} bar`);
+                    if (st?.exit_flow?.[1] > 0) exits.push(`💧 ${fmtNum(st.exit_flow[1], 1)} ml/s`);
+                    if (st?.exit_volume?.[1] > 0) exits.push(`⚖ ${fmtNum(st.exit_volume[1], 1)} ml`);
                     return `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;background:rgba(127,127,127,0.08);font-size:0.83rem;">
-                      <span><strong>Stage ${i + 1}</strong> · ${isPressure ? "Pressure" : "Flow"} → <strong>${esc(targetTxt)}</strong></span>
-                      <span style="color:var(--maro-muted)">Exit: ${esc(exits.join(" · ") || "–")}</span>
+                      <span><strong>${esc(t(h, "stage"))} ${i + 1}</strong> · ${esc(stageTarget(h, st))}</span>
+                      <span style="color:var(--maro-muted)">${esc(t(h, "exit"))}: ${esc(exits.join(" · ") || "–")}</span>
                     </div>`;
                   })
                   .join("")}
@@ -1138,8 +1227,8 @@
       this.shadowRoot.innerHTML = `
         <style>
           ${BASE_STYLES}
-          .shot-selectors { display: flex; gap: 6px; flex-wrap: wrap; }
-          .shot-selectors select { max-width: 260px; }
+          .shot-selectors { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+          .shot-selectors select { max-width: min(260px, 100%); }
           .grind-bar-wrap {
             margin: 10px 0;
             padding: 10px 12px;
@@ -1203,6 +1292,7 @@
             <div>
               <div class="kicker">
                 <span>MARO MODEL 1</span>
+                <span class="badge ${historical ? "gold" : "ok"}">${esc(t(h, historical ? "history" : "latest"))}</span>
                 <span class="badge">${esc(profile || "Shot")}</span>
                 <span class="badge">${esc(uiMode)}</span>
                 ${shot.markedAsRecipe ? `<span class="badge gold">★ ${esc(t(h, "recipe"))}</span>` : ""}
@@ -1211,18 +1301,19 @@
               <div class="subtitle">${esc(shot.date || "")} · ID: <strong>${esc(String(shot.shotId).toUpperCase())}</strong></div>
             </div>
             <div class="shot-selectors">
-              <select class="sel" id="sel-shot" aria-label="Select shot">${shotOpts}</select>
-              <select class="sel" id="sel-compare" aria-label="Compare shot">${cmpOpts}</select>
+              ${historical && latestId ? `<button class="btn" id="btn-latest">${esc(t(h, "to_latest"))}</button>` : ""}
+              <select class="sel" id="sel-shot" aria-label="${esc(t(h, "select_shot"))}">${shotOpts}</select>
+              <select class="sel" id="sel-compare" aria-label="${esc(t(h, "compare_shot"))}">${cmpOpts}</select>
             </div>
           </div>
 
           <div class="kpi-grid">
             <div class="kpi"><div class="kpi-label">${esc(t(h, "dose"))}</div><div class="kpi-val">${fmtNum(shot.dose, 1)} g</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "yield"))}</div><div class="kpi-val">${fmtNum(shot.yield, 1)} g</div></div>
-            <div class="kpi"><div class="kpi-label">${esc(t(h, "ratio"))}</div><div class="kpi-val">${ratio ? `1:${fmtNum(ratio, 1)}` : "–"}</div></div>
+            <div class="kpi"><div class="kpi-label">${esc(t(h, "ratio"))}</div><div class="kpi-val">${ratio ? `1:${fmtNum(ratio, 2)}` : "–"}</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "duration"))}</div><div class="kpi-val">${fmtNum(shot.duration, 1)} s</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "temp"))}</div><div class="kpi-val">${fmtNum(shot.brew_temp, 0)} °C</div></div>
-            ${shot.grind_size != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "grind"))}</div><div class="kpi-val">${fmtNum(shot.grind_size, 1)}</div></div>` : ""}
+            ${shot.grind_size != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "grind"))}</div><div class="kpi-val">${fmtNum(shot.grind_size, 1)}${grindUnit ? ` ${esc(grindUnit)}` : ""}</div></div>` : ""}
             ${ana?.peak_pressure_bar != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "peak_pressure"))}</div><div class="kpi-val">${fmtNum(ana.peak_pressure_bar, 1)} bar</div></div>` : ""}
             ${ana?.first_drip_s != null ? `<div class="kpi"><div class="kpi-label">${esc(t(h, "first_drip"))}</div><div class="kpi-val">${fmtNum(ana.first_drip_s, 1)} s</div></div>` : ""}
           </div>
@@ -1296,6 +1387,7 @@
       `;
 
       // Bind DOM events
+      this.shadowRoot.getElementById("btn-latest")?.addEventListener("click", () => this._loadShotById(latestId));
       this.shadowRoot.getElementById("sel-shot")?.addEventListener("change", (e) => {
         this._loadShotById(e.target.value);
       });
@@ -1451,7 +1543,7 @@
         ctx.fillText(v1.toFixed(0), padL - 6, y + 4);
         const v2 = maxCup * (1 - g / 4);
         ctx.textAlign = "left";
-        ctx.fillText(`${v2.toFixed(0)}g`, padL + plotW + 5, y + 4);
+        ctx.fillText(`${v2.toFixed(0)}${hasScale ? "g" : "ml"}`, padL + plotW + 5, y + 4);
       }
       const tickStep = maxT > 50 ? 10 : 5;
       ctx.textAlign = "center";
@@ -1556,15 +1648,15 @@
             <span><i class="dot" style="background:#c55bc5"></i>${fmtNum(pVal, 2)} bar</span>
             <span><i class="dot" style="background:#5ea3f7"></i>${fmtNum(fVal, 2)} g/s</span>
             <span><i class="dot" style="background:#ffc452"></i>${fmtNum(wVal, 1)} ${hasScale ? "g" : "ml"}</span>
-            ${this._series.resistance ? `<span><i class="dot" style="background:#14b8a6"></i>${rVal} Ω</span>` : ""}
+            ${this._series.resistance ? `<span><i class="dot" style="background:#14b8a6"></i>${rVal} bar·s/g</span>` : ""}
           `;
         }
       } else if (readoutEl) {
         readoutEl.innerHTML = `
-          <span><i class="dot" style="background:#c55bc5"></i>${esc(t(this._hass, "pressure"))}</span>
-          <span><i class="dot" style="background:#5ea3f7"></i>${esc(t(this._hass, "flow"))}</span>
-          <span><i class="dot" style="background:#ffc452"></i>${esc(hasScale ? t(this._hass, "scale") : t(this._hass, "virtual_scale"))}</span>
-          ${cmp ? `<span class="badge">${esc(t(this._hass, "compare"))}: ${esc(nestedName(cmp.coffee) || cmp.shotId)}</span>` : ""}
+          <span><i class="dot" style="background:#c55bc5"></i>${esc(t(this._labels, "pressure"))}</span>
+          <span><i class="dot" style="background:#5ea3f7"></i>${esc(t(this._labels, "flow"))}</span>
+          <span><i class="dot" style="background:#ffc452"></i>${esc(hasScale ? t(this._labels, "scale") : t(this._labels, "virtual_scale"))}</span>
+          ${cmp ? `<span class="badge">${esc(t(this._labels, "compare"))}: ${esc(nestedName(cmp.coffee) || cmp.shotId)}</span>` : ""}
         `;
       }
     }
@@ -1703,7 +1795,7 @@
     }
 
     _render() {
-      const h = this._hass;
+      const h = this._labels;
       const stats = this._stats || (this._days === 30 ? this._state?.shot_stats : null);
       if (this._state && this._state.cloud_enabled === false) {
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
@@ -1926,22 +2018,22 @@
       const color = pct >= 1 ? "#ef4444" : pct >= 0.75 ? "#f59e0b" : "#22c55e";
       return `
         <div class="ring-card">
-          <svg width="86" height="86" viewBox="0 0 86 86">
+          <svg width="48" height="48" viewBox="0 0 86 86" aria-hidden="true">
             <circle cx="43" cy="43" r="${r}" fill="none" stroke="rgba(128,128,128,0.18)" stroke-width="7"/>
             <circle cx="43" cy="43" r="${r}" fill="none" stroke="${color}" stroke-width="7"
               stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
               stroke-linecap="round" transform="rotate(-90 43 43)"/>
-            <text x="43" y="42" text-anchor="middle" fill="currentColor" font-size="15" font-weight="700">${value}</text>
-            <text x="43" y="56" text-anchor="middle" fill="var(--maro-muted)" font-size="10">/ ${max}</text>
           </svg>
-          <div class="ring-label">${esc(label)}</div>
+          <div><div class="kpi-label">${esc(label)}</div>
+            <strong>${esc(value)}</strong> <span class="ring-limit">/ ${esc(max)}</span>
+          </div>
         </div>
       `;
     }
 
     _render() {
       this._lastPlugStamp = this._computePlugStamp();
-      const h = this._hass;
+      const h = this._labels;
       const lang = getLang(h);
       const machines = this._state?.machines || [];
       const local = this._state?.local || null;
@@ -1955,8 +2047,8 @@
 
       const swEntity = this._config.power_switch || this._state?.smart_plug?.switch_entity;
       const pwEntity = this._config.power_sensor || this._state?.smart_plug?.power_entity;
-      const swState = swEntity && h?.states?.[swEntity];
-      const pwState = pwEntity && h?.states?.[pwEntity];
+      const swState = swEntity && this._hass?.states?.[swEntity];
+      const pwState = pwEntity && this._hass?.states?.[pwEntity];
       const isOn = swState?.state === "on";
       const watts = pwState && Number.isFinite(Number(pwState.state))
         ? `${fmtNum(pwState.state, 0)} ${pwState.attributes?.unit_of_measurement || "W"}`
@@ -2029,6 +2121,7 @@
         ? `${t(h, "local_api")} · ${local.host}`
         : "";
 
+      const firmwareKnown = Boolean(m?.version && m.latest_changelog_version);
       const maintenanceHtml = m
         ? `<div class="rings">
             ${this._ringSvg(m.shots_since_backflush, m.backflush_threshold, t(h, "backflush"))}
@@ -2046,13 +2139,15 @@
       this.shadowRoot.innerHTML = `
         <style>
           ${BASE_STYLES}
-          .rings { display: grid; grid-template-columns: repeat(2, minmax(120px, 1fr)); gap: 12px; margin-bottom: 14px; }
+          .rings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; margin-bottom: 10px; }
           .ring-card {
-            display: flex; flex-direction: column; align-items: center;
-            padding: 12px; border-radius: 14px;
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 8px; border-radius: 12px; font-variant-numeric: tabular-nums;
             background: rgba(127,127,127,0.06); border: 1px solid var(--maro-border);
           }
-          .ring-label { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--maro-muted); margin-top: 4px; }
+          .ring-card svg { flex: none; }
+          .ring-card .kpi-label { overflow-wrap: anywhere; }
+          .ring-limit { font-size: 0.84rem; color: var(--maro-muted); }
           .plug-bar {
             display: flex; justify-content: space-between; align-items: center; gap: 10px;
             padding: 10px 12px; margin-bottom: 14px; border-radius: 12px;
@@ -2079,12 +2174,12 @@
               ${hasLocal ? `<span class="badge ${statusBadgeClass}">● ${esc(statusLabel)}</span>` : ""}
               ${
                 m
-                  ? `<span class="badge ${m.update_available ? "warn" : "ok"}">v${esc(m.version || "?")} · ${esc(
-                      m.update_available ? `${t(h, "firmware_update")} ${m.latest_changelog_version}` : t(h, "firmware_ok")
+                  ? `<span class="badge ${!firmwareKnown ? "" : m.update_available ? "warn" : "ok"}">v${esc(m.version || "?")} · ${esc(
+                      !firmwareKnown ? t(h, "firmware_unknown") : m.update_available ? `${t(h, "firmware_update")} ${m.latest_changelog_version}` : t(h, "firmware_ok")
                     )}</span>`
                   : ""
               }
-              <button class="btn" id="btn-sync">↻</button>
+              <button class="btn" id="btn-sync" aria-label="${esc(t(h, "refresh"))}" title="${esc(t(h, "refresh"))}">↻</button>
             </div>
           </div>
 
@@ -2274,7 +2369,7 @@
     }
 
     _render() {
-      const h = this._hass;
+      const h = this._labels;
 
       if (this._state && this._state.cloud_enabled === false) {
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
@@ -3882,7 +3977,7 @@
     }
 
     _applyTweak(stageIdx, key, delta) {
-      const lang = getLang(this._hass);
+      const lang = getLang(this._labels);
       const cur = buildGeneratedProfile(this._pg, lang, this._tweaks);
       if (stageIdx === null) {
         const nextTemp = pgRound1(Math.max(84.0, Math.min(98.0, cur.temp + delta)));
@@ -4019,7 +4114,7 @@
       const haDose = this._getHaDose();
       const syncBtn = this.shadowRoot?.getElementById("btn-sync-dose");
       if (syncBtn && haDose !== null) {
-        const lang = getLang(this._hass);
+        const lang = getLang(this._labels);
         const L = PG_I18N[lang] || PG_I18N.en;
         const same = Math.abs(haDose - Number(this._pg.dose)) < 0.05;
         syncBtn.textContent = same
@@ -4464,8 +4559,8 @@
           </div>
           <div class="pg-coach-badges">
             <span class="badge">${fmtNum(durVal, 1)} s · ${fmtNum(shot.yield, 1)} g (1:${fmtNum(ana.brew_ratio, 1)}) · ${fmtNum(peakBar, 1)} bar</span>
-            ${gfKey ? `<span class="badge ${gfBadgeClass}">${esc(t(this._hass, "grind"))}: ${esc(gfText)}</span>` : ""}
-            <span class="badge ${chClass}">${esc(t(this._hass, "channeling"))}: ${esc(chText)}</span>
+            ${gfKey ? `<span class="badge ${gfBadgeClass}">${esc(t(this._labels, "grind"))}: ${esc(gfText)}</span>` : ""}
+            <span class="badge ${chClass}">${esc(t(this._labels, "channeling"))}: ${esc(chText)}</span>
             ${grinder ? `<span class="badge gold">${esc(L.coach_grinder_label)}: ${grinder.value}${grinder.unit ? ` ${esc(grinder.unit)}` : ""}</span>` : ""}
           </div>
           ${summary ? `<div class="pg-coach-summary">${esc(summary)}</div>` : ""}
@@ -4486,7 +4581,7 @@
         }
       }
 
-      const lang = getLang(this._hass);
+      const lang = getLang(this._labels);
       const L = PG_I18N[lang] || PG_I18N.en;
       const profile = buildGeneratedProfile(this._pg, lang, this._tweaks);
       const sim = simulateGeneratedProfile(profile, this._pg.dose, this._pg.archetype);
@@ -5406,6 +5501,7 @@
   const EDITOR_LABELS = {
     de: {
       title: "Kartentitel (optional)",
+      language: "Kartensprache",
       entry_id: "MARO Model 1 Integration (bei mehreren Einträgen erforderlich)",
       power_switch: "Smart-Plug Schalter (optional)",
       power_sensor: "Smart-Plug Leistungssensor in Watt (optional)",
@@ -5420,6 +5516,7 @@
     },
     en: {
       title: "Card title (optional)",
+      language: "Card language",
       entry_id: "MARO Model 1 entry (required for multiple entries)",
       power_switch: "Smart Plug switch entity (optional)",
       power_sensor: "Smart Plug power sensor in Watts (optional)",
@@ -5496,7 +5593,14 @@
         this._form.hass = this._hass;
         if (this._schemaLang !== lang) {
           this._schemaLang = lang;
-          this._form.schema = schemaFactory(lang);
+          this._form.schema = [
+            ...schemaFactory(lang),
+            { name: "language", selector: { select: { options: [
+              { value: "auto", label: "Home Assistant" },
+              { value: "de", label: "Deutsch" },
+              { value: "en", label: "English" },
+            ] } } },
+          ];
         }
         const data = { ...this._config };
         if (data.default_days !== undefined) {

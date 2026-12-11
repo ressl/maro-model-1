@@ -40,7 +40,9 @@ Preheat your MARO Model 1, switch brew profiles and automate your morning routin
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
-> **Multiple MARO entries in v2.6.0** — Select the intended integration entry in each card editor and service action. In YAML automations and WebSocket requests, supply `entry_id`. Home Assistant rejects ambiguous requests even while an entry is reloading. A single configured entry needs no changes.
+**Upgrading from 2.6.0** — Version 2.6.1 includes the final day in the statistics again. A restart fetches the corrected totals. The update leaves existing Home Assistant history and saved dashboards in place. For an older Espresso Bar layout, use the [updated cockpit](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) or follow the notes below.
+
+> **Multiple MARO entries** — Select the intended integration entry in each card editor and service action. In YAML automations and WebSocket requests, supply `entry_id`. Home Assistant rejects ambiguous requests even while an entry is reloading. A single configured entry needs no changes.
 
 In this YAML automation, replace the placeholder with the Home Assistant config entry ID. This ID differs from the machine serial number and the entity ID.
 
@@ -85,6 +87,10 @@ The integration registers all five cards automatically. Add them through the das
 | `custom:maro-explore-card` | Cloud or hybrid | Search your shot library, community profiles and coffee catalog |
 | `custom:maro-profile-generator-card` | All modes | Build, simulate and export four-stage Extreme and Expert profiles |
 
+**Shot selection** — The viewer follows new brews until you select an earlier shot. Use **Back to latest** to resume. Selecting a shot in the viewer affects only that card. A change to the Home Assistant `inspected_shot` selector also updates the viewer. The `last_shot_*` entities and the grinder's automatic sync always use the latest brew. Remove duplicate selectors and latest-shot tiles beneath the chart, or put those tiles under a separate heading.
+
+**Language and units** — Each MARO card follows Home Assistant by default. The German templates set `language: de`. Choose `en` or `auto` in the card editor to change this. Set `grind_unit: µm` on the shot card only when your grinder records micrometres. The E64 WS cards use the grinder integration's own labels.
+
 **Profile Studio** works offline and saves up to 12 favorites in the current browser. Choose a starting profile (Rule Engine, Blooming, Turbo, Lever or Slayer), adjust each stage and export text or forum Markdown. Cloud data enables a last-shot overlay and the Dial-In Coach. If another tab changed a saved recipe, review the refreshed list before saving or deleting it again.
 
 ![Consumption chart and bean rankings](docs/images/analytics-stats.png)
@@ -99,6 +105,8 @@ Create an empty dashboard, open its raw configuration editor and paste the chose
 - [Hybrid desktop and tablet](dashboards/maro_model_1_dashboard.yaml) includes four views for controls, statistics, library and profiles.
 - [Mobile and wall tablet](dashboards/maro_model_1_mobile.yaml) combines the main controls in one view.
 - [MARO with Mahlkönig E64 WS](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) adds a fifth view for the [grinder integration](https://github.com/ressl/mahlkoenig-e64-ws). Automatic Grind-by-Sync needs hybrid mode because the local MARO API does not expose shot yield.
+
+The Espresso Bar cockpit shows the MARO's actual readiness in the header. The two manual GbS switches report simulated readiness and water level to the grinder. They can differ from the physical machine. To update only this view, back up your dashboard, replace just the `path: cockpit` view and preserve your entity prefixes and card entry IDs.
 
 ## Automation blueprints
 

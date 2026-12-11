@@ -24,15 +24,19 @@ views:
       - type: entity
         entity: sensor.maro_model_1_machine_status
         name: Status
+        show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_ready
         name: Bereit
+        show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_water_tank_empty
         name: Wassertank
+        show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_machine_fault
         name: Störung
+        show_name: true
     sections:
       - type: grid
         column_span: 1
@@ -41,6 +45,7 @@ views:
             heading: Maschinen-Cockpit (Lokal)
             icon: mdi:coffee-maker-check
           - type: custom:maro-maintenance-card
+            language: de
             title: MARO Model 1
             grid_options:
               columns: full
@@ -49,24 +54,8 @@ views:
         column_span: 1
         cards:
           - type: heading
-            heading: Steuerung & Profilwahl
+            heading: Brühprofil nach Kaffee wählen
             icon: mdi:tune-variant
-          - type: tile
-            entity: switch.maro_model_1_power
-            name: Betrieb / Vorheizen
-            color: purple
-          - type: tile
-            entity: sensor.maro_model_1_machine_status
-            name: Maschinenstatus
-            color: amber
-          - type: tile
-            entity: button.maro_model_1_preheat
-            name: Aufwecken & Vorheizen
-            color: orange
-          - type: tile
-            entity: button.maro_model_1_sleep
-            name: Standby (Schlafen)
-            color: indigo
           - type: entities
             title: Profil-Browser (Röster → Kaffee → Profil)
             entities:
@@ -77,10 +66,8 @@ views:
               - entity: select.maro_model_1_brew_profile
                 name: 3. Brühprofil aktivieren
           - type: entities
-            title: Aktives Brühprofil (Direktwahl & Status)
+            title: Maschinenstatus
             entities:
-              - entity: select.maro_model_1_active_brew_profile
-                name: Alle Profile (Direktwahl)
               - entity: sensor.maro_model_1_active_roaster
                 name: Röster
               - entity: sensor.maro_model_1_active_coffee
@@ -112,5 +99,6 @@ views:
         column_span: 2
         cards:
           - type: custom:maro-profile-generator-card
+            language: de
             grid_options:
               columns: full

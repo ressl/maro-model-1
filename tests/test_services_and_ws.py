@@ -98,6 +98,7 @@ async def test_stats_calendar_and_range_validation(
         {"start_date": "2026-01-01"},
         {"end_date": "2026-01-01", "days": 7},
         {"start_date": "2026-02-30", "end_date": "2026-03-02"},
+        {"start_date": "9999-12-31", "end_date": "9999-12-31"},
         {"start_date": "2026-02-02", "end_date": "2026-02-01"},
         {"start_date": "2026-01-01", "end_date": "2026-04-11"},
     ), 1):
@@ -108,7 +109,7 @@ async def test_stats_calendar_and_range_validation(
         await client.send_json({"id": i, "type": f"{DOMAIN}/shot_stats", **payload})
         assert not (await client.receive_json())["success"]
     mock_maro_api.async_get_shot_stats.assert_not_awaited()
-    await client.send_json({"id": 6, "type": f"{DOMAIN}/shot_stats", "days": 100})
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/shot_stats", "days": 100})
     result = (await client.receive_json())["result"]
     today = dt_util.now().date()
     assert date.fromisoformat(result["end_date"]) == today

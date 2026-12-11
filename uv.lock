@@ -2356,7 +2356,7 @@ wheels = [
 
 [[package]]
 name = "maro-model-1-ha"
-version = "2.6.0"
+version = "2.6.1"
 source = { virtual = "." }
 
 [package.dev-dependencies]

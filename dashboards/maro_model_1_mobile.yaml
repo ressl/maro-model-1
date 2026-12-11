@@ -12,7 +12,11 @@ views:
       - type: grid
         cards:
           - type: custom:maro-maintenance-card
+            language: de
             title: MARO Model 1
           - type: custom:maro-shot-card
+            language: de
           - type: custom:maro-stats-card
+            language: de
           - type: custom:maro-explore-card
+            language: de

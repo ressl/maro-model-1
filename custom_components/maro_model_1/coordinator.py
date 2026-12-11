@@ -1160,7 +1160,9 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
     def set_selected_shot_id(self, shot_id: str | None) -> None:
         """Set the currently inspected shot ID and notify listeners."""
-        self._selected_shot_id = shot_id
+        latest = self.data.latest_shot if self.data else None
+        # Selecting the current shot resumes following subsequent brews.
+        self._selected_shot_id = None if latest and latest.get("shotId") == shot_id else shot_id
         self.async_update_listeners()
 
     def set_display_name_local(self, new_name: str) -> None:
