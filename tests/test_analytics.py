@@ -31,6 +31,19 @@ def test_parse_maro_timestamp_formats() -> None:
     assert dt4 == datetime(2026, 11, 27, 8, 53, 24, tzinfo=UTC)
 
 
+def test_sparse_targets_stay_aligned_with_measurements() -> None:
+    """A missing target cannot shift the next one onto an earlier sample."""
+    shot = {
+        "time": [0, 1, 2],
+        "pressure": [2, 4, 9],
+        "flow": [1, 2, 6],
+        "pressure_target": [2, None, 9],
+        "flow_target": [1, None, 6],
+    }
+    assert analyze_shot(shot).target_match == "close"
+    assert analyze_shot({**shot, "pressure_target": [], "flow_target": [None]}).target_match is None
+
+
 def test_classify_grind_feedback_zones() -> None:
     """Verify all 5 MARO grind feedback zones."""
     assert classify_grind_feedback(0.70) == "coarser"

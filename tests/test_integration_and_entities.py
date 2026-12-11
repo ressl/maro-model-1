@@ -26,7 +26,10 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.maro_model_1.api import MaroApiError
+from custom_components.maro_model_1.auth import TokenData
 from custom_components.maro_model_1.const import (
+    CONF_BACKFLUSH_THRESHOLD,
+    CONF_DESCALE_THRESHOLD,
     CONF_ENABLE_WRITE_ACTIONS,
     CONF_LOCAL_CERTIFICATE,
     CONF_SMART_PLUG_SWITCH,
@@ -38,8 +41,10 @@ from custom_components.maro_model_1.const import (
     POST_BREW_CLOUD_SYNC_DELAYS,
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
+from custom_components.maro_model_1.coordinator import get_auth_failure
 from custom_components.maro_model_1.local_api import (
     LocalProfile,
+    MaroLocalAuthError,
     MaroLocalBusyError,
     MaroLocalConnectionError,
     MaroLocalNotFoundError,
@@ -53,6 +58,7 @@ from .conftest import (
     build_sample_shot,
     make_config_entry_data,
     make_hybrid_config_entry_data,
+    make_jwt,
     make_local_config_entry_data,
 )
 
@@ -605,6 +611,174 @@ async def test_write_entities_opt_in_admin_only_and_controls(
         blocking=True,
     )
     assert hass.states.get("select.maro_model_1_inspected_shot").attributes["selected_shot_id"] == "abcdefg"
+
+
+async def test_first_shot_after_empty_library_and_deletion(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """Empty startup establishes a baseline, and deleting a newer shot is not a brew."""
+    received: list[Event] = []
+    hass.bus.async_listen(EVENT_NEW_SHOT, received.append)
+    mock_maro_api.async_get_shots_list.return_value = {"shots": [], "totalCount": 0}
+    mock_maro_api.async_get_latest_shot.return_value = None
+    entry = await _setup_integration(hass, mock_maro_api)
+    coord = entry.runtime_data
+    assert not received
+    mock_maro_api.async_get_shot_stats.reset_mock()
+    for ids in (["first"], ["first"], ["second", "first"], ["first"], [], ["third"]):
+        mock_maro_api.async_get_shots_list.return_value = {
+            "shots": [{"shotId": sid} for sid in ids], "totalCount": len(ids)
+        }
+        mock_maro_api.async_get_latest_shot.return_value = (
+            build_sample_shot(shot_id=ids[0]) if ids else None
+        )
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+    assert [e.data["shot_id"] for e in received] == ["first", "second", "third"]
+    assert mock_maro_api.async_get_shot_stats.await_count == 5
+
+    # /list can include the next shot one poll before /latest has its curves.
+    mock_maro_api.async_get_shots_list.return_value = {
+        "shots": [{"shotId": "fourth"}, {"shotId": "third"}], "totalCount": 2
+    }
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert len(received) == 3
+    mock_maro_api.async_get_latest_shot.return_value = build_sample_shot(shot_id="fourth")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert [e.data["shot_id"] for e in received] == ["first", "second", "third", "fourth"]
+
+
+async def test_stats_retry_rollover_and_window(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """Unchanged probes retry failures after backoff and roll the 30-day window."""
+    entry = await _setup_integration(hass, mock_maro_api)
+    coord = entry.runtime_data
+    today = dt_util.now().date()
+    rows = [
+        {"date": (today - timedelta(days=age)).isoformat(), "recordCount": 1}
+        for age in (-1, 0, 29, 30)
+    ]
+    stats = mock_maro_api.async_get_shot_stats
+    stats.reset_mock()
+    stats.side_effect = [MaroApiError("temporary"), {"daily": rows}, {"daily": rows}]
+    await coord.async_force_refresh()
+    mock_maro_api.rate_limited_remaining = 20
+    await coord.async_refresh()
+    assert stats.await_count == 1
+    mock_maro_api.rate_limited_remaining = 0
+    await coord.async_refresh()
+    assert stats.await_count == 2
+    assert coord.get_30d_totals() == (2, 0.0, 0.0)
+    coord._shot_stats_date = today - timedelta(days=1)
+    await coord.async_refresh()
+    assert stats.await_count == 3
+    stats.assert_awaited_with(start_date=today - timedelta(days=29), end_date=today, force_refresh=False)
+
+
+async def test_shared_detail_and_expired_selection(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """An explicit shared request must bypass the private latest-shot shortcut."""
+    entry = await _setup_integration(hass, mock_maro_api)
+    coord = entry.runtime_data
+    mock_maro_api.async_get_shared_shot.return_value = {"shotId": "geiwacu", "shared": True}
+    assert (await coord.async_get_shot_detail_cached("geiwacu", shared=True))["shared"]
+    mock_maro_api.async_get_shared_shot.assert_awaited_once_with("geiwacu")
+    coord.set_selected_shot_id("abcdefg")
+    assert coord.selected_shot_id == "abcdefg"
+    mock_maro_api.async_get_shots_list.return_value = {
+        "shots": SAMPLE_SHOTS_LIST["shots"][:1], "totalCount": 1
+    }
+    await coord.async_refresh()
+    assert coord.selected_shot_id == "geiwacu"
+    selected = hass.states.get("select.maro_model_1_inspected_shot")
+    assert selected.attributes["selected_shot_id"] == "geiwacu"
+    assert selected.state.startswith("geiwacu |")
+
+
+async def test_switches_do_not_apply_old_shot_flags_to_new_shot(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """A poll publishes B while a write to A is awaiting its PATCH response."""
+    entry = await _setup_integration(hass, mock_maro_api, options={CONF_ENABLE_WRITE_ACTIONS: True})
+    coord = entry.runtime_data
+    admin = await hass.auth.async_create_user("Barista", group_ids=[GROUP_ID_ADMIN])
+
+    async def publish_next(shot_id: str, shared: bool) -> dict[str, Any]:
+        assert shot_id == "geiwacu"
+        coord.data.latest_shot = build_sample_shot(shot_id="new")
+        return {"shared": shared}
+
+    mock_maro_api.async_set_shot_shared.side_effect = publish_next
+    with patch.object(coord, "async_force_refresh", new=AsyncMock()):
+        for suffix in ("share_latest_shot", "mark_latest_shot_as_recipe"):
+            coord.data.latest_shot = build_sample_shot()
+            await hass.services.async_call(
+                "switch", "turn_on", {"entity_id": f"switch.maro_model_1_{suffix}"},
+                blocking=True, context=Context(user_id=admin.id),
+            )
+            assert coord.data.latest_shot["shotId"] == "new"
+            assert not coord.data.latest_shot["shared"]
+            assert not coord.data.latest_shot["markedAsRecipe"]
+
+
+async def test_threshold_options_win_after_reload(hass: HomeAssistant, mock_maro_api: MagicMock) -> None:
+    """Number writes persist, but subsequent options take priority over restored state."""
+    entry = await _setup_integration(hass, mock_maro_api)
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": "number.maro_model_1_backflush_reminder_interval", "value": 45},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_BACKFLUSH_THRESHOLD] == 45
+    with patch("custom_components.maro_model_1.MaroApiClient", return_value=mock_maro_api):
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_BACKFLUSH_THRESHOLD: 65, CONF_DESCALE_THRESHOLD: 375}
+        )
+        await hass.async_block_till_done()
+    assert entry.runtime_data.backflush_threshold == 65
+    assert entry.runtime_data.descale_threshold == 375
+
+
+async def test_refreshed_claims_replace_local_override(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """A fresh name from Entra supersedes both stored and temporary display names."""
+    entry = await _setup_integration(hass, mock_maro_api)
+    coord = entry.runtime_data
+    coord.set_display_name_local("Temporary")
+    token = TokenData(
+        access_token=coord.auth.token_data.access_token,
+        id_token=make_jwt({"sub": "user-sub-001", "name": "Updated"}),
+        expires_at=time.time() + 3600,
+    )
+    coord.auth._token_data = token
+    await coord.auth._on_token_update(token)
+    await coord.async_refresh()
+    assert coord.data.display_name == "Updated"
+
+
+@pytest.mark.parametrize("operation", ["async_send_action", "async_select_profile"])
+async def test_manual_local_auth_failure_identifies_local_token(
+    hass: HomeAssistant, mock_maro_api: MagicMock, mock_maro_local_api: MagicMock, operation: str
+) -> None:
+    """Both local POST endpoints must start reauth with the local failure recorded."""
+    entry = await _setup_integration(hass, mock_maro_api, mock_maro_local_api, mode="hybrid")
+    local = entry.runtime_data.local_coordinator
+    getattr(mock_maro_local_api, operation).side_effect = MaroLocalAuthError("invalid", status=401)
+    with (
+        patch.object(type(entry), "async_start_reauth") as reauth,
+        pytest.raises(MaroLocalAuthError),
+    ):
+        await getattr(local, operation)("preheat" if operation == "async_send_action" else "0/0/0")
+    reauth.assert_called_once()
+    failure = get_auth_failure(hass, entry.entry_id)
+    assert failure["source"] == "local"
+    assert failure["code"] == "local_invalid_token"
 
 
 async def test_two_stage_polling_smart_plug_idle_and_new_shot_probe(

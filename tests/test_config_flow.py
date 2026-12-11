@@ -33,6 +33,7 @@ from custom_components.maro_model_1.const import (
     CONF_MACHINE_IDS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
+    CONF_SESSION_COOKIES,
     CONF_SMART_PLUG_POWER,
     CONF_SMART_PLUG_SWITCH,
     CONF_STATS_SCAN_INTERVAL,
@@ -456,12 +457,44 @@ async def test_reauth_local_only_updates_token(hass: HomeAssistant) -> None:
     assert entry.data[CONF_LOCAL_API_TOKEN] == "rotated-local-token"
 
 
+async def test_duplicate_credentials_preserve_flow_abort(hass: HomeAssistant) -> None:
+    """HA should receive already_configured rather than an unknown login error."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="user-sub-001", data=make_config_entry_data())
+    entry.add_to_hass(hass)
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    form = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "credentials"}
+    )
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroAuthClient.async_login_with_credentials",
+            new=AsyncMock(return_value=TokenData(
+                access_token=SAMPLE_ACCESS_TOKEN, refresh_token="rt", id_token=SAMPLE_ID_TOKEN,
+                expires_at=9999999999.0, auth_method=AUTH_METHOD_CREDENTIALS,
+            )),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroApiClient.async_get_stats",
+            new=AsyncMock(return_value=SAMPLE_STATS),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {CONF_EMAIL: "barista@example.com", CONF_PASSWORD: "password"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_reauth_flow_upgrades_to_credentials(hass: HomeAssistant) -> None:
     """Test reauth flow upgrades legacy SPA entry to auto-renewing credentials."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="user-sub-001",
-        data=make_config_entry_data(),
+        data={
+            **make_config_entry_data(),
+            CONF_EMAIL: "previous@example.com",
+            CONF_SESSION_COOKIES: {"old": "session"},
+        },
     )
     entry.add_to_hass(hass)
 
@@ -508,6 +541,7 @@ async def test_reauth_flow_upgrades_to_credentials(hass: HomeAssistant) -> None:
     assert entry.data["refresh_token"] == "rt-reauthed"
     assert entry.data[CONF_PASSWORD] == "new-password"
     assert entry.data[CONF_AUTH_METHOD] == AUTH_METHOD_CREDENTIALS
+    assert CONF_SESSION_COOKIES not in entry.data
 
 
 async def test_reauth_hybrid_menu_offers_local_and_cloud(hass: HomeAssistant) -> None:
@@ -621,8 +655,8 @@ async def test_reconfigure_local_keeps_existing_token_when_left_blank(hass: Home
     """Updating only the IP/host during Reconfigure preserves the existing API token."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id=f"local_{SAMPLE_LOCAL_HOST}",
-        data=make_local_config_entry_data(),
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={**make_local_config_entry_data(), CONF_LOCAL_MAC: "aa:bb:cc:dd:ee:ff"},
     )
     entry.add_to_hass(hass)
 
@@ -654,6 +688,18 @@ async def test_reconfigure_local_keeps_existing_token_when_left_blank(hass: Home
     assert entry.data[CONF_LOCAL_HOST] == "192.168.1.99"
     assert entry.data[CONF_LOCAL_API_TOKEN] == SAMPLE_LOCAL_TOKEN
     assert entry.data[CONF_LOCAL_CERTIFICATE] == KNOWN_MARO_CERTIFICATES[0]
+    assert CONF_LOCAL_MAC not in entry.data
+    assert entry.unique_id == "local_192.168.1.99"
+    discovery = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.1.77", hostname="mm1-previous", macaddress="aabbccddeeff"
+        ),
+    )
+    assert discovery["type"] is FlowResultType.FORM
+    assert entry.data[CONF_LOCAL_HOST] == "192.168.1.99"
+    hass.config_entries.flow.async_abort(discovery["flow_id"])
 
 
 async def test_dhcp_discovery_prefills_host_and_deduplicates(hass: HomeAssistant) -> None:
@@ -797,7 +843,7 @@ async def test_reauth_cloud_failure_shows_account_clarity_and_completes_email_ot
         PendingOtpChallenge,
         create_pkce_auth_request,
     )
-    from custom_components.maro_model_1.const import CONF_OTP_CODE, CONF_SESSION_COOKIES
+    from custom_components.maro_model_1.const import CONF_OTP_CODE
     from custom_components.maro_model_1.coordinator import get_auth_failure, record_auth_failure
 
     entry = MockConfigEntry(
@@ -930,7 +976,6 @@ async def test_diagnostics_redacts_session_cookies_and_auth_failure_account(
     """Diagnostics must redact persisted Entra session cookies and auth failure account/host."""
     from unittest.mock import MagicMock
 
-    from custom_components.maro_model_1.const import CONF_SESSION_COOKIES
     from custom_components.maro_model_1.coordinator import record_auth_failure
     from custom_components.maro_model_1.diagnostics import async_get_config_entry_diagnostics
 
@@ -956,7 +1001,7 @@ async def test_diagnostics_redacts_session_cookies_and_auth_failure_account(
         account="secret@example.com",
         host="172.23.10.157",
         code="email_verification_required",
-        reason="Microsoft Entra requested an email verification code.",
+        reason="Rejected credentials for secret@example.com at 172.23.10.157",
     )
 
     diag = await async_get_config_entry_diagnostics(hass, entry)
@@ -965,3 +1010,4 @@ async def test_diagnostics_redacts_session_cookies_and_auth_failure_account(
     assert "secret@example.com" not in raw
     assert "172.23.10.157" not in raw
     assert diag["last_auth_failure"]["code"] == "email_verification_required"
+    assert set(diag["last_auth_failure"]) == {"source", "code", "timestamp"}

@@ -126,6 +126,22 @@ async def test_all_write_endpoints_and_validation() -> None:
             assert not hasattr(client, "async_remove_machine")
 
 
+async def test_latest_shot_enrichment_does_not_change_etag_snapshot() -> None:
+    """The list's flags must be reconstructed on every 304 response."""
+    url = f"{API_BASE_URL}/api/v1/shots/latest"
+    with aioresponses() as mocked:
+        mocked.get(url, payload={"shotId": "one"}, headers={"ETag": '"v1"'})
+        mocked.get(url, status=304)
+        async with aiohttp.ClientSession() as session:
+            api = MaroApiClient(session, _make_auth(session))
+            first = await api.async_get_latest_shot()
+            assert first is not None
+            first.update(markedAsRecipe=True, shared=True)
+            assert await api.async_get_latest_shot() == {"shotId": "one"}
+            with pytest.raises(ValueError):
+                await api.async_get_shot_stats(start_date="2026-12-01")
+
+
 async def test_api_etag_304_and_429_retry_after() -> None:
     """Verify conditional GET ETag/304 caching and HTTP 429 Retry-After backoff."""
     with aioresponses() as mocked:

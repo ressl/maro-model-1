@@ -180,10 +180,7 @@ class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):
             await self.coordinator.api.async_set_shot_shared(shot_id, shared)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to update share state for {shot_id}: {err}") from err
-        self.coordinator.invalidate_shot_cache(shot_id)
-        if self.coordinator.data and self.coordinator.data.latest_shot:
-            self.coordinator.data.latest_shot["shared"] = shared
-            self.coordinator.async_update_listeners()
+        self.coordinator.apply_shot_flags(shot_id, shared=shared)
         await self.coordinator.async_force_refresh(
             include_medium=False, include_slow=False, bypass_cooldown=True
         )
@@ -234,19 +231,4 @@ class MaroRecipeLatestShotSwitch(MaroBaseEntity, SwitchEntity):
         shot_id = self._current_shot_id()
         if not shot_id:
             raise HomeAssistantError("No latest MARO shot available to mark as recipe")
-        try:
-            await self.coordinator.api.async_set_shot_recipe(shot_id, mark_as_recipe)
-            if mark_as_recipe:
-                # Mirror MARO Home UI: marking as recipe also enables sharing
-                await self.coordinator.api.async_set_shot_shared(shot_id, True)
-        except MaroApiError as err:
-            raise HomeAssistantError(f"Failed to update recipe state for {shot_id}: {err}") from err
-        self.coordinator.invalidate_shot_cache(shot_id)
-        if self.coordinator.data and self.coordinator.data.latest_shot:
-            self.coordinator.data.latest_shot["markedAsRecipe"] = mark_as_recipe
-            if mark_as_recipe:
-                self.coordinator.data.latest_shot["shared"] = True
-            self.coordinator.async_update_listeners()
-        await self.coordinator.async_force_refresh(
-            include_medium=False, include_slow=False, bypass_cooldown=True
-        )
+        await self.coordinator.async_set_recipe(shot_id, mark_as_recipe, auto_share=True)

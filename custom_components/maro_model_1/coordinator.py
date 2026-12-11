@@ -6,7 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import time
 from typing import Any, NoReturn
@@ -14,7 +14,7 @@ from typing import Any, NoReturn
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import STATE_OFF
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
@@ -514,8 +514,8 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         """Register a callback fired whenever status transitions out of `brewing`."""
         self._on_brew_finished = callback
 
-    def _raise_local_auth_failed(self, err: MaroLocalAuthError) -> NoReturn:
-        """Record local Bearer token auth failure context and trigger HA reauth."""
+    def _record_local_auth_failure(self) -> None:
+        """Identify the failing credential before starting a hybrid reauth flow."""
         host = self.local_api.host
         record_auth_failure(
             self.hass,
@@ -526,10 +526,13 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             code="local_invalid_token",
             reason=f"MARO Model 1 ({host}) rejected the local Bearer API token (HTTP 401).",
         )
+
+    def _raise_local_auth_failed(self, err: MaroLocalAuthError) -> NoReturn:
+        self._record_local_auth_failure()
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="invalid_local_token",
-            translation_placeholders={"host": host},
+            translation_placeholders={"host": self.local_api.host},
         ) from err
 
     def _handle_status_transition(
@@ -864,6 +867,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             try:
                 new_status = await self.local_api.async_send_action(action)
             except MaroLocalAuthError:
+                self._record_local_auth_failure()
                 self.config_entry.async_start_reauth(self.hass)
                 raise
             except MaroLocalCertificateError:
@@ -935,6 +939,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             try:
                 profiles_resp = await self.local_api.async_select_profile(profile_id)
             except MaroLocalAuthError:
+                self._record_local_auth_failure()
                 self.config_entry.async_start_reauth(self.hass)
                 raise
             except MaroLocalCertificateError:
@@ -1045,10 +1050,11 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self._smart_plug_off_since: float | None = None
         self._local_asleep_since: float | None = None
         self._last_seen_shot_id: str | None = None
+        self._shot_stats_date: date | None = None
         self._initialized: bool = False
         self._force_next_refresh: bool = False
         self._pending_shot_refresh: bool = False
-        self._display_name_override: str | None = config_entry.data.get(CONF_DISPLAY_NAME) or None
+        self._display_name_override: str | None = None
         self._selected_shot_id: str | None = None
         self._post_brew_unsubs: list[CALLBACK_TYPE] = []
 
@@ -1142,8 +1148,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
     @property
     def selected_shot_id(self) -> str | None:
         """Return currently selected shot ID (defaults to latest shot)."""
-        if self._selected_shot_id:
-            return self._selected_shot_id
+        if self.data and self.data.recent_shots:
+            ids = [str(s["shotId"]).strip() for s in self.data.recent_shots if s.get("shotId")]
+            if self._selected_shot_id in ids:
+                return self._selected_shot_id
+            if ids:
+                return ids[0]
         if self.data and self.data.latest_shot:
             return self.data.latest_shot.get("shotId")
         return None
@@ -1159,6 +1169,10 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         if self.data:
             self.data.display_name = new_name
             self.async_update_listeners()
+
+    def clear_display_name_override(self) -> None:
+        """The next update should use the freshly obtained account claims."""
+        self._display_name_override = None
 
     def cancel_pending_tasks(self) -> None:
         """Cancel any scheduled post-brew cloud sync timers (called on entry unload)."""
@@ -1318,6 +1332,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         # Fast path: latest shot already includes full curves
         if (
             not force
+            and not shared
             and self.data
             and self.data.latest_shot
             and self.data.latest_shot.get("shotId") == shot_id
@@ -1363,6 +1378,46 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         self._shot_detail_cache.pop(f"shared:{shot_id}", None)
         self._profile_cache.pop(shot_id, None)
 
+    def apply_shot_flags(self, shot_id: str, **flags: bool) -> None:
+        """Invalidate both caches and only patch the shot that the cloud accepted."""
+        self.invalidate_shot_cache(shot_id)
+        if not self.data:
+            return
+        changed = False
+        if self.data.latest_shot and self.data.latest_shot.get("shotId") == shot_id:
+            self.data.latest_shot = {**self.data.latest_shot, **flags}
+            changed = True
+        if any(shot.get("shotId") == shot_id for shot in self.data.recent_shots):
+            self.data.recent_shots = [
+                {**shot, **flags} if shot.get("shotId") == shot_id else shot
+                for shot in self.data.recent_shots
+            ]
+            changed = True
+        if changed:
+            self.async_update_listeners()
+
+    async def async_set_recipe(self, shot_id: str, mark: bool, *, auto_share: bool) -> None:
+        """Commit each successful PATCH separately, including partial successes."""
+        if self.api is None:
+            raise HomeAssistantError("MARO Home Cloud is not connected")
+        try:
+            await self.api.async_set_shot_recipe(shot_id, mark)
+        except MaroApiError as err:
+            raise HomeAssistantError(f"Failed to update recipe flag for {shot_id}: {err}") from err
+        self.apply_shot_flags(shot_id, markedAsRecipe=mark)
+        try:
+            if mark and auto_share:
+                await self.api.async_set_shot_shared(shot_id, True)
+                self.apply_shot_flags(shot_id, shared=True)
+        except MaroApiError as err:
+            raise HomeAssistantError(
+                f"Shot {shot_id} was marked as a recipe, but sharing failed: {err}"
+            ) from err
+        finally:
+            await self.async_force_refresh(
+                include_medium=False, include_slow=False, bypass_cooldown=True
+            )
+
     def _merge_machine_stats(
         self,
         claims: AccountClaims,
@@ -1392,12 +1447,6 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         if not self.cloud_enabled or self.api is None or self.auth is None:
             return prev
 
-        force = self._force_next_refresh
-        self._force_next_refresh = False
-        pending_full = self._pending_shot_refresh
-        self._pending_shot_refresh = False
-        now = time.monotonic()
-
         # Respect active HTTP 429 Retry-After backoff
         raw_backoff = getattr(self.api, "rate_limited_remaining", 0.0)
         remaining_backoff = float(raw_backoff) if isinstance(raw_backoff, (int, float)) else 0.0
@@ -1408,8 +1457,20 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             )
             return prev
 
-        # Throttle scheduled background polls while Smart Plug is OFF or local machine is sleeping
-        if self._initialized and not force and not pending_full and self._should_skip_poll_for_smart_plug(now):
+        force = self._force_next_refresh
+        self._force_next_refresh = False
+        pending_full = self._pending_shot_refresh
+        self._pending_shot_refresh = False
+        now = time.monotonic()
+        today = dt_util.now().date()
+        # A day change or pending retry must also advance a sleeping machine's stats.
+        if (
+            self._initialized
+            and not force
+            and not pending_full
+            and self._shot_stats_date == today
+            and self._should_skip_poll_for_smart_plug(now)
+        ):
             _LOGGER.debug("MARO machine is off/sleeping; skipping scheduled cloud poll")
             return prev
 
@@ -1424,7 +1485,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         recent_shots = list(prev.recent_shots)
         total_shots_library = prev.total_shots_library
         shot_stats = prev.shot_stats
-        new_shot_detected = False
+        stats_rate_limited = False
+        current_shot_id = self._last_seen_shot_id
 
         try:
             need_full_shot_fetch = not self._initialized or force or pending_full
@@ -1490,33 +1552,35 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
                 )
 
                 current_shot_id = latest_shot.get("shotId") if latest_shot else None
-                if current_shot_id:
-                    if (
-                        self._initialized
-                        and self._last_seen_shot_id
-                        and current_shot_id != self._last_seen_shot_id
-                    ):
-                        new_shot_detected = True
-                        self._fire_new_shot_event(latest_shot, latest_analytics)
-                    self._last_seen_shot_id = current_shot_id
-
-                # Refresh 30-day shotStat on initial load, force refresh, or when a new shot arrived
-                if not self._initialized or force or new_shot_detected or not shot_stats:
-                    try:
-                        shot_stats = await self.api.async_get_shot_stats(force_refresh=force)
-                    except MaroApiAuthError as err:
-                        self._raise_cloud_auth_failed(err)
-                    except MaroApiRateLimitError as err:
-                        _LOGGER.warning("Rate limited refreshing /api/v1/shotStat: %s", err)
-                    except MaroApiError as err:
-                        _LOGGER.warning("Failed to refresh MARO /api/v1/shotStat: %s", err)
-
+                if current_shot_id != self._last_seen_shot_id or total_shots_library != prev.total_shots_library:
+                    self._shot_stats_date = None
                 self._last_medium_update = now
             elif medium_due:
                 # Unchanged shots: only refresh lightweight machine lifetime stats on medium tier (1h)
                 stats_list = await self.api.async_get_stats()
                 machine_ids, machine_stats = self._merge_machine_stats(claims, stats_list)
                 self._last_medium_update = now
+
+            # Retry failed stats even if the lightweight probe found no changes.
+            if force or self._shot_stats_date != today:
+                self._shot_stats_date = None
+                try:
+                    refreshed = await self.api.async_get_shot_stats(
+                        start_date=today - timedelta(days=29), end_date=today, force_refresh=force
+                    )
+                    if not refreshed and not total_shots_library:
+                        refreshed = {"daily": []}
+                    if not isinstance(refreshed.get("daily"), list):
+                        raise MaroApiError("Missing daily shot statistics")
+                    shot_stats = refreshed
+                    self._shot_stats_date = today
+                except MaroApiAuthError:
+                    raise
+                except MaroApiRateLimitError as err:
+                    stats_rate_limited = True
+                    _LOGGER.warning("Rate limited refreshing /api/v1/shotStat: %s", err)
+                except MaroApiError as err:
+                    _LOGGER.warning("Failed to refresh MARO /api/v1/shotStat: %s", err)
 
             self._last_poll_mono = now
         except MaroApiAuthError as err:
@@ -1536,13 +1600,38 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         latest_cl_notes = prev.latest_changelog_notes
         latest_video = prev.latest_video
 
-        if (now - self._last_slow_update) >= SLOW_TIER_INTERVAL.total_seconds() or not self._initialized:
+        if not stats_rate_limited and (
+            (now - self._last_slow_update) >= SLOW_TIER_INTERVAL.total_seconds() or not self._initialized
+        ):
             slow_results = await self._async_fetch_slow_tier()
             changelog = slow_results.get("changelog", changelog)
             latest_cl_ver, latest_cl_notes = extract_latest_changelog_version(changelog)
             latest_video = slow_results.get("latest_video", latest_video)
             self._last_slow_update = now
 
+        if need_full_shot_fetch:
+            # The newest-first list can lead /latest by one poll. Only rows
+            # *below* the old latest are known predecessors (e.g. after deletion).
+            previous_ids = [s.get("shotId") for s in prev.recent_shots]
+            predecessors = (
+                previous_ids[previous_ids.index(self._last_seen_shot_id) + 1 :]
+                if self._last_seen_shot_id and self._last_seen_shot_id in previous_ids
+                else []
+            )
+            if (
+                self._initialized
+                and current_shot_id
+                and current_shot_id != self._last_seen_shot_id
+                and current_shot_id not in predecessors
+            ):
+                self._fire_new_shot_event(latest_shot, latest_analytics)
+            self._last_seen_shot_id = current_shot_id
+            if self._selected_shot_id and not any(
+                s.get("shotId") == self._selected_shot_id for s in recent_shots
+            ):
+                self._selected_shot_id = None
+        # A request above may have refreshed the token.
+        claims = self.auth.claims
         self._initialized = True
         clear_auth_failure(self.hass, self.config_entry.entry_id, source="cloud")
 
@@ -1674,8 +1763,11 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         shots = 0
         dose = 0.0
         output = 0.0
+        today = dt_util.now().date()
+        start = (today - timedelta(days=29)).isoformat()
+        end = today.isoformat()
         for row in self.data.shot_stats.get("daily") or []:
-            if isinstance(row, dict):
+            if isinstance(row, dict) and start <= str(row.get("date", ""))[:10] <= end:
                 shots += int(row.get("recordCount") or 0)
                 dose += float(row.get("totalDose") or 0.0)
                 output += float(row.get("totalOutput") or 0.0)

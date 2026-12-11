@@ -1,16 +1,16 @@
 preheat:
   fields:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 sleep:
   fields:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 select_profile:
   fields:
@@ -20,9 +20,9 @@ select_profile:
       selector:
         text:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 get_local_profiles:
   fields:
@@ -31,9 +31,9 @@ get_local_profiles:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 share_shot:
   fields:
@@ -47,9 +47,9 @@ share_shot:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 mark_as_recipe:
   fields:
@@ -67,9 +67,9 @@ mark_as_recipe:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 create_coffee:
   fields:
@@ -101,9 +101,9 @@ create_coffee:
       selector:
         object:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 change_display_name:
   fields:
@@ -113,9 +113,9 @@ change_display_name:
       selector:
         text:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 get_shot_detail:
   fields:
@@ -133,9 +133,9 @@ get_shot_detail:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 list_shots:
   fields:
@@ -177,9 +177,9 @@ list_shots:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 get_shot_stats:
   fields:
@@ -202,9 +202,9 @@ get_shot_stats:
       selector:
         boolean:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 get_profile_template:
   fields:
@@ -214,9 +214,9 @@ get_profile_template:
       selector:
         text:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 search_profiles:
   fields:
@@ -246,9 +246,9 @@ search_profiles:
           min: 1
           max: 50
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1
 
 search_coffees:
   fields:
@@ -258,6 +258,6 @@ search_coffees:
       selector:
         text:
     entry_id:
-      advanced: true
       selector:
-        text:
+        config_entry:
+          integration: maro_model_1

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .analytics import analyze_shot
-from .api import MaroApiClient, MaroApiError
+from .api import MaroApiClient, MaroApiError, validate_stats_range
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
 from .entity import async_require_write_access
@@ -173,6 +174,20 @@ SCHEMA_SEARCH_COFFEES = vol.Schema(
 )
 
 
+def resolve_stats_range(
+    start: str | None, end: str | None, days: int = 30
+) -> tuple[str, str]:
+    """Use the same HA calendar for service and WebSocket requests."""
+    if start is None and end is None:
+        today = dt_util.now().date()
+        start = (today - timedelta(days=days - 1)).isoformat()
+        end = today.isoformat()
+    try:
+        return validate_stats_range(start, end)
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+
+
 def get_coordinator(hass: HomeAssistant, entry_id: str | None = None) -> MaroDataUpdateCoordinator:
     """Resolve the target MARO coordinator for a service or WebSocket call."""
     coordinators: dict[str, MaroDataUpdateCoordinator] = hass.data.get(DOMAIN, {}).get(
@@ -191,6 +206,12 @@ def get_coordinator(hass: HomeAssistant, entry_id: str | None = None) -> MaroDat
                 translation_placeholders={"entry_id": entry_id},
             )
         return coordinators[entry_id]
+    # A reload temporarily removes the coordinator, not the configured entry.
+    if len(coordinators) > 1 or len(hass.config_entries.async_entries(DOMAIN, include_ignore=False)) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="ambiguous_entry_id",
+        )
     return next(iter(coordinators.values()))
 
 
@@ -353,7 +374,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             res = await api.async_set_shot_shared(shot_id, shared)
         except MaroApiError as err:
             raise HomeAssistantError(f"Failed to share/unshare shot {shot_id}: {err}") from err
-        coord.invalidate_shot_cache(shot_id)
+        coord.apply_shot_flags(shot_id, shared=bool(res.get("shared", shared)))
         await coord.async_force_refresh(include_medium=False, include_slow=False, bypass_cooldown=True)
         return {
             "shot_id": shot_id,
@@ -368,14 +389,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         shot_id = call.data["shot_id"].strip()
         mark = bool(call.data["mark_as_recipe"])
         auto_share = bool(call.data["auto_share"])
-        try:
-            await api.async_set_shot_recipe(shot_id, mark)
-            if mark and auto_share:
-                await api.async_set_shot_shared(shot_id, True)
-        except MaroApiError as err:
-            raise HomeAssistantError(f"Failed to update recipe flag for {shot_id}: {err}") from err
-        coord.invalidate_shot_cache(shot_id)
-        await coord.async_force_refresh(include_medium=False, include_slow=False, bypass_cooldown=True)
+        await coord.async_set_recipe(shot_id, mark, auto_share=auto_share)
         return {
             "shot_id": shot_id,
             "marked_as_recipe": mark,
@@ -460,23 +474,9 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def handle_get_shot_stats(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
         api = _require_cloud(coord)
-        start_d = call.data.get("start_date")
-        end_d = call.data.get("end_date")
-        days = call.data.get("days")
-        if days and not (start_d and end_d):
-            today = date.today()
-            end_d = today.isoformat()
-            start_d = (today - timedelta(days=int(days) - 1)).isoformat()
-        if start_d and end_d:
-            try:
-                d1 = date.fromisoformat(start_d)
-                d2 = date.fromisoformat(end_d)
-            except ValueError as err:
-                raise ServiceValidationError("start_date and end_date must be YYYY-MM-DD") from err
-            if (d2 - d1).days + 1 > MAX_DATE_RANGE_DAYS:
-                raise ServiceValidationError(
-                    f"Date range exceeds MARO limit of {MAX_DATE_RANGE_DAYS} days"
-                )
+        start_d, end_d = resolve_stats_range(
+            call.data.get("start_date"), call.data.get("end_date"), call.data.get("days", 30)
+        )
         try:
             data = await api.async_get_shot_stats(
                 start_date=start_d,

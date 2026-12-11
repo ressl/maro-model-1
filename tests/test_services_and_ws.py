@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maro_model_1.api import MaroApiError
 from custom_components.maro_model_1.const import (
     CONF_ENABLE_WRITE_ACTIONS,
     CONF_LOCAL_CERTIFICATE,
@@ -61,6 +64,77 @@ async def _setup_entry(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
+
+
+async def test_multiple_entries_require_an_explicit_target_during_reload(
+    hass: HomeAssistant, mock_maro_local_api: MagicMock, hass_ws_client: MagicMock
+) -> None:
+    """Even a temporarily unloaded second entry makes the default ambiguous."""
+    entry = await _setup_entry(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    other = MockConfigEntry(domain=DOMAIN, unique_id="other", data=make_config_entry_data())
+    other.add_to_hass(hass)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "sleep", {}, blocking=True, return_response=True)
+    mock_maro_local_api.async_send_action.assert_not_awaited()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/get_state"})
+    assert not (await client.receive_json())["success"]
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/get_state", "entry_id": entry.entry_id})
+    assert (await client.receive_json())["result"]["entry_id"] == entry.entry_id
+    await hass.services.async_call(
+        DOMAIN, "sleep", {"entry_id": entry.entry_id}, blocking=True, return_response=True
+    )
+    mock_maro_local_api.async_send_action.assert_awaited_once()
+
+
+async def test_stats_calendar_and_range_validation(
+    hass: HomeAssistant, mock_maro_api: MagicMock, hass_ws_client: MagicMock
+) -> None:
+    """Services and WS use HA dates and reject the same incomplete or invalid ranges."""
+    await _setup_entry(hass, mock_maro_api)
+    client = await hass_ws_client(hass)
+    mock_maro_api.async_get_shot_stats.reset_mock()
+    for i, payload in enumerate((
+        {"start_date": "2026-01-01"},
+        {"end_date": "2026-01-01", "days": 7},
+        {"start_date": "2026-02-30", "end_date": "2026-03-02"},
+        {"start_date": "2026-02-02", "end_date": "2026-02-01"},
+        {"start_date": "2026-01-01", "end_date": "2026-04-11"},
+    ), 1):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN, "get_shot_stats", payload, blocking=True, return_response=True
+            )
+        await client.send_json({"id": i, "type": f"{DOMAIN}/shot_stats", **payload})
+        assert not (await client.receive_json())["success"]
+    mock_maro_api.async_get_shot_stats.assert_not_awaited()
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/shot_stats", "days": 100})
+    result = (await client.receive_json())["result"]
+    today = dt_util.now().date()
+    assert date.fromisoformat(result["end_date"]) == today
+    assert date.fromisoformat(result["start_date"]) == today - timedelta(days=99)
+
+
+async def test_recipe_partial_success_refreshes_and_invalidates(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """The recipe PATCH persists even if the following share PATCH fails."""
+    entry = await _setup_entry(hass, mock_maro_api, options={CONF_ENABLE_WRITE_ACTIONS: True})
+    admin = await hass.auth.async_create_user("Barista", group_ids=[GROUP_ID_ADMIN])
+    coord = entry.runtime_data
+    await coord.async_get_shot_detail_cached("abcdefg")
+    assert "abcdefg" in coord._shot_detail_cache
+    mock_maro_api.async_set_shot_shared.side_effect = MaroApiError("sharing rejected")
+    mock_maro_api.async_get_latest_shot.reset_mock()
+    with pytest.raises(HomeAssistantError, match="marked as a recipe, but sharing failed"):
+        await hass.services.async_call(
+            DOMAIN, "mark_as_recipe",
+            {"shot_id": "abcdefg", "mark_as_recipe": True, "auto_share": True},
+            blocking=True, return_response=True, context=Context(user_id=admin.id),
+        )
+    mock_maro_api.async_set_shot_recipe.assert_awaited_once_with("abcdefg", True)
+    mock_maro_api.async_get_latest_shot.assert_awaited_once()
+    assert "abcdefg" not in coord._shot_detail_cache
 
 
 async def test_local_services_and_cloud_guard(

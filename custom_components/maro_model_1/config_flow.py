@@ -14,6 +14,8 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
@@ -240,7 +242,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(mac)
-        self._abort_if_unique_id_configured(updates={CONF_LOCAL_HOST: ip})
+        # A legacy unique_id alone is not proof of a current MAC binding.
+        self._abort_if_unique_id_configured()
 
         self._discovered_host = ip
         self._discovered_hostname = hostname or None
@@ -506,33 +509,21 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_LOCAL_VERIFY_SSL: True,
             CONF_LOCAL_CERTIFICATE: cert_pem,
         }
-        if self._discovered_mac:
+        if self._discovered_mac and _host_without_port(host) == self._discovered_host:
             local_data[CONF_LOCAL_MAC] = self._discovered_mac
 
-        if self._reauth_entry is not None:
-            clear_auth_failure(self.hass, self._reauth_entry.entry_id)
-            merged = {**self._reauth_entry.data, **local_data}
-            return (
-                self.async_update_reload_and_abort(
-                    self._reauth_entry,
-                    data=merged,
-                    reason="reauth_successful",
-                ),
-                None,
-                "",
-            )
+        target = self._reauth_entry or self._reconfigure_entry
+        if target is not None:
+            if any(
+                other.entry_id != target.entry_id and other.data.get(CONF_LOCAL_HOST) == host
+                for other in self._async_current_entries()
+            ):
+                return self.async_abort(reason="already_configured"), None, ""
+            return self._update_local_settings(target, local_data), None, ""
 
-        if self._reconfigure_entry is not None:
-            merged = {**self._reconfigure_entry.data, **local_data}
-            return (
-                self.async_update_reload_and_abort(
-                    self._reconfigure_entry,
-                    data=merged,
-                    reason="reconfigure_successful",
-                ),
-                None,
-                "",
-            )
+        # A user can edit the address prefilled by the DHCP discovery step.
+        if self._discovered_mac and CONF_LOCAL_MAC not in local_data:
+            await self.async_set_unique_id(None)
 
         # Prevent duplicate entries for the same host before branching to Cloud or creating
         self._async_abort_entries_match({CONF_LOCAL_HOST: host})
@@ -553,6 +544,47 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             None,
             "",
+        )
+
+    @callback
+    def _update_local_settings(
+        self, entry: ConfigEntry, local_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Drop the old DHCP binding when switching hosts or disconnecting local control."""
+        previous = entry.data
+        old_host = str(previous.get(CONF_LOCAL_HOST) or "")
+        host = str(local_data.get(CONF_LOCAL_HOST) or "")
+        changed = _host_without_port(host) != _host_without_port(old_host)
+        merged = {k: v for k, v in previous.items() if k not in _LOCAL_DATA_KEYS}
+        merged.update(local_data)
+        old_mac = previous.get(CONF_LOCAL_MAC)
+        unique_id = entry.unique_id
+        if changed:
+            # Preserve account IDs and stable entity IDs (based on entry_id).
+            if unique_id and (unique_id == old_mac or unique_id == f"local_{old_host.lower()}"):
+                unique_id = f"local_{host.lower()}" if host else f"entry_{entry.entry_id}"
+                if any(
+                    other.entry_id != entry.entry_id and other.unique_id == unique_id
+                    for other in self._async_current_entries()
+                ):
+                    return self.async_abort(reason="already_configured")
+            if old_mac:
+                registry = dr.async_get(self.hass)
+                connection = (dr.CONNECTION_NETWORK_MAC, format_mac(old_mac))
+                for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+                    if device.config_entries == {entry.entry_id} and connection in device.connections:
+                        registry.async_update_device(
+                            device.id, new_connections=set(device.connections) - {connection}
+                        )
+        elif old_mac:
+            merged.setdefault(CONF_LOCAL_MAC, old_mac)
+
+        clear_auth_failure(self.hass, entry.entry_id, source="local")
+        return self.async_update_reload_and_abort(
+            entry,
+            unique_id=unique_id,
+            data=merged,
+            reason="reauth_successful" if self._reauth_entry else "reconfigure_successful",
         )
 
     async def async_step_reconfigure(
@@ -602,14 +634,7 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._reconfigure_entry is None:
             return self.async_abort(reason="unknown")
         if user_input is not None:
-            updated = {
-                k: v for k, v in self._reconfigure_entry.data.items() if k not in _LOCAL_DATA_KEYS
-            }
-            return self.async_update_reload_and_abort(
-                self._reconfigure_entry,
-                data=updated,
-                reason="reconfigure_successful",
-            )
+            return self._update_local_settings(self._reconfigure_entry, {})
 
         return self.async_show_form(step_id="disconnect_local", data_schema=vol.Schema({}))
 
@@ -758,6 +783,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.warning("MARO credential login error: %s", err)
                 errors["base"] = "invalid_auth"
                 error_detail = str(err)[:220]
+            except AbortFlow:
+                raise
             except Exception as err:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error during MARO credential login")
                 errors["base"] = "unknown"
@@ -817,6 +844,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.warning("MARO email verification failed: %s", err)
                 errors["base"] = "otp_expired" if "expired" in str(err).lower() else "invalid_auth"
                 error_detail = str(err)[:220]
+            except AbortFlow:
+                raise
             except Exception as err:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error submitting MARO email verification code")
                 errors["base"] = "unknown"
@@ -874,6 +903,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.warning("MARO OAuth token exchange error: %s", err)
                 errors["base"] = "invalid_auth"
                 self._pkce = create_pkce_auth_request()
+            except AbortFlow:
+                raise
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error during MARO PKCE config flow")
                 errors["base"] = "unknown"
@@ -930,29 +961,18 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._pending_local_data:
             entry_data.update(self._pending_local_data)
 
-        if self._reauth_entry is not None:
-            clear_auth_failure(self.hass, self._reauth_entry.entry_id)
-            merged = {**self._reauth_entry.data, **entry_data}
+        target = self._reauth_entry or self._reconfigure_entry
+        if target is not None:
+            merged = {**target.data, **entry_data}
             if clear_password:
                 merged.pop(CONF_PASSWORD, None)
-                if not token_data.session_cookies:
-                    merged.pop(CONF_SESSION_COOKIES, None)
+            if not token_data.session_cookies:
+                merged.pop(CONF_SESSION_COOKIES, None)
+            clear_auth_failure(self.hass, target.entry_id, source="cloud")
             return self.async_update_reload_and_abort(
-                self._reauth_entry,
+                target,
                 data=merged,
-                reason="reauth_successful",
-            )
-
-        if self._reconfigure_entry is not None:
-            merged = {**self._reconfigure_entry.data, **entry_data}
-            if clear_password:
-                merged.pop(CONF_PASSWORD, None)
-                if not token_data.session_cookies:
-                    merged.pop(CONF_SESSION_COOKIES, None)
-            return self.async_update_reload_and_abort(
-                self._reconfigure_entry,
-                data=merged,
-                reason="reconfigure_successful",
+                reason="reauth_successful" if self._reauth_entry else "reconfigure_successful",
             )
 
         await self.async_set_unique_id(unique_id)

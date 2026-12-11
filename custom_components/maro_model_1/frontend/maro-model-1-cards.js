@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.5.2";
+  const VERSION = "2.6.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -695,10 +695,35 @@
       this._state = null;
       this._lastEntityStamp = null;
       this._loading = false;
+      this._requests = new Map();
+    }
+
+    // Only the most recent request for a given view can publish a result.
+    _beginRequest(view) {
+      const token = Symbol(view);
+      this._requests.set(view, token);
+      return () => this._requests.get(view) === token;
+    }
+
+    _onEntryChanged() {}
+
+    _setConfig(config) {
+      const previous = this._config.entry_id;
+      this._config = { ...(config || {}) };
+      if (this._config.entry_id !== previous) {
+        this._requests.clear();
+        this._state = null;
+        this._loading = false;
+        this._onEntryChanged();
+        if (this._hass) {
+          this._render();
+          this._fetchBootstrap();
+        }
+      }
     }
 
     setConfig(config) {
-      this._config = { ...(config || {}) };
+      this._setConfig(config);
       if (this._hass && this._state) {
         this._render();
       }
@@ -722,6 +747,9 @@
       const trackedTranslationKeys = new Set([
         "last_shot",
         "shots_total",
+        "shots_today",
+        "shots_30d",
+        "shots_library_total",
         "share_latest_shot",
         "mark_latest_shot_recipe",
         "inspected_shot",
@@ -744,7 +772,7 @@
         });
       } else {
         const trackedRe =
-          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|total_shots|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
+          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|total_shots|shots_today|shots_30_days|shots_library_total|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
         keys = Object.keys(hass.states).filter((id) => trackedRe.test(id));
       }
       return keys.map((k) => `${k}:${hass.states[k]?.state}:${hass.states[k]?.last_updated}`).join("|");
@@ -757,7 +785,8 @@
     async _ws(type, payload = {}) {
       if (!this._hass) return null;
       const msg = { type: `${DOMAIN}/${type}`, ...payload };
-      if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+      const entryId = this._config.entry_id || this._state?.entry_id;
+      if (entryId) msg.entry_id = entryId;
       return this._hass.callWS(msg);
     }
 
@@ -766,26 +795,34 @@
     }
 
     async _callService(service, data = {}) {
-      if (!this._hass) return;
-      const payload = { ...data };
-      if (this._config.entry_id) payload.entry_id = this._config.entry_id;
-      await this._hass.callService(DOMAIN, service, payload);
+      const entryId = this._state?.entry_id || this._config.entry_id;
+      if (!this._hass || !entryId) throw new Error("No MARO entry selected");
+      await this._hass.callService(DOMAIN, service, { ...data, entry_id: entryId });
     }
 
     async _fetchBootstrap() {
-      if (this._loading || !this._hass) return;
+      if (!this._hass) return;
+      const current = this._beginRequest("bootstrap");
+      let error;
       this._loading = true;
       try {
         const res = await this._ws("get_state");
-        if (res && res.ready) {
+        if (current() && res?.ready) {
           this._state = res;
           await this._onStateLoaded();
         }
       } catch (err) {
+        error = err?.message || String(err);
         console.warn("[MARO Card] WS bootstrap error:", err);
       } finally {
-        this._loading = false;
-        this._render();
+        if (current()) {
+          this._loading = false;
+          if (error && !this._state && !(this instanceof MaroProfileGeneratorCard)) {
+            this.shadowRoot.innerHTML = `<ha-card><div role="alert">${esc(error)}</div></ha-card>`;
+          } else {
+            this._render();
+          }
+        }
       }
     }
 
@@ -830,7 +867,7 @@
       this._rafId = null;
       this._boundSelectListener = (ev) => {
         const sid = ev?.detail?.shotId;
-        if (sid) this._loadShotById(sid);
+        if (sid && ev.detail.entryId === this._state?.entry_id) this._loadShotById(sid);
       };
     }
 
@@ -851,6 +888,14 @@
       return { columns: "full", min_columns: 6 };
     }
 
+    _onEntryChanged() {
+      this._stopPlayback();
+      this._shot = this._analytics = this._compareShot = this._profileTemplate = null;
+      this._compareId = this._writeError = "";
+      this._showShare = this._showStages = false;
+      this._hoverIdx = null;
+    }
+
     async _onStateLoaded() {
       if (!this._shot && this._state?.latest_shot) {
         this._shot = this._state.latest_shot;
@@ -867,10 +912,14 @@
     async _loadShotById(shotId, shared = false) {
       if (!shotId) return;
       this._stopPlayback();
-      this._profileTemplate = null;
+      const current = this._beginRequest("shot");
       try {
         const res = await this._ws("shot_detail", { shot_id: shotId, shared });
-        if (res?.shot) {
+        if (current() && res?.shot) {
+          this._requests.delete("template");
+          this._writeError = "";
+          this._profileTemplate = this._hoverIdx = null;
+          this._showStages = this._showShare = false;
           this._shot = res.shot;
           this._analytics = res.analytics;
           this._render();
@@ -881,6 +930,7 @@
     }
 
     async _loadCompareShot(shotId) {
+      const current = this._beginRequest("compare");
       this._compareId = shotId || "";
       if (!shotId) {
         this._compareShot = null;
@@ -889,41 +939,58 @@
       }
       try {
         const res = await this._ws("shot_detail", { shot_id: shotId });
+        if (!current()) return;
         this._compareShot = res?.shot || null;
       } catch {
+        if (!current()) return;
         this._compareShot = null;
       }
       this._render();
     }
 
-    async _toggleShare() {
-      if (!this._shot?.shotId) return;
-      const next = !this._shot.shared;
-      await this._callService("share_shot", { shot_id: this._shot.shotId, shared: next });
-      this._shot = { ...this._shot, shared: next };
-      this._showShare = next;
+    async _writeShot(service, params, flags) {
+      const shotId = this._shot?.shotId;
+      if (!shotId) return;
+      const current = this._beginRequest("shotWrite");
+      this._writeError = "";
+      try {
+        await this._callService(service, { shot_id: shotId, ...params });
+        if (!current() || this._shot?.shotId !== shotId) return;
+        this._shot = { ...this._shot, ...flags };
+        if (service === "share_shot") this._showShare = flags.shared;
+      } catch (err) {
+        if (!current() || this._shot?.shotId !== shotId) return;
+        this._writeError = err?.message || String(err);
+        // The recipe PATCH may have succeeded before auto-sharing failed.
+        await this._fetchBootstrap();
+      }
       this._render();
     }
 
-    async _toggleRecipe() {
-      if (!this._shot?.shotId) return;
-      const next = !this._shot.markedAsRecipe;
-      await this._callService("mark_as_recipe", {
-        shot_id: this._shot.shotId,
-        mark_as_recipe: next,
-        auto_share: true,
-      });
-      this._shot = { ...this._shot, markedAsRecipe: next, shared: next ? true : this._shot.shared };
-      this._render();
+    _toggleShare() {
+      const shared = !this._shot?.shared;
+      return this._writeShot("share_shot", { shared }, { shared });
+    }
+
+    _toggleRecipe() {
+      const mark = !this._shot?.markedAsRecipe;
+      return this._writeShot(
+        "mark_as_recipe",
+        { mark_as_recipe: mark, auto_share: true },
+        mark ? { markedAsRecipe: true, shared: true } : { markedAsRecipe: false }
+      );
     }
 
     async _toggleStages() {
+      const current = this._beginRequest("template");
       this._showStages = !this._showStages;
       if (this._showStages && !this._profileTemplate && this._shot?.shotId) {
         try {
           const res = await this._ws("profile_template", { shot_id: this._shot.shotId });
+          if (!current()) return;
           this._profileTemplate = res?.profile || null;
         } catch {
+          if (!current()) return;
           this._profileTemplate = null;
         }
       }
@@ -1209,6 +1276,7 @@
           ${shareHtml}
           ${stagesHtml}
 
+          ${this._writeError ? `<div role="alert">${esc(this._writeError)}</div>` : ""}
           <div class="actions-bar">
             <div class="controls">
               ${
@@ -1266,11 +1334,7 @@
       if (canvas) {
         const handlePointer = (clientX) => {
           const rect = canvas.getBoundingClientRect();
-          const padL = 38, padR = 38;
-          const rel = Math.max(0, Math.min(1, (clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
-          const times = this._shot?.time || [];
-          if (!times.length) return;
-          this._hoverIdx = Math.min(times.length - 1, Math.round(rel * (times.length - 1)));
+          this._hoverIdx = this._sampleAtX(clientX - rect.left, rect.width);
           this._drawChart();
         };
         canvas.addEventListener("mousemove", (e) => handlePointer(e.clientX));
@@ -1284,6 +1348,19 @@
       }
 
       requestAnimationFrame(() => this._drawChart());
+    }
+
+    _chartDuration() {
+      return Math.max(1, this._shot?.time?.at(-1) || 30, this._compareShot?.time?.at(-1) || 0);
+    }
+
+    _sampleAtX(x, width) {
+      const times = this._shot?.time || [];
+      const rel = Math.max(0, Math.min(1, (x - 38) / Math.max(1, width - 38 - 40)));
+      const target = rel * this._chartDuration();
+      if (!times.length || target > times.at(-1)) return null;
+      return times.reduce((best, time, i) =>
+        Math.abs(time - target) < Math.abs(times[best] - target) ? i : best, 0);
     }
 
     _drawChart() {
@@ -1310,10 +1387,7 @@
       const plotH = H - padT - padB;
 
       const cmp = this._compareShot;
-      const maxT = Math.max(
-        times[times.length - 1] || 30,
-        cmp?.time?.length ? cmp.time[cmp.time.length - 1] : 0
-      );
+      const maxT = this._chartDuration();
       const hasScale = (shot.weight || []).some((w) => w > 0.3);
       const cup = hasScale ? shot.weight : shot.volume || [];
       const cmpCup = cmp ? ((cmp.weight || []).some((w) => w > 0.3) ? cmp.weight : cmp.volume || []) : [];
@@ -1517,7 +1591,7 @@
 
     setConfig(config) {
       const prevDays = this._days;
-      this._config = { ...(config || {}) };
+      this._setConfig(config);
       const d = Number(this._config.default_days);
       if (d === 7 || d === 30 || d === 90) {
         this._days = d;
@@ -1539,24 +1613,39 @@
       return { columns: "full", min_columns: 6 };
     }
 
+    _onEntryChanged() {
+      this._stats = this._endDate = null;
+      this._statsDays = null;
+    }
+
     async _onStateLoaded() {
+      this._requests.delete("range");
       if (this._state?.cloud_enabled === false) {
         this._stats = null;
         return;
       }
       if (this._days === 30 && this._state?.shot_stats) {
         this._stats = this._state.shot_stats;
+        this._endDate = this._state.today_date;
+        this._statsDays = 30;
       } else {
         await this._loadRange(this._days);
       }
     }
 
     async _loadRange(days) {
+      const current = this._beginRequest("range");
       this._days = days;
       try {
         const res = await this._ws("shot_stats", { days });
-        if (res?.stats) this._stats = res.stats;
+        if (!current()) return;
+        if (!res?.stats) throw new Error("Missing shot statistics");
+        this._stats = res.stats;
+        this._statsDays = days;
+        this._endDate = res.end_date;
       } catch (err) {
+        if (!current()) return;
+        this._days = this._statsDays || 30;
         console.warn("[MARO StatsCard] Failed loading range:", err);
       }
       this._render();
@@ -1565,13 +1654,10 @@
     _fillDaily(daily) {
       const byDate = new Map((daily || []).map((d) => [String(d.date).slice(0, 10), d]));
       const out = [];
-      const today = new Date();
+      const end = this._endDate || this._state?.today_date;
+      const today = end ? Date.parse(end + "T00:00:00Z") : Date.now();
       for (let i = this._days - 1; i >= 0; i--) {
-        const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
-        const yyyy = d.getFullYear();
-        const mm = String(d.getMonth() + 1).padStart(2, "0");
-        const dd = String(d.getDate()).padStart(2, "0");
-        const iso = `${yyyy}-${mm}-${dd}`;
+        const iso = new Date(today - i * 86400000).toISOString().slice(0, 10);
         const row = byDate.get(iso);
         out.push({
           date: iso,
@@ -1618,7 +1704,7 @@
 
     _render() {
       const h = this._hass;
-      const stats = this._stats || this._state?.shot_stats;
+      const stats = this._stats || (this._days === 30 ? this._state?.shot_stats : null);
       if (this._state && this._state.cloud_enabled === false) {
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
         return;
@@ -2057,7 +2143,7 @@
 
     setConfig(config) {
       const prevTab = this._tab;
-      this._config = { ...(config || {}) };
+      this._setConfig(config);
       const tab = this._config.default_tab;
       if (tab === "library" || tab === "profiles" || tab === "roasters") {
         this._tab = tab;
@@ -2085,8 +2171,16 @@
       return { columns: "full", min_columns: 6 };
     }
 
+    _onEntryChanged() {
+      this._shotsData = this._profResults = this._qrCodeFor = null;
+      this._coffees = [];
+      this._shotPage = 1;
+      this._shotSearch = "";
+    }
+
     async _onStateLoaded() {
-      if (!this._shotsData && this._state?.recent_shots) {
+      if (this._shotPage === 1 && !this._shotSearch && this._state?.recent_shots) {
+        this._requests.delete("library");
         const total = this._state.total_shots_library || this._state.recent_shots.length;
         this._shotsData = {
           shots: this._state.recent_shots.slice(0, 10),
@@ -2105,34 +2199,52 @@
     }
 
     async _loadShots(page = 1) {
+      const current = this._beginRequest("library");
       this._shotPage = page;
       try {
-        this._shotsData = await this._ws("shots_list", {
+        const result = await this._ws("shots_list", {
           page,
           page_size: 10,
           search: this._shotSearch,
         });
-      } catch {}
+        if (!current()) return;
+        this._shotsData = result;
+      } catch {
+        if (!current()) return;
+        this._shotsData = null;
+      }
       this._render();
     }
 
     async _searchProfiles() {
-      if (!this._profQuery.trim()) return;
+      const current = this._beginRequest("profiles");
+      if (!this._profQuery.trim()) {
+        this._profResults = { shots: [] };
+        this._render();
+        return;
+      }
       try {
-        this._profResults = await this._ws("search_profiles", {
+        const result = await this._ws("search_profiles", {
           query: this._profQuery.trim(),
           recipes_only: this._profRecipesOnly,
           curated: this._profCurated,
           page: 1,
           page_size: 10,
         });
-      } catch {}
+        if (!current()) return;
+        this._profResults = result;
+      } catch {
+        if (!current()) return;
+        this._profResults = null;
+      }
       this._render();
     }
 
     async _loadCoffees() {
+      const current = this._beginRequest("coffees");
       try {
         const res = await this._ws("coffees");
+        if (!current()) return;
         this._coffees = res?.coffees || [];
       } catch {}
       this._render();
@@ -2149,7 +2261,9 @@
         const v = String(fd.get(f) || "").trim();
         if (v) payload[f] = v;
       }
+      const current = this._beginRequest("createCoffee");
       await this._callService("create_coffee", payload);
+      if (!current()) return;
       this._coffeeSavedMsg = true;
       this._showAddCoffee = false;
       await this._loadCoffees();
@@ -2169,7 +2283,7 @@
 
       let body = "";
       if (this._tab === "library") {
-        const shots = this._shotsData?.shots || this._state?.recent_shots || [];
+        const shots = this._shotsData?.shots || [];
         const totalPages = this._shotsData?.totalPages || 1;
         body = `
           <div class="controls" style="margin-bottom:10px;">
@@ -2338,7 +2452,8 @@
       this.shadowRoot.querySelectorAll("[data-open-shot]").forEach((el) => {
         el.addEventListener("click", () => {
           const shotId = el.getAttribute("data-open-shot");
-          window.dispatchEvent(new CustomEvent("maro-select-shot", { detail: { shotId } }));
+          const entryId = this._state?.entry_id;
+          window.dispatchEvent(new CustomEvent("maro-select-shot", { detail: { shotId, entryId } }));
         });
       });
 
@@ -2390,6 +2505,37 @@
   const PG_STORAGE_KEY_V1 = "maro_model_1_profile_generator_v1";
   const PG_STORAGE_KEY = "maro_model_1_profile_generator_v2";
   const PG_PRESETS_KEY = "maro_model_1_profile_presets_v1";
+
+  // Keep the existing localStorage format. The entire read/modify/write must
+  // run exclusively, including on plain HTTP dashboards without Web Locks.
+  function withPresetLock(update) {
+    if (navigator.locks?.request) return navigator.locks.request(PG_PRESETS_KEY, update);
+    return new Promise((resolve, reject) => {
+      const open = window.indexedDB.open(PG_PRESETS_KEY, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("lock");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        try {
+          const tx = db.transaction("lock", "readwrite");
+          tx.onabort = () => reject(tx.error);
+          // A request only runs after earlier writers release this store.
+          tx.objectStore("lock").get(0).onsuccess = () => {
+            try {
+              resolve(update());
+            } catch (err) {
+              reject(err);
+            }
+          };
+        } catch (err) {
+          reject(err);
+        } finally {
+          db.close();
+        }
+      };
+    });
+  }
+
   const PG_DEFAULTS = {
     archetype: "rules",
     roast: "city",
@@ -2553,6 +2699,9 @@
       save_confirm: "Sichern",
       save_cancel: "Abbrechen",
       delete_preset: "Löschen",
+      preset_error: "Favoriten konnten nicht gespeichert werden. Bitte prüfe den Browserspeicher.",
+      preset_conflict: "Dieses Rezept wurde in einem anderen Tab geändert. Bitte prüfe die aktualisierte Liste.",
+      preset_full: "Alle 12 Favoriten sind belegt. Lösche zuerst ein Rezept.",
       default_preset_prefix: "Profil",
       favs_label: "Gespeicherte Rezepte",
       reset: "Reset",
@@ -2775,6 +2924,9 @@
       save_confirm: "Save",
       save_cancel: "Cancel",
       delete_preset: "Delete",
+      preset_error: "Could not save favorites. Please check browser storage.",
+      preset_conflict: "This recipe changed in another tab. Please check the updated list.",
+      preset_full: "All 12 favorites are in use. Delete a recipe first.",
       default_preset_prefix: "Profile",
       favs_label: "Saved Recipes",
       reset: "Reset",
@@ -3412,7 +3564,10 @@
       const targetVal = stage.target.value;
       const trans = Math.max(0.2, stage.transitionTime || 1);
 
-      while (stageT < 120 && t < 180) {
+      const st = stage.stop;
+      const stageLimit = st.type === "time" ? Math.min(120, pgRound1(st.value)) : 120;
+      while (stageT < stageLimit && t < 180) {
+        const step = Math.min(dt, stageLimit - stageT, 180 - t);
         const ramp = Math.min(stageT / trans, 1);
         const headspaceFilled = Math.min(1.0, totalVolume / headspaceVol);
         const wetFrac = Math.min(1.0, Math.max(0, (totalVolume - headspaceVol) / puckAbsorbVol));
@@ -3471,23 +3626,23 @@
         lastPressure = p;
         lastFlow = f;
 
-        totalVolume += f * dt;
+        totalVolume += f * step;
+        t = pgRound1(t + step);
+        stageT = pgRound1(stageT + step);
         weight = Math.max(0, totalVolume - (headspaceVol + puckAbsorbVol));
         if (firstDrip === null && weight >= 0.3) {
           firstDrip = pgRound1(t);
         }
 
-        const st = stage.stop;
-        if (st.type === "time" && stageT >= st.value) break;
         if (st.type === "pressure" && p >= st.value) break;
         if (st.type === "flow" && f >= st.value) break;
         if (st.type === "weight" && weight >= st.value) break;
-
-        t += dt;
-        stageT += dt;
       }
     }
 
+    if (points.length) {
+      points.push({ ...points[points.length - 1], t, w: pgRound1(weight) });
+    }
     return {
       points,
       totalTime: pgRound1(t),
@@ -3511,6 +3666,13 @@
       this._pg = saved.pg;
       this._tweaks = saved.tweaks;
       this._presets = this._loadPresets();
+      this._presetError = "";
+      this._onPresetStorage = (event) => {
+        if (event.key === PG_PRESETS_KEY || event.key === null) {
+          this._presets = this._loadPresets();
+          this._render();
+        }
+      };
       this._viewMode = "extreme"; // 'extreme' | 'expert'
       this._showFineTune = false;
       this._showOverlay = false;
@@ -3530,12 +3692,14 @@
     }
 
     connectedCallback() {
+      window.addEventListener("storage", this._onPresetStorage);
       if (this.shadowRoot && !this.shadowRoot.innerHTML) {
         this._render();
       }
     }
 
     disconnectedCallback() {
+      window.removeEventListener("storage", this._onPresetStorage);
       this._draggingDose = false;
       this._copiedMode = null;
       this._copyFailed = false;
@@ -3554,7 +3718,7 @@
     }
 
     setConfig(config) {
-      this._config = { ...(config || {}) };
+      this._setConfig(config);
       if (this._config.default_dose !== undefined && !this._hasSavedState()) {
         const d = Number(this._config.default_dose);
         if (Number.isFinite(d) && d >= 7 && d <= 28) {
@@ -3657,11 +3821,13 @@
       }
     }
 
-    _loadPresets() {
+    _loadPresets(strict = false) {
       try {
         const raw = window.localStorage.getItem(PG_PRESETS_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        if (!Array.isArray(parsed)) return [];
+        if (!Array.isArray(parsed) || (strict && parsed.length > 12)) {
+          throw new Error("Invalid preset list");
+        }
         return parsed
           .filter((pr) => pr && typeof pr === "object" && typeof pr.name === "string" && pr.name.trim())
           .map((pr) => ({
@@ -3670,17 +3836,34 @@
             tweaks: pr.tweaks && typeof pr.tweaks === "object" ? pr.tweaks : {},
           }))
           .slice(0, 12);
-      } catch {
+      } catch (err) {
+        if (strict) throw err;
         return [];
       }
     }
 
-    _savePresets() {
+    async _updatePreset(name, next, expected) {
       try {
-        window.localStorage.setItem(PG_PRESETS_KEY, JSON.stringify(this._presets.slice(0, 12)));
+        this._presetError = await withPresetLock(() => {
+          const latest = this._loadPresets(true);
+          this._presets = latest;
+          const existing = latest.find((p) => p.name === name);
+          if (JSON.stringify(existing) !== JSON.stringify(expected)) return "preset_conflict";
+          if (next && !existing && latest.length >= 12) return "preset_full";
+          const updated = latest.filter((p) => p.name !== name);
+          if (next) updated.unshift(next);
+          window.localStorage.setItem(PG_PRESETS_KEY, JSON.stringify(updated));
+          this._presets = updated;
+          return "";
+        });
       } catch {
-        // Ignore
+        this._presetError = "preset_error";
       }
+      if (next && !this._presetError) {
+        this._showSaveBar = false;
+        this._presetDraftName = "";
+      }
+      this._render();
     }
 
     _hasTweaks(profile) {
@@ -4392,11 +4575,13 @@
         </div>
       `;
 
+      // Event handlers must use the exact version the user saw.
+      const renderedPresets = this._presets;
       const presetsHtml =
-        this._presets.length > 0
+        renderedPresets.length > 0
           ? `<div class="pg-favs-bar">
                <span class="pg-favs-lbl">★ ${esc(L.favs_label)}:</span>
-               ${this._presets
+              ${renderedPresets
                  .map(
                    (pr, idx) => `
                      <span class="pg-fav-chip">
@@ -4820,6 +5005,7 @@
           </div>
 
           ${saveBarHtml}
+          ${this._presetError ? `<div role="alert">${esc(L[this._presetError])}</div>` : ""}
           ${presetsHtml}
 
           <div class="pg-layout">
@@ -5140,17 +5326,13 @@
           pg: { ...this._pg },
           tweaks: JSON.parse(JSON.stringify(this._tweaks || {})),
         };
-        this._presets = [next, ...this._presets.filter((p) => p.name !== name)].slice(0, 12);
-        this._savePresets();
-        this._showSaveBar = false;
-        this._presetDraftName = "";
-        this._render();
+        this._updatePreset(name, next, renderedPresets.find((pr) => pr.name === name));
       });
 
       this.shadowRoot.querySelectorAll("[data-load-preset]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const idx = Number(btn.getAttribute("data-load-preset"));
-          const pr = this._presets[idx];
+          const pr = renderedPresets[idx];
           if (pr && pr.pg) {
             this._pg = pgSanitizeState(pr.pg);
             this._tweaks = pr.tweaks && typeof pr.tweaks === "object" ? JSON.parse(JSON.stringify(pr.tweaks)) : {};
@@ -5164,9 +5346,8 @@
       this.shadowRoot.querySelectorAll("[data-del-preset]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const idx = Number(btn.getAttribute("data-del-preset"));
-          this._presets.splice(idx, 1);
-          this._savePresets();
-          this._render();
+          const pr = renderedPresets[idx];
+          if (pr) this._updatePreset(pr.name, null, pr);
         });
       });
 
@@ -5225,7 +5406,7 @@
   const EDITOR_LABELS = {
     de: {
       title: "Kartentitel (optional)",
-      entry_id: "MARO Model 1 Integration (optional bei mehreren Maschinen)",
+      entry_id: "MARO Model 1 Integration (bei mehreren Einträgen erforderlich)",
       power_switch: "Smart-Plug Schalter (optional)",
       power_sensor: "Smart-Plug Leistungssensor in Watt (optional)",
       default_days: "Standard-Zeitraum",
@@ -5239,7 +5420,7 @@
     },
     en: {
       title: "Card title (optional)",
-      entry_id: "MARO Model 1 entry (optional for multiple machines)",
+      entry_id: "MARO Model 1 entry (required for multiple entries)",
       power_switch: "Smart Plug switch entity (optional)",
       power_sensor: "Smart Plug power sensor in Watts (optional)",
       default_days: "Default time range",

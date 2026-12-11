@@ -111,17 +111,26 @@ class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):
     async def async_added_to_hass(self) -> None:
         """Restore persisted maintenance threshold across HA restarts."""
         await super().async_added_to_hass()
+        if self._coordinator_attr in self.coordinator.config_entry.options:
+            return
         last_data = await self.async_get_last_number_data()
         if last_data and last_data.native_value is not None:
             val = int(last_data.native_value)
             if self._attr_native_min_value <= val <= self._attr_native_max_value:
-                setattr(self.coordinator, self._coordinator_attr, val)
-                self.coordinator.async_update_listeners()
+                # Import a legacy RestoreNumber value once so the options form
+                # and the number entity agree on subsequent edits.
+                await self.async_set_native_value(val)
 
     @property
     def native_value(self) -> float:
         return float(getattr(self.coordinator, self._coordinator_attr))
 
     async def async_set_native_value(self, value: float) -> None:
-        setattr(self.coordinator, self._coordinator_attr, int(value))
+        threshold = int(value)
+        entry = self.coordinator.config_entry
+        options = {**entry.options, self._coordinator_attr: threshold}
+        self.hass.config_entries.async_update_entry(entry, options=options)
+        # This option is already applied live. Keep unrelated changes reloadable.
+        self.coordinator.last_options[self._coordinator_attr] = threshold
+        setattr(self.coordinator, self._coordinator_attr, threshold)
         self.coordinator.async_update_listeners()

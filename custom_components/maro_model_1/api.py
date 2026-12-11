@@ -19,6 +19,7 @@ from .const import (
     ETAG_CACHE_SIZE,
     FORUM_BASE_URL,
     INTEGRATION_VERSION,
+    MAX_DATE_RANGE_DAYS,
     MAX_RATE_LIMIT_BACKOFF_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
     SHARE_BASE_URL,
@@ -80,11 +81,21 @@ def _etag_cache_key(url: str, params: dict[str, str] | None) -> str:
     return f"{url}?{urlencode(sorted(params.items()))}"
 
 
-def _format_date(value: date | str) -> str:
-    """Format a date object or ISO string as YYYY-MM-DD."""
-    if isinstance(value, date):
-        return value.isoformat()
-    return str(value)
+def validate_stats_range(start: date | str | None, end: date | str | None) -> tuple[str, str]:
+    """Validate an inclusive MARO date range and return canonical calendar dates."""
+    if start is None or end is None:
+        raise ValueError("start_date and end_date must be supplied together")
+    try:
+        first, last = date.fromisoformat(str(start)), date.fromisoformat(str(end))
+    except ValueError as err:
+        raise ValueError("start_date and end_date must be YYYY-MM-DD") from err
+    if first.isoformat() != str(start) or last.isoformat() != str(end):
+        raise ValueError("start_date and end_date must be YYYY-MM-DD")
+    if last < first:
+        raise ValueError("end_date must not precede start_date")
+    if (last - first).days >= MAX_DATE_RANGE_DAYS:
+        raise ValueError(f"Date range exceeds MARO limit of {MAX_DATE_RANGE_DAYS} days")
+    return first.isoformat(), last.isoformat()
 
 
 def _extract_list(payload: Any, preferred_key: str) -> list[dict[str, Any]]:
@@ -268,11 +279,9 @@ class MaroApiClient:
         """GET /api/v1/shotStat — Daily totals & roaster/coffee/profile usage."""
         headers = {"x-force-refresh": "true"} if force_refresh else None
         params: dict[str, str] | None = None
-        if start_date and end_date:
-            params = {
-                "startDate": _format_date(start_date),
-                "endDate": _format_date(end_date),
-            }
+        if start_date is not None or end_date is not None:
+            start, end = validate_stats_range(start_date, end_date)
+            params = {"startDate": start, "endDate": end}
         data = await self._request(
             "GET",
             f"{self._api_base_url}/api/v1/shotStat",
@@ -292,7 +301,9 @@ class MaroApiClient:
             )
         except MaroApiNotFoundError:
             return None
-        return data if isinstance(data, dict) else None
+        # The coordinator enriches top-level recipe/share flags. Keep the ETag
+        # snapshot identical to the response for subsequent 304s.
+        return dict(data) if isinstance(data, dict) else None
 
     async def async_get_shots_list(
         self,

@@ -344,6 +344,18 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
         freshness: "optimal",
       };
       card._render();
+      const { points, totalTime, finalWeight } = card._lastSim;
+      if (points.some((p, i) => i > 0 && p.t <= points[i - 1].t)) {
+        throw new Error("Time did not advance at a stage boundary for " + arch);
+      }
+      if (points.at(-1).t !== totalTime || points.at(-1).w !== finalWeight) {
+        throw new Error("Last sample disagrees with totals for " + arch);
+      }
+      const initial = card._lastProfile.stages[0];
+      const second = points.find((p) => p.stage !== initial.name);
+      if (initial.stop.type === "time" && second?.t !== initial.stop.value) {
+        throw new Error("Wrong stage duration for " + arch);
+      }
       const out = card.shadowRoot.innerHTML;
       if (out.includes("NaN") || out.includes("undefined")) {
         throw new Error(`NaN/undefined for ${arch}/${proc}/${lang}`);
@@ -357,6 +369,127 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
     }
   }
 }
+
+// 9. Two stale cards share the persisted list, including same-name conflicts.
+(async () => {
+  const assert = require("node:assert/strict");
+  const key = "maro_model_1_profile_presets_v1";
+  storage.delete(key);
+  let lock = Promise.resolve();
+  sandbox.navigator.locks = {
+    request: (name, fn) => {
+      assert.equal(name, key);
+      lock = lock.then(fn);
+      return lock;
+    },
+  };
+  const a = new CardCls();
+  const b = new CardCls();
+  a._render = b._render = () => {};
+  const preset = (name, dose) => ({ name, pg: { ...a._pg, dose }, tweaks: {} });
+  await Promise.all([
+    a._updatePreset("A", preset("A", 17)),
+    b._updatePreset("B", preset("B", 18)),
+  ]);
+  const saved = () => JSON.parse(storage.get(key));
+  assert.deepEqual(saved().map(p => p.name), ["B", "A"]);
+  await a._updatePreset("A", null, a._presets[0]);
+  assert.deepEqual(saved().map(p => p.name), ["B"]);
+  await a._updatePreset("B", preset("B", 20), a._presets[0]);
+  await b._updatePreset("B", null, b._presets[0]);
+  assert.equal(b._presetError, "preset_conflict");
+  assert.equal(saved()[0].pg.dose, 20);
+  storage.set(key, JSON.stringify(Array.from({ length: 12 }, (_, i) => preset(String(i), 18))));
+  const full = storage.get(key);
+  await a._updatePreset("extra", preset("extra", 19));
+  assert.equal(a._presetError, "preset_full");
+  assert.equal(storage.get(key), full);
+  storage.set(key, "invalid json");
+  await a._updatePreset("new", preset("new", 18));
+  assert.equal(a._presetError, "preset_error");
+  assert.equal(storage.get(key), "invalid json");
+
+  // 10. Resolve requests in reverse order, without relying on timer delays.
+  const requests = [];
+  const setup = (tag) => {
+    const view = new (registry.get(tag))();
+    view._render = () => {};
+    view._state = { entry_id: "machine-A", ready: true };
+    view._hass = {
+      callWS: msg => new Promise(resolve => requests.push({ msg, resolve })),
+      callService: (_, service, msg) => new Promise(resolve => requests.push({ msg, resolve })),
+    };
+    return view;
+  };
+  const shot = setup("maro-shot-card");
+  const old = shot._loadShotById("old");
+  const latest = shot._loadShotById("latest");
+  assert.equal(requests[0].msg.entry_id, "machine-A");
+  requests.pop().resolve({ shot: { shotId: "latest" } });
+  await latest;
+  requests.pop().resolve({ shot: { shotId: "old" } });
+  await old;
+  assert.equal(shot._shot.shotId, "latest");
+  const compare = shot._loadCompareShot("old");
+  await shot._loadCompareShot("");
+  requests.pop().resolve({ shot: { shotId: "old" } });
+  await compare;
+  assert.equal(shot._compareShot, null);
+  const stages = shot._toggleStages();
+  const write = shot._toggleShare();
+  assert.equal(requests.at(-1).msg.entry_id, "machine-A");
+  const next = shot._loadShotById("B");
+  requests.pop().resolve({ shot: { shotId: "B", shared: false } });
+  await next;
+  requests.pop().resolve();
+  requests.pop().resolve({ profile: { name: "old" } });
+  await Promise.all([stages, write]);
+  assert.equal(shot._shot.shared, false);
+  assert.equal(shot._profileTemplate, null);
+  shot._shot.time = [0, 1, 9, 10];
+  shot._compareShot = { time: [0, 20] };
+  assert.equal(shot._sampleAtX(38 + 45, 178), 2);
+  assert.equal(shot._sampleAtX(38 + 75, 178), null);
+
+  const stats = setup("maro-stats-card");
+  const week = stats._loadRange(7);
+  const quarter = stats._loadRange(90);
+  requests.pop().resolve({ stats: { id: 90 }, end_date: "2026-03-29" });
+  await quarter;
+  requests.pop().resolve({ stats: { id: 7 }, end_date: "2026-03-30" });
+  await week;
+  assert.equal(stats._stats.id, 90);
+  const daily = stats._fillDaily([]);
+  assert.equal(daily.length, 90);
+  assert.equal(daily.at(-1).date, "2026-03-29");
+  assert.equal(daily.at(-2).date, "2026-03-28");
+
+  const explore = setup("maro-explore-card");
+  explore._state.recent_shots = [];
+  await explore._onStateLoaded();
+  explore._state.recent_shots = [{ shotId: "fresh" }];
+  await explore._onStateLoaded();
+  assert.equal(explore._shotsData.shots[0].shotId, "fresh");
+  const page2 = explore._loadShots(2);
+  const page3 = explore._loadShots(3);
+  requests.pop().resolve({ page: 3, shots: [] });
+  await page3;
+  requests.pop().resolve({ page: 2, shots: [] });
+  await page2;
+  await explore._onStateLoaded();
+  assert.equal(explore._shotsData.page, 3);
+  const firstSearch = explore._searchProfiles();
+  explore._profQuery = "second";
+  const secondSearch = explore._searchProfiles();
+  requests.pop().resolve({ shots: [{ shotId: "second" }] });
+  await secondSearch;
+  requests.pop().resolve({ shots: [{ shotId: "first" }] });
+  await firstSearch;
+  assert.equal(explore._profResults.shots[0].shotId, "second");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
 """
     proc = subprocess.run(
         ["node", "-e", node_script, str(CARD_JS_PATH), fixture_json],

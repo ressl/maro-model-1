@@ -460,10 +460,15 @@ def analyze_shot(shot: dict[str, Any]) -> ShotAnalytics:
             flow.append(float(f))
             weight.append(float(raw_weight[i]) if i < len(raw_weight) and _is_finite(raw_weight[i]) else 0.0)
             volume.append(float(raw_volume[i]) if i < len(raw_volume) and _is_finite(raw_volume[i]) else 0.0)
-            if i < len(raw_p_target) and _is_finite(raw_p_target[i]):
-                p_target.append(float(raw_p_target[i]))
-            if i < len(raw_f_target) and _is_finite(raw_f_target[i]):
-                f_target.append(float(raw_f_target[i]))
+            # Keep targets aligned with their sample. Deviation ignores non-finite pairs.
+            p_target.append(
+                float(raw_p_target[i])
+                if i < len(raw_p_target) and _is_finite(raw_p_target[i]) else math.nan
+            )
+            f_target.append(
+                float(raw_f_target[i])
+                if i < len(raw_f_target) and _is_finite(raw_f_target[i]) else math.nan
+            )
 
     duration_s = round(
         times[-1] if times else (float(shot["duration"]) if _is_finite(shot.get("duration")) else 0.0),

@@ -138,6 +138,7 @@ async def async_get_config_entry_diagnostics(
         "local": local_diag,
         "cloud": cloud_diag,
         "last_auth_failure": (
-            async_redact_data(auth_failure, TO_REDACT) if auth_failure else None
+            {key: auth_failure[key] for key in ("source", "code", "timestamp") if key in auth_failure}
+            if auth_failure else None
         ),
     }

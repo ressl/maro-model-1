@@ -7,19 +7,19 @@ on demand without bloating the Home Assistant Recorder database.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .analytics import analyze_shot, compare_firmware_versions
 from .api import MaroApiError
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
 from .coordinator import MaroDataUpdateCoordinator
-from .services import get_coordinator
+from .services import get_coordinator, resolve_stats_range
 
 
 def async_register_websocket_commands(hass: HomeAssistant) -> None:
@@ -178,6 +178,7 @@ async def ws_get_dashboard_state(
             "total_shots_library": data.total_shots_library if data else 0,
             "today": {"shots": today_shots, "dose_g": today_dose, "yield_ml": today_yield},
             "last_30d": {"shots": d30_shots, "dose_g": d30_dose, "yield_ml": d30_yield},
+            "today_date": dt_util.now().date().isoformat(),
             "shot_stats": data.shot_stats if data else {},
             "latest_video": data.latest_video if data else None,
             "latest_changelog_version": data.latest_changelog_version if data else None,
@@ -292,13 +293,9 @@ async def ws_get_shot_stats(
         if not coord.cloud_enabled or coord.api is None:
             connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
             return
-        start_d = msg.get("start_date")
-        end_d = msg.get("end_date")
-        days = int(msg.get("days", 30))
-        if not (start_d and end_d):
-            today = date.today()
-            end_d = today.isoformat()
-            start_d = (today - timedelta(days=days - 1)).isoformat()
+        start_d, end_d = resolve_stats_range(
+            msg.get("start_date"), msg.get("end_date"), msg["days"]
+        )
         res = await coord.api.async_get_shot_stats(
             start_date=start_d,
             end_date=end_d,

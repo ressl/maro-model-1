@@ -414,6 +414,9 @@
     "no_integration_configured": {
       "message": "Keine konfigurierte MARO-Model-1-Integration gefunden."
     },
+    "ambiguous_entry_id": {
+      "message": "Mehrere MARO-Einträge sind konfiguriert. Bitte wähle den gewünschten Eintrag über entry_id aus."
+    },
     "unknown_entry_id": {
       "message": "Unbekannte MARO-Model-1-Konfigurations-ID: {entry_id}."
     }

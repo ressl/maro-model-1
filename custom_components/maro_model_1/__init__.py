@@ -228,8 +228,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
                 **entry.data,
                 **new_tokens.to_dict(),
             }
+            if not new_tokens.session_cookies:
+                updated_data.pop(CONF_SESSION_COOKIES, None)
             if claims.display_name:
                 updated_data[CONF_DISPLAY_NAME] = claims.display_name
+                coordinator.clear_display_name_override()
             if claims.email:
                 updated_data[CONF_EMAIL] = claims.email
             if claims.machine_ids:
@@ -304,6 +307,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
         @callback
         def _async_midnight_rollover(_now: datetime) -> None:
             coordinator.async_update_listeners()
+            hass.async_create_task(coordinator.async_request_refresh())
 
         entry.async_on_unload(
             async_track_time_change(
