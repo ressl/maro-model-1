@@ -38,6 +38,7 @@
       compare_shot: "Bezug vergleichen",
       latest: "Letzter Bezug",
       history: "Früherer Bezug",
+      latest_sensors: "Die Sensoren für den letzten Bezug zeigen weiterhin den Bezug vom",
       to_latest: "Zum letzten Bezug",
       load_error: "Bezug konnte nicht geladen werden.",
       firmware_unknown: "Update-Status unbekannt",
@@ -160,6 +161,7 @@
       compare_shot: "Compare shot",
       latest: "Latest shot",
       history: "Earlier shot",
+      latest_sensors: "Last-shot sensors still show the brew from",
       to_latest: "Back to latest",
       load_error: "Could not load shot.",
       firmware_unknown: "Update status unknown",
@@ -584,6 +586,8 @@
       align-items: center;
       gap: 8px;
       margin-bottom: 4px;
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
     }
     .title {
       font-size: 1.32rem;
@@ -1227,6 +1231,8 @@
       this.shadowRoot.innerHTML = `
         <style>
           ${BASE_STYLES}
+          .header-row > div { min-width: 0; overflow-wrap: anywhere; }
+          .history-hint { margin: 0 0 12px; color: var(--maro-muted); font-size: 0.86rem; }
           .shot-selectors { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
           .shot-selectors select { max-width: min(260px, 100%); }
           .grind-bar-wrap {
@@ -1307,6 +1313,9 @@
             </div>
           </div>
 
+          ${historical && this._state?.latest_shot?.date
+            ? `<p class="history-hint" role="status">${esc(t(h, "latest_sensors"))} ${esc(this._state.latest_shot.date)}.</p>`
+            : ""}
           <div class="kpi-grid">
             <div class="kpi"><div class="kpi-label">${esc(t(h, "dose"))}</div><div class="kpi-val">${fmtNum(shot.dose, 1)} g</div></div>
             <div class="kpi"><div class="kpi-label">${esc(t(h, "yield"))}</div><div class="kpi-val">${fmtNum(shot.yield, 1)} g</div></div>

@@ -678,6 +678,24 @@ async def test_stats_retry_rollover_and_window(
     stats.assert_awaited_with(start_date=today - timedelta(days=29), end_date=today, force_refresh=False)
 
 
+async def test_selecting_latest_resumes_following_new_shots(
+    hass: HomeAssistant, mock_maro_api: MagicMock
+) -> None:
+    """Returning to latest releases a selection even while the old shot is still listed."""
+    entry = await _setup_integration(hass, mock_maro_api)
+    coord = entry.runtime_data
+    coord.set_selected_shot_id("abcdefg")
+    coord.set_selected_shot_id("geiwacu")
+    newest = build_sample_shot(shot_id="newbrew")
+    mock_maro_api.async_get_latest_shot.return_value = newest
+    mock_maro_api.async_get_shots_list.return_value = {
+        "shots": [newest, *SAMPLE_SHOTS_LIST["shots"]],
+        "totalCount": len(SAMPLE_SHOTS_LIST["shots"]) + 1,
+    }
+    await coord.async_refresh()
+    assert coord.selected_shot_id == "newbrew"
+
+
 async def test_shared_detail_and_expired_selection(
     hass: HomeAssistant, mock_maro_api: MagicMock
 ) -> None:

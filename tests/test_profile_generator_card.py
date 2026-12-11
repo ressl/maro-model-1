@@ -494,10 +494,11 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
   const inspect = viewer._loadShotById("A");
   requests.pop().resolve({ shot: brew("A", 38.1) });
   await inspect;
-  await publish(brew("C", 38.3));
+  await publish({ ...brew("C", 38.3), date: "11.12.26 16:49" });
   assert.equal(viewer._shot.shotId, "A");
   assert.match(html(), /value="A" selected/);
   assert.match(html(), /Früherer Bezug/);
+  assert.match(html(), /Sensoren für den letzten Bezug .*11\.12\.26 16:49/);
   assert.match(html(), /Zum letzten Bezug/);
   assert.match(html(), /38\.1 g/);
   assert.match(html(), /95\.0 µm/);
@@ -508,6 +509,7 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
   await pending;
   assert.equal(viewer._shot.shotId, "C");
   assert.doesNotMatch(html(), /Zum letzten Bezug/);
+  assert.doesNotMatch(html(), /Sensoren für den letzten Bezug/);
   // Explicit HA selections override the local view. Repeated refreshes do not refetch.
   const fromHA = publish(brew("C", 38.3), "A");
   requests.pop().resolve({ shot: brew("A", 38.1) });
