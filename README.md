@@ -7,7 +7,6 @@
 [![Home Assistant](https://badgen.net/badge/Home%20Assistant/2024.12%2B/18BCF2)](https://www.home-assistant.io/)
 [![Validate](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml/badge.svg)](https://github.com/ressl/maro-model-1/actions/workflows/validate.yml)
 [![License: MIT](https://badgen.net/badge/License/MIT/purple)](LICENSE)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/ressl)
 
 Preheat your MARO Model 1, switch brew profiles and automate your morning routine from Home Assistant. Local control works over your LAN with firmware 2.2+. Connect [MARO Home](https://home.maro.coffee) for shot curves, extraction analysis, maintenance reminders and energy and water totals.
 
