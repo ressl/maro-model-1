@@ -58,6 +58,7 @@ from .const import (
     CONF_AUTH_METHOD,
     CONF_BACKFLUSH_THRESHOLD,
     CONF_CALLBACK_URL,
+    CONF_CLOUD_PAUSED,
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_EMAIL,
@@ -113,6 +114,7 @@ from .tls import (
 _LOGGER = logging.getLogger(__name__)
 
 _CLOUD_DATA_KEYS = (
+    CONF_CLOUD_PAUSED,
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
     CONF_ID_TOKEN,

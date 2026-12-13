@@ -25,7 +25,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up MARO Model 1 text entities (only when cloud & write actions are enabled)."""
     coordinator = entry.runtime_data
-    if not coordinator.cloud_enabled or not coordinator.write_actions_enabled:
+    if not coordinator.cloud_configured or not coordinator.write_actions_enabled:
         registry = er.async_get(hass)
         entity_id = registry.async_get_entity_id(
             "text", DOMAIN, f"{entry.entry_id}_text_display_name"

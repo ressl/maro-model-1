@@ -126,6 +126,7 @@ class MaroApiClient:
         """Initialize the MARO API client."""
         self._session = session
         self._auth = auth
+        self.paused = False
         self._api_base_url = api_base_url.rstrip("/")
         self._forum_base_url = forum_base_url.rstrip("/")
         self._etag_cache: OrderedDict[str, tuple[str, Any]] = OrderedDict()
@@ -153,6 +154,8 @@ class MaroApiClient:
         retry_on_401: bool = True,
     ) -> Any:
         """Perform an HTTP request with automatic token refresh & error translation."""
+        if self.paused:
+            raise MaroApiError("MARO Home Cloud paused")
         req_headers: dict[str, str] = {
             "Accept": "application/json",
             "User-Agent": f"HomeAssistant-MaroModel1/{INTEGRATION_VERSION}",
@@ -174,6 +177,8 @@ class MaroApiClient:
                 raise MaroApiAuthError(str(err), status=401) from err
             req_headers["Authorization"] = f"Bearer {access_token}"
 
+        if self.paused:
+            raise MaroApiError("MARO Home Cloud paused")
         timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
         try:
             async with self._session.request(
@@ -184,6 +189,8 @@ class MaroApiClient:
                 headers=req_headers,
                 timeout=timeout,
             ) as resp:
+                if self.paused:
+                    raise MaroApiError("MARO Home Cloud paused")
                 if resp.status == 401 and auth and retry_on_401:
                     _LOGGER.debug("MARO API returned 401 for %s, refreshing token and retrying", url)
                     try:

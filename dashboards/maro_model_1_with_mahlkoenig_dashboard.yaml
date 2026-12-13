@@ -2,7 +2,7 @@
 # Espresso Bar Dashboard — MARO Model 1 (Hybridbetrieb) + Mahlkönig E64 WS
 # =============================================================================
 # Voraussetzung: Beide HACS-Integrationen installiert:
-#   - https://github.com/ressl/maro-model-1 (v2.6.1+ mit lokaler API und Cloud)
+#   - https://github.com/ressl/maro-model-1 (v2.7.0+ mit lokaler API und optionaler Cloud)
 #   - https://github.com/ressl/mahlkoenig-e64-ws
 #
 # Installation in Home Assistant:
@@ -19,6 +19,8 @@
 # erkennen ihre Entities automatisch unabhängig vom Bereich.
 # =============================================================================
 
+# Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
+# Bei abweichender Entity-ID alle Verweise auf diesen Sensor anpassen.
 title: Espresso Bar (MARO Model 1 + Mahlkönig E64 WS)
 views:
   # ---------------------------------------------------------------------------
@@ -58,6 +60,10 @@ views:
             state: "on"
       - type: entity
         entity: sensor.maro_model_1_shots_today
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         name: Bezüge heute
         show_name: true
       - type: entity
@@ -77,29 +83,69 @@ views:
         column_span: 2
         cards:
           - type: heading
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             heading: Extraktionsanalyse · 10 Hz
             icon: mdi:chart-bell-curve-cumulative
           - type: custom:maro-shot-card
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             language: de
             grind_unit: µm
             grid_options:
               columns: full
 
           - type: heading
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             heading: Grind-by-Sync · letzter MARO-Bezug
             icon: mdi:sync-circle
           - type: custom:mahlkoenig-e64-ws-gbs-card
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             title: MARO ↔ Mahlkönig E64 WS
             grid_options:
               columns: full
           - type: tile
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entity: switch.mahlkonig_e64_ws_maro_model_1_auto_sync
             name: Automatisch an E64 senden
             color: purple
           - type: tile
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entity: sensor.mahlkonig_e64_ws_gbs_predicted_grind_setting
             name: Mahlgradprognose
             color: teal
+          - type: heading
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "off"
+            heading: Mühle vor Ort
+            icon: mdi:grain
+          - type: markdown
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "off"
+            content: |
+              Die MARO Cloud ist nicht verfügbar. Für automatisches Grind-by-Sync braucht die Mühle die Bezugsdaten aus der Cloud. Die lokale Rezeptwahl und manuelle Signale bleiben verfügbar.
+            grid_options:
+              columns: full
           - type: tile
             entity: select.mahlkonig_e64_ws_local_grinder_recipe
             name: Lokales Mühlenrezept
@@ -124,7 +170,7 @@ views:
         column_span: 1
         cards:
           - type: heading
-            heading: Maschine & Wartung
+            heading: Maschine
             icon: mdi:coffee-maker-check
           - type: custom:maro-maintenance-card
             language: de
@@ -277,6 +323,25 @@ views:
     sections:
       - type: grid
         column_span: 2
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "off"
+        cards:
+          - type: markdown
+            content: |
+              **MARO Cloud ist nicht verfügbar.**
+
+              [Cloud-Verbindung im Maschinen-Cockpit prüfen](./cockpit)
+            grid_options:
+              columns: full
+
+      - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
+        column_span: 2
         cards:
           - type: heading
             heading: Bezugs- und Bohnenstatistik
@@ -287,6 +352,10 @@ views:
               columns: full
 
       - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         column_span: 1
         cards:
           - type: heading
@@ -337,6 +406,10 @@ views:
     max_columns: 3
     sections:
       - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         column_span: 2
         cards:
           - type: heading
@@ -386,9 +459,17 @@ views:
                 name: Status & Profile aktualisieren
 
           - type: heading
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             heading: MARO Cloud-Wartung (Optional Hybrid)
             icon: mdi:cloud-check-outline
           - type: entities
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entities:
               # Optional (nur bei aktivierten Schreibfunktionen in den MARO-Optionen):
               # - entity: text.maro_model_1_account_display_name

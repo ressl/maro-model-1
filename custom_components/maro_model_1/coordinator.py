@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
 import time
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.const import STATE_OFF
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -32,6 +32,7 @@ from .api import MaroApiAuthError, MaroApiClient, MaroApiError, MaroApiRateLimit
 from .auth import AccountClaims, MaroAuthClient, classify_auth_error
 from .const import (
     CONF_BACKFLUSH_THRESHOLD,
+    CONF_CLOUD_PAUSED,
     CONF_DESCALE_THRESHOLD,
     CONF_DISPLAY_NAME,
     CONF_EMAIL,
@@ -104,6 +105,9 @@ from .tls import (
     is_known_certificate,
     parse_certificate_info,
 )
+
+if TYPE_CHECKING:
+    from .morning import MorningPlan
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -854,7 +858,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             self._idle_since_mono = time.monotonic()
             self._idle_since_dt = dt_util.utcnow()
 
-    async def async_send_action(self, action: str) -> str:
+    async def async_send_action(
+        self, action: str, *, morning_guard: Callable[[], bool] | None = None
+    ) -> str | None:
         """Send `preheat` or `sleep` to POST /api/action and update coordinator state immediately."""
         async with self._lock:
             now_dt = dt_util.utcnow()
@@ -865,6 +871,13 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     "TLS certificate is not pinned yet; confirm via Repairs or Reconfigure"
                 )
             try:
+                # A cached sleeping state can outlive a failed poll or manual wake.
+                if morning_guard is not None and (
+                    not morning_guard()
+                    or await self.local_api.async_get_status() != "sleeping"
+                    or not morning_guard()
+                ):
+                    return None
                 new_status = await self.local_api.async_send_action(action)
             except MaroLocalAuthError:
                 self._record_local_auth_failure()
@@ -1016,7 +1029,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         local_coordinator: MaroLocalCoordinator | None = None,
     ) -> None:
         """Initialize the MARO coordinator (Local-only, Cloud-only, or Hybrid)."""
-        self.cloud_enabled: bool = auth is not None and api is not None
+        self.morning: MorningPlan | None = None
+        self.cloud_configured = auth is not None and api is not None
+        self.cloud_enabled = self.cloud_configured and not config_entry.data.get(CONF_CLOUD_PAUSED)
+        self._cloud_lock = asyncio.Lock()
+        if api is not None:
+            api.paused = not self.cloud_enabled
         self.local_coordinator: MaroLocalCoordinator | None = local_coordinator
         self.local_api: MaroLocalApiClient | None = (
             local_coordinator.local_api if local_coordinator is not None else None
@@ -1026,12 +1044,13 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             MIN_SCAN_INTERVAL,
             int(config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
         )
+        self._cloud_interval = timedelta(seconds=scan_interval)
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{config_entry.entry_id}",
-            update_interval=timedelta(seconds=scan_interval) if self.cloud_enabled else None,
+            update_interval=self._cloud_interval if self.cloud_enabled else None,
             always_update=False,
         )
         self.auth = auth
@@ -1079,6 +1098,40 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
     def local_enabled(self) -> bool:
         """Return True when the Firmware 2.2+ Local REST API is configured."""
         return self.local_coordinator is not None
+
+    @property
+    def cloud_available(self) -> bool:
+        """Distinguish a paused account, an outage and a successful sync."""
+        return self.cloud_enabled and self._initialized and self.last_update_success
+
+    async def async_set_cloud_enabled(self, enabled: bool) -> None:
+        """Change only this entry's Home Assistant cloud sync. Keep LAN and learning live."""
+        async with self._cloud_lock:
+            entry = self.config_entry
+            if entry.state is not ConfigEntryState.LOADED or entry.runtime_data is not self:
+                raise HomeAssistantError("MARO entry changed")
+            if not self.cloud_configured or self.api is None:
+                raise HomeAssistantError("Connect MARO Home in Reconfigure first")
+            if enabled == self.cloud_enabled:
+                return
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_CLOUD_PAUSED: not enabled}
+            )
+            self.cloud_enabled = enabled
+            self.api.paused = not enabled
+            self.update_interval = self._cloud_interval if enabled else None
+            self.cancel_pending_tasks()
+            self._initialized = False
+            self._pending_shot_refresh = self._force_next_refresh = False
+            self._shot_stats_date = self._last_seen_shot_id = self._selected_shot_id = None
+            self._shot_detail_cache.clear()
+            self._profile_cache.clear()
+            self._cached_coffees = []
+            self._cached_roasters = []
+            self.invalidate_catalog_cache()
+            self.async_set_updated_data(MaroCoordinatorData())
+        if enabled:
+            await self.async_refresh()
 
     @property
     def local_host(self) -> str | None:
@@ -1256,6 +1309,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             _LOGGER.debug("Lightweight MARO new-shot probe failed: %s", err)
             return False
 
+        if not self.cloud_enabled:
+            return False
         shots = probe_page.get("shots", [])
         top_id = str(shots[0].get("shotId") or "") if shots and isinstance(shots[0], dict) else ""
         if top_id and top_id != self._last_seen_shot_id:
@@ -1400,7 +1455,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
 
     async def async_set_recipe(self, shot_id: str, mark: bool, *, auto_share: bool) -> None:
         """Commit each successful PATCH separately, including partial successes."""
-        if self.api is None:
+        if not self.cloud_enabled or self.api is None:
             raise HomeAssistantError("MARO Home Cloud is not connected")
         try:
             await self.api.async_set_shot_recipe(shot_id, mark)
@@ -1444,6 +1499,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         return machine_ids, machine_stats
 
     async def _async_update_data(self) -> MaroCoordinatorData:
+        # Finish a poll before clearing its state so a late response cannot
+        # republish shots or fire a new-shot event after pausing.
+        async with self._cloud_lock:
+            return await self._async_poll_cloud()
+
+    async def _async_poll_cloud(self) -> MaroCoordinatorData:
         """Fetch MARO Cloud state using server-friendly two-stage change detection."""
         prev = self.data or MaroCoordinatorData()
         if not self.cloud_enabled or self.api is None or self.auth is None:

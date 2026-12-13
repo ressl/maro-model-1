@@ -808,7 +808,7 @@ async def async_setup_entry(
                 collected.append(MaroMachineSensor(coordinator, machine_id, desc))
         return collected
 
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
         entities.extend(_collect_machine_sensors())
 
         for desc in ACCOUNT_SENSORS:
@@ -816,7 +816,7 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
 
         @callback
         def _async_add_new_machines() -> None:

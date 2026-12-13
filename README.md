@@ -25,7 +25,8 @@ curves. The [mode table](#choose-your-mode) compares those options with cloud-on
 | --- | :---: | :---: | :---: |
 | LAN control, status, alerts and brew events | ✓ | ✓ | — |
 | Preheat, sleep, auto-sleep and profile selection | ✓ | ✓ | — |
-| Morning preheat | Fixed time | Fixed or learned time | — |
+| [Morning preheat](#morning-preheat) | Fixed or learned time | Fixed or learned time | — |
+| [MARO Cloud control](#maro-home-and-hybrid-mode) | Set up | Pause / resume | Pause / resume |
 | Shot history, 10 Hz curves and comparisons | — | ✓ | ✓ |
 | Maintenance, energy and water totals | — | ✓ | ✓ |
 | Cloud checks after a local brew | — | ✓ | — |
@@ -43,6 +44,8 @@ curves. The [mode table](#choose-your-mode) compares those options with cloud-on
 ## Upgrading
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
+
+**New in 2.7.0** — The existing cockpit card adds cloud controls and a morning plan for administrators. Learning and automatic start are off by default. Existing Home Assistant automations keep running independently. The [updated templates](#dashboards) also hide cloud-dependent tiles, graphs and badges while sync is paused. Home Assistant keeps your saved dashboard YAML, so apply those visibility conditions separately.
 
 **Upgrading from 2.6.0** — Version 2.6.1 includes the final day in the statistics again. A restart fetches the corrected totals. The update leaves existing Home Assistant history and saved dashboards in place. For an older Espresso Bar layout, use the [updated cockpit](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) or follow the notes below.
 
@@ -71,7 +74,32 @@ actions:
 - **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine.
 - **Brew history** — The local brew event entity reports the selected profile and estimated duration. The local shot counter survives Home Assistant restarts. Duration accuracy depends on the polling interval.
 
+## Morning preheat
+
+Open **Morning preheat** in the machine cockpit (`custom:maro-maintenance-card`) as a Home Assistant administrator. Each local or hybrid entry has its own plan. Home Assistant runs the schedule even when all dashboards are closed.
+
+1. Choose a fixed **start time** between 04:00 and 13:59, or turn on **Learning mode** and set a lead time of 1–60 minutes. The default lead is 15 minutes.
+2. Choose allowed days. Sunday starts unchecked. Optionally select a regional holiday calendar or a Workday binary sensor, a presence entity and a vacation period. The end date is inclusive. **Vacation mode** pauses indefinitely. A vacation calendar, binary sensor or input boolean can also pause the schedule.
+3. Select **Save plan**. Saving always turns automatic start off. You can leave learning enabled for as long as you want without heating. Select a day in the preview to see the proposed start, the first-shot estimate and the individual samples used.
+4. Check for existing preheat automations before choosing **Enable automatic start** and confirming the schedule. **Turn off automatic start** stops future requests. It leaves an already running machine alone.
+
+**How learning works** — The plan records the first observed local brew that completes each morning, using its start time from 04:00 up to 14:00 in the Home Assistant time zone. A vacation or holiday exclusion also skips that day's local sample. When learning is first enabled in hybrid mode, the plan can use already cached shots from a single identified cloud machine. The preview marks these with an asterisk because past calendar states are unknown.
+
+**Reset learning** is available even when learning is off. The number on the button shows how many days are stored. Confirming the reset clears the local samples and turns off automatic start. Your plan settings and MARO Home library stay intact. If learning is enabled, it starts again with new local brews. Switching learning or cloud sync back on will not import the old shots again.
+
+The estimate uses the last eight weeks of completed days. It excludes unchecked weekdays and dates in the selected vacation period, including historical samples. Three or more samples for the same weekday take priority. Otherwise the plan groups Monday through Friday separately from the weekend. It subtracts the lead time from the median first shot. For example, 08:10, 08:15 and 10:30 give a median of 08:15 and a 15-minute lead gives an 08:00 start.
+
+Learning skips the start if there are fewer than three matching days, the latest matching sample is over 21 days old, the median absolute deviation exceeds 30 minutes or the start would be before 04:00. There is no fallback to a fixed time in learning mode.
+
+**At the scheduled minute** — The preview is provisional. Home Assistant checks the selected calendar and sensor states again. A holiday calendar must be idle, a Workday sensor must be on, vacation entities must be off and a selected presence entity must report home or on. Missing or unknown states block heating. The configured integration smart plug must already be on, and the local machine must report `sleeping` on a fresh check. An observed morning brew also suppresses the start. The plan reserves at most one attempt per local date and skips missed starts. The cockpit shows the last decision.
+
 ## MARO Home and hybrid mode
+
+In the machine cockpit, an administrator can select **Disable cloud** or **Enable cloud** for the selected integration entry. The setting survives restarts. If there is no linked account, select **Set up** and choose **Reconfigure** on the entry to sign in first.
+
+Pausing stops Home Assistant's cloud polling, scheduled post-brew checks and new cloud actions. A request already sent may finish. Local machine controls, the morning plan and offline Profile Studio remain usable. The machine's own internet connection, your saved login and learned times are unchanged. A cloud-only entry keeps the button to resume sync. To remove a saved account from a hybrid entry, use **Reconfigure** and disconnect the cloud.
+
+The cockpit distinguishes a paused account from an outage. Cloud entities return when sync succeeds. The templates use `binary_sensor.maro_model_1_cloud_available` to control visibility. Use the actual entity ID for your entry if it differs. A pause also hides automatic Grind-by-Sync controls that depend on cloud shot data. It leaves the grinder's own settings unchanged.
 
 In hybrid mode the integration schedules cloud checks 8 and 22 seconds after brewing ends. The curve becomes available when MARO Home has processed the shot. Ordinary cloud polls slow to an hourly interval after the machine goes to sleep or the configured smart plug turns off.
 
@@ -85,7 +113,7 @@ The integration registers all five cards automatically. Add them through the das
 
 | Card | Available with | Purpose |
 | --- | --- | --- |
-| `custom:maro-maintenance-card` | All modes | Live local controls, smart plug, cloud maintenance and usage totals according to mode |
+| `custom:maro-maintenance-card` | All modes | Cloud controls, morning plan, live machine status, smart plug and maintenance according to mode |
 | `custom:maro-shot-card` | Cloud or hybrid | Compare shots, replay extraction curves, inspect stages and share QR codes |
 | `custom:maro-stats-card` | Cloud or hybrid | Explore 7, 30 or 90 days of consumption and top roasters, coffees and profiles |
 | `custom:maro-explore-card` | Cloud or hybrid | Search your shot library, community profiles and coffee catalog |
@@ -115,7 +143,7 @@ The Espresso Bar cockpit shows the MARO's actual readiness in the header. The tw
 ## Automation blueprints
 
 - [Machine alerts](blueprints/automation/maro_model_1/local_machine_alerts.yaml) sends notifications for preheating completion, water and fault events.
-- [Smart morning preheat](blueprints/automation/maro_model_1/smart_morning_preheat.yaml) uses a fixed schedule or the learned first-shot time, with optional presence and weekday conditions.
+- [Smart morning preheat](blueprints/automation/maro_model_1/smart_morning_preheat.yaml) is a separate optional automation with its own settings and fixed-time fallback. If you switch to the [cockpit plan](#morning-preheat), disable any existing morning automation to avoid two schedules.
 - [Barista Coach](blueprints/automation/maro_model_1/barista_coach_notification.yaml) reports dose, yield, ratio, grind advice and channeling after a cloud shot.
 - [Maintenance reminder](blueprints/automation/maro_model_1/maintenance_reminder.yaml) checks backflush and descale thresholds daily.
 

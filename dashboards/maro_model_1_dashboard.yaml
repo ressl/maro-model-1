@@ -22,6 +22,8 @@
 # hinterlegen ODER direkt in der maro-maintenance-card unter power_switch/power_sensor.
 # =============================================================================
 
+# Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
+# Bei abweichender Entity-ID alle Verweise auf diesen Sensor anpassen.
 title: MARO Model 1
 views:
   # ---------------------------------------------------------------------------
@@ -35,30 +37,62 @@ views:
     badges:
       - type: entity
         entity: sensor.maro_model_1_machine_status
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_ready
+            state:
+              - "on"
+              - "off"
         name: Status
         show_name: true
       - type: entity
         entity: sensor.maro_model_1_shots_today
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         name: Heute
         show_name: true
       - type: entity
         entity: sensor.maro_model_1_coffee_used_today
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         name: Kaffee heute
         show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_water_tank_empty
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_ready
+            state:
+              - "on"
+              - "off"
         name: Wassertank
         show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_backflush_due
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         name: Rückspülen
         show_name: true
       - type: entity
         entity: binary_sensor.maro_model_1_descale_due
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         name: Entkalken
         show_name: true
     sections:
       - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         column_span: 2
         cards:
           - type: heading
@@ -73,7 +107,7 @@ views:
         column_span: 1
         cards:
           - type: heading
-            heading: Maschine & Wartung
+            heading: Maschine
             icon: mdi:coffee-maker-check
           - type: custom:maro-maintenance-card
             language: de
@@ -85,13 +119,25 @@ views:
               columns: full
 
           - type: heading
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             heading: Letzter Maschinenbezug
             icon: mdi:coffee
           - type: tile
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entity: binary_sensor.maro_model_1_last_shot_shared
             name: Letzter Bezug geteilt
             color: indigo
           - type: tile
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entity: binary_sensor.maro_model_1_last_shot_marked_as_recipe
             name: Als Rezept markiert
             color: amber
@@ -101,6 +147,10 @@ views:
             hide_state: true
             color: teal
           - type: tile
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             entity: update.maro_model_1_firmware
             name: Firmware
             color: blue
@@ -116,6 +166,25 @@ views:
     sections:
       - type: grid
         column_span: 2
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "off"
+        cards:
+          - type: markdown
+            content: |
+              **MARO Cloud ist nicht verfügbar.**
+
+              [Cloud-Verbindung im Maschinen-Cockpit prüfen](./cockpit)
+            grid_options:
+              columns: full
+
+      - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
+        column_span: 2
         cards:
           - type: heading
             heading: Bezugs- & Bohnen-Statistiken
@@ -126,6 +195,10 @@ views:
               columns: full
 
       - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         column_span: 1
         cards:
           - type: heading
@@ -177,6 +250,25 @@ views:
     sections:
       - type: grid
         column_span: 2
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "off"
+        cards:
+          - type: markdown
+            content: |
+              **MARO Cloud ist nicht verfügbar.**
+
+              [Cloud-Verbindung im Maschinen-Cockpit prüfen](./cockpit)
+            grid_options:
+              columns: full
+
+      - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
+        column_span: 2
         cards:
           - type: heading
             heading: Bezugsdatenbank, Profile & Röster
@@ -187,6 +279,10 @@ views:
               columns: full
 
       - type: grid
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
         column_span: 1
         cards:
           - type: heading

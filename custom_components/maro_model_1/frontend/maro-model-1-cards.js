@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.6.1";
+  const VERSION = "2.7.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -93,6 +93,13 @@
       local_api: "Lokal",
       local_offline: "Offline",
       cloud_not_connected: "MARO Home Cloud ist nicht verbunden (optional über „Neu konfigurieren“ aktivierbar).",
+      cloud_on: "Aktiv", cloud_off: "Pausiert", cloud_offline: "Keine Verbindung", cloud_missing: "Nicht eingerichtet",
+      cloud_pause: "Cloud deaktivieren", cloud_resume: "Cloud aktivieren", cloud_setup: "Einrichten",
+      cloud_paused: "Die MARO Cloud ist pausiert. Du kannst sie im Maschinen-Cockpit wieder aktivieren.",
+      cloud_unreachable: "Die MARO Cloud ist gerade nicht erreichbar.",
+      cloud_sync: "Home Assistant synchronisiert die MARO-Daten.",
+      cloud_idle: "Die Synchronisierung ruht. Deine Anmeldung bleibt gespeichert.",
+      cloud_error: "Änderung nicht bestätigt. Bitte aktualisieren und den Status prüfen.",
       status_map: {
         sleeping: "Standby",
         starting: "Startet",
@@ -216,6 +223,13 @@
       local_api: "Local",
       local_offline: "Offline",
       cloud_not_connected: "MARO Home Cloud is not connected (optionally enable via Reconfigure).",
+      cloud_on: "Active", cloud_off: "Paused", cloud_offline: "Offline", cloud_missing: "Not set up",
+      cloud_pause: "Disable cloud", cloud_resume: "Enable cloud", cloud_setup: "Set up",
+      cloud_paused: "MARO Cloud is paused. Enable it again in the machine cockpit.",
+      cloud_unreachable: "MARO Cloud is currently unavailable.",
+      cloud_sync: "Home Assistant syncs MARO data.",
+      cloud_idle: "Sync is paused. Your sign-in is saved.",
+      cloud_error: "Change unconfirmed. Refresh and check the status.",
       status_map: {
         sleeping: "Sleeping",
         starting: "Starting",
@@ -742,6 +756,11 @@
       this._lastEntityStamp = null;
       this._loading = false;
       this._requests = new Map();
+      this._onCloudChange = event => {
+        if (event.detail?.entryId && event.detail.entryId === this._state?.entry_id && event.detail.source !== this) {
+          this._fetchBootstrap();
+        }
+      };
     }
 
     // Only the most recent request for a given view can publish a result.
@@ -752,6 +771,23 @@
     }
 
     _onEntryChanged() {}
+
+    connectedCallback() {
+      window.addEventListener("maro-cloud-changed", this._onCloudChange);
+    }
+
+    disconnectedCallback() {
+      window.removeEventListener("maro-cloud-changed", this._onCloudChange);
+    }
+
+    _cloudUnavailable() {
+      return this._state?.cloud_enabled === false || this._state?.cloud_available === false;
+    }
+
+    _cloudHint() {
+      return t(this._labels, this._state?.cloud_enabled ? "cloud_unreachable" :
+        this._state?.cloud_configured ? "cloud_paused" : "cloud_not_connected");
+    }
 
     _setConfig(config) {
       const previous = this._config.entry_id;
@@ -810,6 +846,7 @@
         "active_profile",
         "machine_power",
         "local_shots_total",
+        "cloud_available",
       ]);
       const entitiesMap = hass.entities;
       let keys;
@@ -824,7 +861,7 @@
         });
       } else {
         const trackedRe =
-          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|last_shot_timestamp|total_shots|shots_today|shots_30_days|shots_library_total|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total)$/;
+          /^(?:sensor|binary_sensor|switch|select)\.(?:[a-z0-9_]+_)?maro_model_1_(?:[a-z0-9]+_)?(?:last_shot|last_shot_timestamp|total_shots|shots_today|shots_30_days|shots_library_total|share_latest_shot|mark_latest_shot_as_recipe|inspected_shot|machine_status|active_brew_profile|active_profile|power|local_shots_total|cloud_available)$/;
         keys = Object.keys(hass.states).filter((id) => trackedRe.test(id));
       }
       return keys.map((k) => `${k}:${hass.states[k]?.state}:${hass.states[k]?.last_updated}`).join("|");
@@ -855,11 +892,16 @@
     async _fetchBootstrap() {
       if (!this._hass) return;
       const current = this._beginRequest("bootstrap");
+      const morningBefore = this._morning?.bootstrap;
       let error;
       this._loading = true;
       try {
-        const res = await this._ws("get_state");
+        const res = await this._ws("get_state", this instanceof MaroMaintenanceCard ? {include_morning: true} : {});
         if (current() && res?.ready) {
+          // An older telemetry response must not undo a newer plan acknowledgement.
+          if (res.morning && this._morning?.entry === res.entry_id && this._morning?.bootstrap !== morningBefore) {
+            res.morning = this._morning.bootstrap;
+          }
           this._state = res;
           await this._onStateLoaded();
         }
@@ -921,15 +963,17 @@
       this._rafId = null;
       this._boundSelectListener = (ev) => {
         const sid = ev?.detail?.shotId;
-        if (sid && ev.detail.entryId === this._state?.entry_id) this._loadShotById(sid);
+        if (!this._cloudUnavailable() && sid && ev.detail.entryId === this._state?.entry_id) this._loadShotById(sid);
       };
     }
 
     connectedCallback() {
+      super.connectedCallback();
       window.addEventListener("maro-select-shot", this._boundSelectListener);
     }
 
     disconnectedCallback() {
+      super.disconnectedCallback();
       window.removeEventListener("maro-select-shot", this._boundSelectListener);
       this._stopPlayback();
     }
@@ -957,6 +1001,10 @@
     }
 
     async _onStateLoaded() {
+      if (this._cloudUnavailable()) {
+        this._onEntryChanged();
+        return;
+      }
       const { latest_shot: latest, latest_analytics: analytics, selected_shot_id: selected } = this._state;
       // A changed HA selection takes priority. The default selection tracks the
       // latest ID and must not cancel a user's local history view on every brew.
@@ -1134,8 +1182,8 @@
 
       if (!shot) {
         const emptyMsg =
-          this._state && this._state.cloud_enabled === false
-            ? t(h, "cloud_not_connected")
+          this._cloudUnavailable()
+            ? this._cloudHint()
             : this._loading
             ? t(h, "loading")
             : t(h, "no_shots");
@@ -1698,7 +1746,7 @@
         this._days = d;
       }
       if (this._hass && this._state) {
-        if (this._days !== prevDays) {
+        if (!this._cloudUnavailable() && this._days !== prevDays) {
           this._loadRange(this._days);
         } else {
           this._render();
@@ -1721,7 +1769,7 @@
 
     async _onStateLoaded() {
       this._requests.delete("range");
-      if (this._state?.cloud_enabled === false) {
+      if (this._cloudUnavailable()) {
         this._stats = null;
         return;
       }
@@ -1806,8 +1854,8 @@
     _render() {
       const h = this._labels;
       const stats = this._stats || (this._days === 30 ? this._state?.shot_stats : null);
-      if (this._state && this._state.cloud_enabled === false) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
+      if (this._cloudUnavailable()) {
+        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`;
         return;
       }
       if (!stats || !stats.daily) {
@@ -1947,6 +1995,400 @@
     }
   }
 
+  // The editor lives outside the telemetry fragment. Power readings and polls must
+  // not destroy focus, a date picker or a draft while the user is editing.
+  const MORNING_STYLE = `
+    .morning { margin-top: 12px; border: 1px solid var(--maro-border); border-radius: 14px;
+      font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; }
+    .morning [hidden] { display: none !important; }
+    .morning summary { cursor: pointer; padding: 12px; font-weight: 600; }
+    .morning .signal { display: inline-block; margin-left: 6px; background: rgba(128,128,128,.13);
+      border: 1px solid var(--maro-border); border-radius: 14px; font-size: .82rem; padding: 2px 9px; }
+    .morning .signal.on { background: rgba(43,167,105,.14); border-color: #28a86a; }
+    .morning .sub { font-size: .82rem; color: var(--maro-muted); font-weight: normal; }
+    .morning .headline { display: block; margin: 4px 0 0; font-size: .86rem; font-weight: normal; }
+    .morning .body, .morning form { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+    .morning .body { padding: 0 12px 12px; }
+    .morning .preview { background: rgba(127,127,127,.065); border-radius: 10px; padding: 10px; container-type: inline-size; }
+    .morning .guard { border-left: 3px solid var(--warning-color, #dc9c40); padding-left: 8px; margin-top: 8px; }
+    .morning .week { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; margin: 10px 0; }
+    @container (min-width: 470px) {
+      .morning .week { grid-template-columns: repeat(8,minmax(0,1fr)); }
+    }
+    .morning .slot { display: grid; gap: 4px; border: 1px solid var(--maro-border); border-radius: 9px;
+      padding: 8px 1px; min-width: 0; font: inherit; color: inherit; cursor: pointer;
+      font-size: .78rem; font-variant-numeric: tabular-nums; background: var(--maro-surface); }
+    .morning .slot[aria-pressed="true"] { color: #fff; background: var(--maro-accent); border-color: var(--maro-accent-bright); }
+    .morning .slot:hover { border-color: var(--maro-accent-bright); }
+    .morning .metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,94px),1fr));
+      margin: 10px 0; gap: 8px; font-variant-numeric: tabular-nums; }
+    .morning .metrics strong { display: block; font-size: 1.15rem; }
+    .morning .history { display: flex; flex-wrap: wrap; gap: 5px; max-height: 138px; overflow: auto; }
+    .morning .history span { padding: 4px 7px; background: rgba(128,128,128,.10); border-radius: 6px; font-size: .8rem; }
+    .morning .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,158px),1fr)); gap: 10px; }
+    .morning label { display: grid; min-width: 0; gap: 4px; font-weight: 500; }
+    .morning label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 34px; }
+    .morning .sel, .morning .inp { width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px; }
+    .morning fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
+    .morning legend { padding: 0; margin-bottom: 6px; }
+    .morning .days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; }
+    .morning .days label { text-align: center; cursor: pointer; background: rgba(127,127,127,.08);
+      font-size: .82rem; border-radius: 8px; justify-items: center; padding: 6px 0; }
+    .morning input[type=checkbox] { accent-color: var(--maro-accent); width: 18px; height: 18px; margin: 0; }
+    .morning :focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; }
+    .morning .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .morning .btn { min-height: 38px; }
+    .morning .btn:disabled { opacity: .6; cursor: default; }
+    .morning .error { color: var(--error-color, #c94444); }
+    .morning .section { border-top: 1px solid var(--maro-border); padding-top: 10px; }
+    .morning .notice:empty { display: none; }
+  `;
+
+  function morningStrings(lang) {
+    return lang === "de" ? {
+      title: "Morgens vorheizen", on: "Automatik an", off: "Automatik aus", learn: "Lernmodus", fixed: "Feste Startzeit",
+      unconfirmed: "Status unbekannt",
+      start: "Automatisch einschalten", stop: "Automatik ausschalten", confirm: "Zeitplan aktivieren",
+      warning: "Die Maschine kann künftig selbstständig aufheizen. Prüfe Tage, Uhrzeit und Sperren. Andere Automationen laufen unabhängig.",
+      save: "Plan speichern", saved: "Plan gespeichert. Die Automatik ist aus.", cancel: "Abbrechen",
+      changed: "Der Plan wurde geändert. Bitte neu laden und prüfen.", refresh: "Neu laden",
+      error: "Plan nicht bestätigt. Prüfe die Verbindung und lade den aktuellen Stand neu.",
+      storage: "Speichern fehlgeschlagen. Automatik vorläufig gestoppt. Vor einem Neustart neu laden und erneut speichern.",
+      blockedNow: "Aktuell gesperrt", retryCheck: "Beim geplanten Start prüft Home Assistant erneut.",
+      invalid: "Wähle mindestens einen Tag und einen gültigen Zeitraum mit Anfang und Ende.",
+      pending: "Änderungen noch nicht gespeichert. Die Vorschau zeigt den gespeicherten Plan.",
+      saving: "Speichern schaltet die Automatik aus. Danach kannst du sie erneut aktivieren.",
+      days: "Erlaubte Tage", weekdays: ["Mo","Di","Mi","Do","Fr","Sa","So"],
+      today: "Heute", next: "Nächster Termin", preview: "Vorschau", lead: "Vorlauf in Minuten",
+      how: "Lernen funktioniert auch bei ausgeschalteter Automatik. Pro Tag zählt der erste lokale Bezug von 04:00 bis vor 14:00 Uhr.",
+      importHint: "Beim ersten Einschalten des Lernmodus können bereits geladene Cloud-Bezüge einfließen.",
+      vacation: "Urlaubsmodus", away: "Urlaubskalender oder Abwesenheit", from: "Urlaub ab", through: "Bis einschließlich",
+      dates: "Ein eingetragener Zeitraum pausiert automatisch. Der Urlaubsmodus pausiert bis zum Ausschalten.",
+      holiday: "Feiertagskalender oder Arbeitstag-Sensor", holidayHelp: "Wähle den Feiertagskalender deiner Region oder einen Arbeitstag-Sensor. Ein Kalendereintrag oder ein ausgeschalteter Sensor sperrt den Start.",
+      guards: "Auch unbekannte Zustände sperren den Start. Kalender und Anwesenheit werden zum Startzeitpunkt geprüft.",
+      presence: "Nur wenn zu Hause", none: "Keine Einschränkung", missing: "Nicht verfügbar",
+      first: "Erster Bezug", heat: "Vorheizen", spread: "Abweichung", source: "Bezugszeiten", last: "Letzte Prüfung",
+      weekday: "Montag bis Freitag", weekend: "Wochenende", same: "Gleicher Wochentag", samples: "Tage",
+      history: "Letzte 8 Wochen · Ab 3 gleichen Wochentagen zählen nur diese. Sonst werden die erlaubten Tage nach Montag bis Freitag und Wochenende getrennt. Die mittlere Bezugszeit ist der Median. Bei mehr als 30 Minuten mittlerer Abweichung oder über 21 Tagen ohne passenden Bezug bleibt die Maschine aus.",
+      seed: "Mit * markierte Zeiten stammen aus der Cloud. Frühere Kalenderdaten sind dafür unbekannt.",
+      reset: "Lernen zurücksetzen", resetConfirm: "Alle gelernten Zeiten löschen und die Automatik ausschalten? Bei aktivem Lernmodus zählen ab jetzt nur neue Bezüge. Die Cloud-Bibliothek bleibt erhalten.",
+      resetDone: "Lerndaten gelöscht. Automatik aus. Frühere Bezüge werden nicht erneut importiert.",
+      ready: "Geplant", previewOnly: "Nur Vorschau", waiting: "Wartet auf Muster",
+      reasons: {
+        vacation: "Urlaub", day_off: "Tag abgewählt", unknown: "Sperrbedingung nicht verfügbar",
+        holiday: "Feiertag oder arbeitsfrei", absent: "Anwesenheitsbedingung nicht erfüllt", plug: "Steckdose nicht eingeschaltet",
+        brewed: "Heute schon gebrüht", not_sleeping: "Maschine nicht im Standby", changed: "Maschine geändert",
+        few: "Mindestens 3 Tage erforderlich", stale: "Keine passenden Bezüge seit über 21 Tagen",
+        irregular: "Abweichung über 30 Minuten", early: "Start vor 04:00 Uhr", passed: "Zeit verstrichen",
+        sent: "Vorheizen angefordert", reserved: "Start reserviert", failed: "Befehl nicht bestätigt", skipped: "Start abgebrochen",
+      },
+    } : {
+      title: "Morning preheat", on: "Auto on", off: "Auto off", learn: "Learning mode", fixed: "Fixed start time",
+      unconfirmed: "Status unknown",
+      start: "Enable automatic start", stop: "Turn off automatic start", confirm: "Activate schedule",
+      warning: "The machine can heat up automatically. Check the days, time and exclusions. Other automations run independently.",
+      save: "Save plan", saved: "Plan saved. Automatic start is off.", cancel: "Cancel",
+      changed: "This plan changed. Reload and review it.", refresh: "Reload",
+      error: "Plan unconfirmed. Check the connection and reload the current settings.",
+      storage: "Save failed. Automatic start is temporarily stopped. Reload and save again before restarting.",
+      blockedNow: "Currently blocked", retryCheck: "Home Assistant will check again at the scheduled time.",
+      invalid: "Select at least one day and enter both dates in order or leave both blank.",
+      pending: "Unsaved changes. The preview shows the saved plan.",
+      saving: "Saving turns automatic start off. You can enable it again afterwards.",
+      days: "Allowed days", weekdays: ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],
+      today: "Today", next: "Next slot", preview: "Preview", lead: "Lead time in minutes",
+      how: "Learning works with automatic start off. Only the first local brew between 04:00 and 13:59 counts each day.",
+      importHint: "When learning is first enabled it can use already cached cloud shots.",
+      vacation: "Vacation mode", away: "Vacation calendar or away sensor", from: "Vacation from", through: "Through (inclusive)",
+      dates: "Dates pause the plan for that period. Vacation mode pauses it until switched off.",
+      holiday: "Holiday calendar or workday sensor", holidayHelp: "A busy calendar or a workday sensor that is off blocks the start. Choose a calendar for your region.",
+      guards: "Unavailable conditions block a start. Calendars and presence are checked at start time.",
+      presence: "Only when home", none: "No restriction", missing: "Unavailable",
+      first: "First shot", heat: "Preheat", spread: "Deviation", source: "Shot times", last: "Last check",
+      weekday: "Monday to Friday", weekend: "Weekend", same: "Same weekday", samples: "days",
+      history: "Last 8 weeks · Three or more matching weekdays take priority. Otherwise allowed days are grouped by weekday or weekend. A median absolute deviation above 30 minutes or no matching shot in 21 days prevents a start.",
+      seed: "Times marked * come from the cloud. Past calendar exclusions are unknown for those shots.",
+      reset: "Reset learning", resetConfirm: "Clear all learned times and turn off automatic start? Learning will use only new shots. The cloud library is preserved.",
+      resetDone: "Learning reset. Automatic start is off. Past shots will not be imported again.",
+      ready: "Scheduled", previewOnly: "Preview only", waiting: "Waiting for a pattern",
+      reasons: {
+        vacation: "Vacation", day_off: "Day excluded", unknown: "Condition unavailable",
+        holiday: "Holiday or non-workday", absent: "Selected presence is away", plug: "Plug is not on",
+        brewed: "Already brewed", not_sleeping: "Machine is not asleep", changed: "Machine changed",
+        few: "At least 3 days needed", stale: "No matching shots in the last 21 days",
+        irregular: "Deviation over 30 minutes", early: "Start before 04:00", passed: "Time passed",
+        sent: "Preheat requested", reserved: "Start reserved", failed: "Command unconfirmed", skipped: "Start cancelled",
+      },
+    };
+  }
+
+  class MorningPanel {
+    constructor(card, root, lang) {
+      this.card = card;
+      this.root = root;
+      this.entry = card._state.entry_id;
+      this.lang = lang;
+      this.l = morningStrings(lang);
+      this.index = 0;
+      this.date = new Intl.DateTimeFormat(lang, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+      this.root.innerHTML = `<details class="morning"><summary><span>${this.l.title}</span>
+        <span id="armed" class="signal"></span><span class="headline" id="headline"></span></summary>
+        <div class="body"><div id="controls" class="bar"></div>
+        <div role="status" class="notice" id="notice"></div>
+        <div class="preview" id="preview"></div>
+        <div id="settings"></div></div></details>`;
+      this.el = id => this.root.querySelector("#" + id);
+      this.root.querySelector("details").ontoggle = e => {
+        if (e.target.open) {
+          if (!this.root.querySelector("form")) this.form();
+          this.refresh();
+        }
+        else this.cancelConfirm();
+      };
+      this.root.onclick = e => {
+        const button = e.target.closest("button");
+        if (button?.dataset.action) this.action(button.dataset.action);
+        if (button?.dataset.day != null) {
+          this.index = Number(button.dataset.day);
+          this.showAnalysis();
+        }
+      };
+    }
+
+    fmt(day) { return this.date.format(new Date(day + "T12:00:00Z")); }
+
+    update(plan) {
+      if (this.busy || !plan) return;
+      if (this.uncertain) {
+        this.uncertain = false;
+        this.buttons(plan.enabled);
+      }
+      if (this.dirty && this.plan?.revision !== plan.revision) {
+        this.el("armed").textContent = plan.enabled ? this.l.on : this.l.off;
+        this.el("armed").classList.toggle("on", plan.enabled);
+        this.notice(this.l.changed, true);
+        this.confirm = "";
+        this.el("headline").textContent = this.l.changed;
+        this.stale = true;
+        this.buttons(plan.enabled);
+        return;
+      }
+      const rebuild = this.plan?.revision !== plan.revision;
+      this.plan = plan;
+      if (rebuild) {
+        this.confirm = "";
+        if (this.root.querySelector("details").open) this.form();
+        else this.el("settings").replaceChildren();
+        this.buttons(plan.enabled);
+      }
+      const l = this.l;
+      const first = plan.days.find(d => d.time && !d.block);
+      const today = plan.days[0];
+      this.el("armed").textContent = plan.enabled ? l.on : l.off;
+      this.el("armed").classList.toggle("on", plan.enabled);
+      const caption = first ? `${plan.enabled ? l.next : l.preview} · ${this.fmt(first.day)} ${first.time}` :
+        (l.reasons[today.block] || l.waiting);
+      this.el("headline").textContent = (plan.settings.learn ? l.learn + " · " : "") + caption +
+        (today.guard ? " · " + l.blockedNow + " · " + l.reasons[today.guard] : "");
+      if (!this.el("week")) {
+        this.el("preview").innerHTML = `<div class="sub">${l.preview} · ${esc(plan.zone)}</div>
+          <div class="week" id="week" role="group" aria-label="${l.preview}">
+          ${plan.days.map((_,i) => `<button type="button" data-day="${i}" class="slot"></button>`).join("")}</div>
+          <div id="analysis"></div>`;
+      }
+      this.el("week").querySelectorAll("button").forEach((button, i) => {
+        const day = plan.days[i];
+        const date = new Date(day.day + "T12:00:00Z");
+        const wd = i === 0 ? l.today : l.weekdays[(date.getUTCDay() + 6) % 7];
+        const title = this.fmt(day.day) + " · " + (l.reasons[day.block] || day.time || "—") +
+          (day.guard ? " · " + l.blockedNow + " · " + l.reasons[day.guard] : "");
+        button.title = title;
+        button.setAttribute("aria-label", title);
+        button.innerHTML = `<span>${wd}</span><strong>${day.block ? "—" : esc(day.time)}</strong>`;
+      });
+      this.showAnalysis();
+    }
+
+    showAnalysis() {
+      const l = this.l, p = this.plan, day = p.days[this.index];
+      const reset = this.root.querySelector('[data-action="reset"]');
+      if (reset) reset.textContent = l.reset + " (" + (p.sample_count ?? 0) + ")";
+      if (this.el("seedHelp")) this.el("seedHelp").hidden = !p.can_seed;
+      this.el("week").querySelectorAll("button").forEach((button, i) =>
+        button.setAttribute("aria-pressed", String(i === this.index)));
+      const metric = (label, value) => `<div>${label}<strong>${esc(value ?? "—")}</strong></div>`;
+      const learned = p.settings.learn;
+      const samples = day.samples || [];
+      const last = p.last;
+      const details = this.el("analysis");
+      const before = details.querySelector("details");
+      const html = `<div class="sub" aria-live="polite">${this.fmt(day.day)} · ${esc(l.reasons[day.block] || (p.enabled ? l.ready : l.previewOnly))}</div>
+        <div class="metrics">${learned ? metric(l.first, day.median) : ""}
+        ${metric(l.heat, day.block ? null : day.time)}${learned ? metric(l.spread, day.spread == null ? null : day.spread.toLocaleString(this.lang)+" min") : ""}</div>
+        ${day.guard ? `<div class="guard">${l.blockedNow} · ${esc(l.reasons[day.guard])}<br>${l.retryCheck}</div>` : ""}
+        ${day.reason && day.reason !== day.block ? `<div>${l.reasons[day.reason]}</div>` : ""}
+        ${learned ? `<div>${l[day.group]} · ${day.count} ${l.samples} · −${p.settings.lead} min</div>
+          <details><summary>${l.source} (${samples.length})</summary>
+          <div class="history">${samples.map(s => `<span>${this.fmt(s.day)} · ${esc(s.time)}${p.seeded.includes(s.day)?"*":""}</span>`).join("")}</div>
+          <p class="sub">${l.history} ${p.seeded.length ? l.seed : ""}</p></details>` : ""}
+        ${last ? `<div class="sub">${l.last} · ${this.fmt(last.day)} ${esc(last.time)} · ${esc(l.reasons[last.result])}</div>` : ""}`;
+      if (html === this.lastAnalysis && details.childElementCount) return;
+      this.lastAnalysis = html;
+      const open = before?.open;
+      const restoreFocus = before?.contains(this.card.shadowRoot.activeElement);
+      details.innerHTML = html;
+      if (open && learned) details.querySelector("details").open = true;
+      if (restoreFocus) details.querySelector("summary")?.focus();
+    }
+
+    form() {
+      const l = this.l, cfg = this.plan.settings;
+      const states = this.card._hass.states || {};
+      const keys = Object.keys(states);
+      const check = (key, label) => `<label class="check"><input name="${key}" type="checkbox" ${cfg[key]?"checked":""}>${label}</label>`;
+      const input = (key, label, type, bounds = "") =>
+        `<label>${label}<input class="inp" type="${type}" name="${key}" value="${esc(cfg[key])}" ${bounds}></label>`;
+      const entity = (key, title, domains) => {
+        const ids = domains.flatMap(domain => keys.filter(id => id.startsWith(domain + ".")).sort());
+        if (cfg[key] && !states[cfg[key]]) ids.unshift(cfg[key]);
+        return `<label>${title}<select class="sel" name="${key}"><option value="">${l.none}</option>${ids.map(id => {
+          const label = states[id]?.attributes?.friendly_name || (states[id] ? "" : l.missing);
+          return `<option value="${esc(id)}" ${cfg[key] === id ? "selected" : ""}>${esc(label)} · ${esc(id)}</option>`;
+        }).join("")}</select></label>`;
+      };
+      this.el("settings").innerHTML = `<form class="section">
+        ${check("learn", l.learn)}
+        <div class="sub">${l.how} <span id="seedHelp" ${this.plan.can_seed ? "" : "hidden"}>${l.importHint}</span></div>
+        <div id="fixedTime">${input("time",l.fixed,"time",'required min="04:00" max="13:59"')}</div>
+        <div id="leadTime">${input("lead",l.lead,"number",'required min="1" max="60"')}</div>
+        <fieldset><legend>${l.days}</legend><div class="days">${l.weekdays.map((wd,i)=>
+          `<label>${wd}<input type="checkbox" name="days" value="${i}" ${cfg.days.includes(i)?"checked":""}></label>`
+        ).join("")}</div></fieldset>
+        ${entity("holiday",l.holiday,["calendar","binary_sensor"])}
+        <div class="sub">${l.holidayHelp}</div>
+        ${entity("presence",l.presence,["person","device_tracker","binary_sensor","input_boolean"])}
+        <div class="section">${check("vacation",l.vacation)}<div class="sub">${l.dates}</div></div>
+        <div class="pair">${input("from_date",l.from,"date")}${input("through_date",l.through,"date")}</div>
+        ${entity("away",l.away,["calendar","input_boolean","binary_sensor"])}
+        <div class="sub">${l.guards} ${l.saving}</div>
+        <div class="bar"><button type="submit" class="btn active">${l.save}</button>
+        <button type="button" class="btn" data-action="reset">${l.reset} (${esc(this.plan.sample_count ?? 0)})</button></div>
+        <div role="status" class="notice" id="formMsg"></div>
+      </form>`;
+      const form = this.root.querySelector("form");
+      const mode = () => {
+        const learn = form.elements.learn.checked;
+        this.el("fixedTime").hidden = form.elements.time.disabled = learn;
+        this.el("leadTime").hidden = form.elements.lead.disabled = !learn;
+      };
+      mode();
+      form.oninput = () => {
+        mode();
+        this.dirty = true;
+        this.cancelConfirm();
+        this.el("formMsg").textContent = l.pending;
+      };
+      form.onsubmit = e => {
+        e.preventDefault();
+        const values = Object.fromEntries(new FormData(form));
+        const settings = {...cfg, ...values, learn: form.elements.learn.checked, vacation: form.elements.vacation.checked,
+          days: Array.from(form.querySelectorAll('[name="days"]:checked'), el=>Number(el.value)),
+          lead: Number(values.lead ?? cfg.lead)};
+        if (!settings.days.length || Boolean(settings.from_date) !== Boolean(settings.through_date) || settings.from_date > settings.through_date) {
+          this.el("formMsg").textContent = l.invalid;
+          return;
+        }
+        this.send("save", settings);
+      };
+    }
+
+    notice(text, error = false) {
+      this.el("notice").textContent = text;
+      this.el("notice").classList.toggle("error", error);
+    }
+
+    buttons(enabled) {
+      const l = this.l;
+      const cfg = this.plan.settings;
+      const schedule = (cfg.learn ? l.learn + " · −" + cfg.lead + " min" : l.fixed + " · " + cfg.time) +
+        " · " + cfg.days.map(d => l.weekdays[d]).join(", ") + " · " + this.plan.zone;
+      const btn = (action, text, active=false, disabled=false) =>
+        `<button type="button" class="btn ${active?"active":""}" data-action="${action}" ${disabled?"disabled":""}>${text}</button>`;
+      this.el("controls").innerHTML = this.confirm ?
+        `<div>${this.confirm === "enable" ? `<strong>${esc(schedule)}</strong><br>${l.warning}` : l.resetConfirm}</div>${btn("cancel",l.cancel)}${btn("confirm",this.confirm === "enable" ? l.confirm : l.reset,true)}` :
+        (enabled || this.uncertain ? btn("disable",l.stop,true) : btn("enable",l.start,false,this.dirty || this.stale)) + btn("read",l.refresh);
+    }
+
+    cancelConfirm() {
+      this.confirm = "";
+      this.buttons(this.plan.enabled);
+    }
+
+    action(action) {
+      if (this.busy) return;
+      if (action === "enable" || action === "reset") {
+        this.confirm = action;
+        this.buttons(this.plan.enabled);
+        this.el("controls").querySelector("button").focus();
+      } else if (action === "cancel") {
+        this.cancelConfirm();
+        this.el("controls").querySelector("button:not(:disabled)")?.focus();
+      } else {
+        this.send(action === "confirm" ? this.confirm : action);
+      }
+    }
+
+    async refresh() {
+      if (!this.busy && this.card.isConnected) await this.send("read", null, true);
+    }
+
+    async send(action, settings = null, background = false) {
+      if (this.busy || !action || (this.stale && !["disable","read"].includes(action))) return;
+      if (!background) {
+        this.busy = true;
+        this.root.querySelector(".body").inert = true;
+      }
+      const token = this.token = Symbol();
+      try {
+        const plan = await this.card._hass.callWS({type: DOMAIN + "/morning", entry_id: this.entry,
+          action, revision: this.plan.revision, ...(settings ? {settings} : {})});
+        if (this.token !== token || this.card._morning !== this || this.card._state?.entry_id !== this.entry) return;
+        this.busy = false;
+        this.uncertain = false;
+        if (!background) {
+          this.dirty = this.stale = false;
+          this.confirm = "";
+          this.plan = null;
+          this.notice(action === "save" ? this.l.saved : action === "reset" ? this.l.resetDone : "");
+        }
+        this.card._state.morning = this.bootstrap = plan;
+        this.update(plan);
+        if (!background) {
+          this.root.querySelector(".body").inert = false;
+          this.el("controls").querySelector("button:not(:disabled)")?.focus();
+        }
+      } catch (err) {
+        if (this.token !== token) return;
+        const message = err?.message?.includes("not persisted") ? this.l.storage :
+          err?.message?.includes("Plan changed") ? this.l.changed : this.l.error;
+        this.notice(message, true);
+        if (this.el("formMsg")) this.el("formMsg").textContent = message;
+        this.stale = true;
+        this.uncertain = true;
+        this.el("armed").textContent = this.l.unconfirmed;
+        this.el("armed").classList.remove("on");
+        this.el("headline").textContent = this.l.refresh;
+        this.cancelConfirm();
+      } finally {
+        if (this.token === token) {
+          this.busy = false;
+          this.root.querySelector(".body").inert = false;
+        }
+      }
+    }
+  }
+
+
   // ===========================================================================
   // CARD 3: custom:maro-maintenance-card — Machine Cockpit (Local Control + Maintenance)
   // ===========================================================================
@@ -1966,12 +2408,56 @@
       this._lastPlugStamp = "";
     }
 
+    connectedCallback() {
+      super.connectedCallback();
+      this._morningTimer = setInterval(() => this._morning?.refresh(), 60000);
+      this._morning?.refresh();
+    }
+
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      clearInterval(this._morningTimer);
+    }
+
+    _onEntryChanged() {
+      this._cloudBusy = false;
+      this._cloudError = false;
+      this._morning = null;
+    }
+
     getCardSize() {
       return 5;
     }
 
     getGridOptions() {
       return { columns: "full", min_columns: 6 };
+    }
+
+    async _setCloud(enabled) {
+      const entryId = this._state?.entry_id;
+      if (!entryId || this._cloudBusy || !this._state.cloud_configured || !this._hass?.user?.is_admin) return;
+      const current = this._beginRequest("cloud");
+      this._cloudBusy = true;
+      this._cloudError = false;
+      this._render();
+      try {
+        const result = await this._ws("set_cloud", {enabled});
+        if (!current()) return;
+        if (result?.enabled !== enabled) throw new Error("Unconfirmed state");
+        window.dispatchEvent(new CustomEvent("maro-cloud-changed", {detail:{entryId, source:this}}));
+        await this._fetchBootstrap();
+        if (current()) this._cloudError = this._state?.cloud_enabled !== enabled;
+      } catch {
+        if (!current()) return;
+        this._cloudError = true;
+        await this._fetchBootstrap();
+      } finally {
+        if (current()) {
+          this._cloudBusy = false;
+          this._render();
+          this.shadowRoot.getElementById("btn-cloud")?.focus({preventScroll:true});
+        }
+      }
     }
 
     _computePlugStamp() {
@@ -2047,9 +2533,13 @@
       const machines = this._state?.machines || [];
       const local = this._state?.local || null;
       const hasLocal = Boolean(this._state?.local_enabled && local);
-      const m = machines.length ? machines[0] : null;
+      const m = !this._cloudUnavailable() && machines.length ? machines[0] : null;
+      const linked = this._state?.cloud_configured ?? this._state?.cloud_enabled;
+      const enabled = this._state?.cloud_enabled;
+      const available = enabled && this._state?.cloud_available !== false;
 
-      if (!m && !hasLocal) {
+      if (!m && !hasLocal && !linked) {
+        this._morning = null;
         this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`;
         return;
       }
@@ -2130,6 +2620,18 @@
         ? `${t(h, "local_api")} · ${local.host}`
         : "";
 
+      const cloudStatus = !linked ? "cloud_missing" : !enabled ? "cloud_off" : available ? "cloud_on" : "cloud_offline";
+      const cloudInfo = !linked ? "cloud_not_connected" : !enabled ? "cloud_idle" : available ? "cloud_sync" : "cloud_unreachable";
+      const cloudControl = !this._hass?.user?.is_admin ? "" : linked
+        ? `<button type="button" class="btn" id="btn-cloud" ${this._cloudBusy ? "disabled" : ""}>
+            ${this._cloudBusy ? "…" : esc(t(h, enabled ? "cloud_pause" : "cloud_resume"))}
+          </button>`
+        : `<a class="btn" href="/config/integrations/integration/${DOMAIN}">${esc(t(h,"cloud_setup"))}</a>`;
+      const cloudHtml = this._state?.cloud_configured == null ? "" : `<div class="cloud-panel">
+        <div><strong>MARO Cloud</strong> <span class="badge ${available ? "ok" : enabled ? "warn" : ""}" role="status">${esc(t(h,cloudStatus))}</span>
+        <div class="cloud-info">${esc(t(h,cloudInfo))}</div></div>${cloudControl}
+        ${this._cloudError ? `<div role="alert" class="local-err">${esc(t(h,"cloud_error"))}</div>` : ""}
+      </div>`;
       const firmwareKnown = Boolean(m?.version && m.latest_changelog_version);
       const maintenanceHtml = m
         ? `<div class="rings">
@@ -2145,7 +2647,7 @@
           </div>`
         : "";
 
-      this.shadowRoot.innerHTML = `
+      const styles = `
         <style>
           ${BASE_STYLES}
           .rings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; margin-bottom: 10px; }
@@ -2172,8 +2674,17 @@
           }
           .profile-row { display: grid; gap: 5px; }
           .local-err { font-size: 0.78rem; color: #f87171; }
-        </style>
-        <ha-card>
+          .cloud-panel { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 10px; font-size: .9rem; border: 1px solid var(--maro-border); border-radius: 12px;
+            padding: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+          .cloud-panel > div:first-child { flex: 1 1 175px; }
+          .cloud-panel .badge { margin-left: 4px; }
+          .cloud-info { margin-top: 6px; font-size: .81rem; line-height: 1.45; color: var(--maro-muted); }
+          .cloud-panel .btn { min-height: 38px; text-decoration: none; }
+          .cloud-panel .btn:focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; }
+          ${MORNING_STYLE}
+        </style>`;
+      const machine = `
           <div class="header-row">
             <div>
               <div class="kicker">MARO MODEL 1${kickerDetail ? ` · ${esc(kickerDetail)}` : ""}</div>
@@ -2194,10 +2705,26 @@
 
           ${localControlHtml}
           ${smartPlugHtml}
-          ${maintenanceHtml}
-        </ha-card>
-      `;
+          ${cloudHtml}
+          ${maintenanceHtml}`;
 
+      const plan = hasLocal && this._hass?.user?.is_admin && this._state.morning;
+      if (plan) {
+        if (!this._morning || this._morning.entry !== this._state.entry_id || this._morning.lang !== lang) {
+          this.shadowRoot.innerHTML = `${styles}<ha-card><div id="machine"></div><div id="morning"></div></ha-card>`;
+          this._morning = new MorningPanel(this, this.shadowRoot.getElementById("morning"), lang);
+        }
+        this.shadowRoot.getElementById("machine").innerHTML = machine;
+        if (this._morning.bootstrap !== plan) {
+          this._morning.bootstrap = plan;
+          this._morning.update(plan);
+        }
+      } else {
+        this._morning = null;
+        this.shadowRoot.innerHTML = `${styles}<ha-card>${machine}</ha-card>`;
+      }
+
+      this.shadowRoot.getElementById("btn-cloud")?.addEventListener("click", () => this._setCloud(!enabled));
       this.shadowRoot.getElementById("btn-preheat")?.addEventListener("click", () => {
         this._runLocalService("preheat");
       });
@@ -2253,7 +2780,7 @@
         this._tab = tab;
       }
       if (this._hass && this._state) {
-        if (this._tab !== prevTab) {
+        if (!this._cloudUnavailable() && this._tab !== prevTab) {
           if (this._tab === "roasters" && !this._coffees.length) {
             this._loadCoffees();
             return;
@@ -2276,6 +2803,8 @@
     }
 
     _onEntryChanged() {
+      for (const key of ["library", "profiles", "coffees", "createCoffee"]) this._requests.delete(key);
+      this._showAddCoffee = false;
       this._shotsData = this._profResults = this._qrCodeFor = null;
       this._coffees = [];
       this._shotPage = 1;
@@ -2283,6 +2812,10 @@
     }
 
     async _onStateLoaded() {
+      if (this._cloudUnavailable()) {
+        this._onEntryChanged();
+        return;
+      }
       if (this._shotPage === 1 && !this._shotSearch && this._state?.recent_shots) {
         this._requests.delete("library");
         const total = this._state.total_shots_library || this._state.recent_shots.length;
@@ -2293,12 +2826,10 @@
           totalPages: Math.max(1, Math.ceil(total / 10)),
         };
       }
-      if (this._state?.cloud_enabled !== false) {
-        if (this._tab === "roasters" && !this._coffees.length) {
-          await this._loadCoffees();
-        } else if (this._tab === "profiles" && !this._profResults) {
-          await this._searchProfiles();
-        }
+      if (this._tab === "roasters" && !this._coffees.length) {
+        await this._loadCoffees();
+      } else if (this._tab === "profiles" && !this._profResults) {
+        await this._searchProfiles();
       }
     }
 
@@ -2380,8 +2911,8 @@
     _render() {
       const h = this._labels;
 
-      if (this._state && this._state.cloud_enabled === false) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "cloud_not_connected"))}</div></ha-card>`;
+      if (this._cloudUnavailable()) {
+        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`;
         return;
       }
 

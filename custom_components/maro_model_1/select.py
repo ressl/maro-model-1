@@ -249,7 +249,7 @@ async def async_setup_entry(
             ]
         )
 
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
         entities.append(MaroInspectedShotSelect(coordinator))
 
     if entities:

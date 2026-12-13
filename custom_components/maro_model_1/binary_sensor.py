@@ -140,14 +140,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up MARO Model 1 binary sensors (local and/or cloud)."""
     coordinator = entry.runtime_data
-    entities: list[BinarySensorEntity] = []
+    entities: list[BinarySensorEntity] = [MaroCloudAvailable(coordinator)]
 
     if coordinator.local_enabled:
         for local_desc in LOCAL_BINARY_SENSORS:
             entities.append(MaroLocalBinarySensor(coordinator, local_desc))
 
     added_machines: set[str] = set()
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
         for machine_id in effective_machine_ids(coordinator):
             added_machines.add(machine_id)
             for desc in MACHINE_BINARY_SENSORS:
@@ -158,7 +158,7 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
 
         @callback
         def _async_add_new_machines() -> None:
@@ -173,6 +173,32 @@ async def async_setup_entry(
                 async_add_entities(new_entities)
 
         entry.async_on_unload(coordinator.async_add_listener(_async_add_new_machines))
+
+
+class MaroCloudAvailable(MaroBaseEntity, BinarySensorEntity):
+    """Signal capability changes to dashboards even when cloud entities are unavailable."""
+
+    _attr_translation_key = "cloud_available"
+    _attr_icon = "mdi:cloud-check-outline"
+
+    def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "binary_cloud_available")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.cloud_available
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool]:
+        return {
+            "configured": self.coordinator.cloud_configured,
+            "enabled": self.coordinator.cloud_enabled,
+            "local": self.coordinator.local_enabled,
+        }
 
 
 class MaroLocalBinarySensor(MaroLocalEntity, BinarySensorEntity):

@@ -13,6 +13,8 @@
 # "Kitchen") zugewiesen ist, ersetze ".maro_model_1_" durch ".<bereich>_maro_model_1_".
 # =============================================================================
 
+# Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
+# Bei abweichender Entity-ID alle Verweise auf diesen Sensor anpassen.
 title: MARO Model 1 (Lokal)
 views:
   - title: Maschine
@@ -88,6 +90,26 @@ views:
                 name: Auto-Standby (Minuten, 0 = aus)
               - entity: button.maro_model_1_force_refresh
                 name: Status & Profile aktualisieren
+
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: binary_sensor.maro_model_1_cloud_available
+            state: "on"
+        cards:
+          - type: custom:maro-shot-card
+            language: de
+            grid_options:
+              columns: full
+          - type: custom:maro-stats-card
+            language: de
+            grid_options:
+              columns: full
+          - type: custom:maro-explore-card
+            language: de
+            grid_options:
+              columns: full
 
   - title: Profil-Generator
     path: generator

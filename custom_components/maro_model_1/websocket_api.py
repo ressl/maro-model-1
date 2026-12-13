@@ -29,6 +29,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
         return
 
     websocket_api.async_register_command(hass, ws_get_dashboard_state)
+    websocket_api.async_register_command(hass, ws_morning)
+    websocket_api.async_register_command(hass, ws_set_cloud)
     websocket_api.async_register_command(hass, ws_get_shot_detail)
     websocket_api.async_register_command(hass, ws_list_shots)
     websocket_api.async_register_command(hass, ws_get_shot_stats)
@@ -115,6 +117,7 @@ def _serialize_local(coord: MaroDataUpdateCoordinator) -> dict[str, Any] | None:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/get_state",
+        vol.Optional("include_morning"): bool,
         vol.Optional("entry_id"): str,
     }
 )
@@ -160,9 +163,16 @@ async def ws_get_dashboard_state(
             "ready": True,
             "entry_id": coord.config_entry.entry_id,
             "cloud_enabled": coord.cloud_enabled,
+            "cloud_configured": coord.cloud_configured,
+            "cloud_available": coord.cloud_available,
             "local_enabled": coord.local_enabled,
             "local": _serialize_local(coord),
-            "write_actions_enabled": coord.write_actions_enabled,
+            "morning": (
+                coord.morning.view()
+                if msg.get("include_morning") and coord.morning and connection.user.is_admin
+                else None
+            ),
+            "write_actions_enabled": coord.cloud_enabled and coord.write_actions_enabled,
             "display_name": data.display_name if data else "",
             "machines": machines,
             "smart_plug": {
@@ -425,3 +435,53 @@ async def ws_get_maro_year(
         connection.send_error(msg["id"], "api_error", str(err))
         return
     connection.send_result(msg["id"], {"maro_year": year_data})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_cloud",
+        vol.Required("entry_id"): vol.All(str, vol.Length(min=1)),
+        vol.Required("enabled"): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_cloud(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set an explicit state so that retrying a request cannot invert the switch."""
+    try:
+        coord = get_coordinator(hass, msg["entry_id"])
+        await coord.async_set_cloud_enabled(msg["enabled"])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "cloud_error", str(err))
+        return
+    connection.send_result(msg["id"], {"enabled": coord.cloud_enabled})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/morning",
+        vol.Required("entry_id"): vol.All(str, vol.Length(min=1)),
+        vol.Required("action"): vol.In(("read", "save", "enable", "disable", "reset")),
+        vol.Optional("revision", default=""): str,
+        vol.Optional("settings"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_morning(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Expose the per-entry plan only to administrators. No immediate action command."""
+    try:
+        coord = get_coordinator(hass, msg["entry_id"])
+        if not coord.morning:
+            raise HomeAssistantError("Local control required")
+        if msg["action"] != "read":
+            await coord.morning.configure(msg["action"], msg["revision"], msg.get("settings"))
+        connection.send_result(msg["id"], coord.morning.view())
+    except (vol.Invalid, ValueError, TypeError):
+        connection.send_error(msg["id"], "invalid_format", "Invalid morning plan")
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "morning_error", str(err))

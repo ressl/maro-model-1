@@ -26,7 +26,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up MARO Model 1 firmware update entities (cloud mode)."""
     coordinator = entry.runtime_data
-    if not coordinator.cloud_enabled:
+    if not coordinator.cloud_configured:
         return
     added_machines: set[str] = set()
     entities: list[UpdateEntity] = []

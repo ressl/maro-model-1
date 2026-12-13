@@ -1,6 +1,8 @@
 # =============================================================================
 # MARO Model 1 — Kompaktes Mobile- / Wandtablet-Dashboard
 # =============================================================================
+# Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
+# Bei abweichender Entity-ID alle Verweise auf diesen Sensor anpassen.
 title: MARO Mobile
 views:
   - title: Espresso
@@ -15,8 +17,20 @@ views:
             language: de
             title: MARO Model 1
           - type: custom:maro-shot-card
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             language: de
           - type: custom:maro-stats-card
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             language: de
           - type: custom:maro-explore-card
+            visibility:
+              - condition: state
+                entity: binary_sensor.maro_model_1_cloud_available
+                state: "on"
             language: de

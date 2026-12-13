@@ -49,6 +49,7 @@ from .coordinator import (
     record_auth_failure,
 )
 from .local_api import MaroLocalApiClient
+from .morning import MorningPlan, morning_store
 from .services import async_register_services, async_unregister_services
 from .tls import (
     MaroCertificateError,
@@ -265,7 +266,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
     # - Cloud-only: requires cloud API to respond (retries cleanly via ConfigEntryNotReady)
     # - Hybrid: refresh local first, then best-effort initial cloud refresh so an internet
     #   outage at HA startup never blocks local LAN control (cloud auth failures start reauth).
-    if has_cloud and local_coordinator is not None:
+    if coordinator.cloud_enabled and local_coordinator is not None:
         await local_coordinator.async_config_entry_first_refresh()
         await coordinator.async_refresh()
         if isinstance(coordinator.last_exception, ConfigEntryAuthFailed):
@@ -275,11 +276,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
                 "MARO Home Cloud unreachable on startup; local LAN controls are active "
                 "and cloud telemetry will recover automatically"
             )
-    elif has_cloud:
+    elif coordinator.cloud_enabled:
         await coordinator.async_config_entry_first_refresh()
     elif local_coordinator is not None:
         await local_coordinator.async_config_entry_first_refresh()
 
+    if local_coordinator is not None:
+        coordinator.morning = MorningPlan(coordinator)
+        await coordinator.morning.async_setup()
+    else:
+        # Removing local control revokes any previous permission to heat.
+        await morning_store(hass, entry.entry_id).async_remove()
     entry.runtime_data = coordinator
     hass.data[DOMAIN].setdefault("coordinators", {})[entry.entry_id] = coordinator
 
@@ -306,6 +313,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
 
         @callback
         def _async_midnight_rollover(_now: datetime) -> None:
+            if not coordinator.cloud_enabled:
+                return
             coordinator.async_update_listeners()
             hass.async_create_task(coordinator.async_request_refresh())
 
@@ -407,4 +416,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> boo
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up any Repair issues even if an entry was removed while failed/unloaded."""
     _clear_all_entry_issues(hass, entry)
+    await morning_store(hass, entry.entry_id).async_remove()
     clear_auth_failure(hass, entry.entry_id)

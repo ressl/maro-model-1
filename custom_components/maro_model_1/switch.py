@@ -37,7 +37,7 @@ async def async_setup_entry(
     if coordinator.local_enabled:
         entities.append(MaroMachinePowerSwitch(coordinator))
 
-    if coordinator.cloud_enabled and coordinator.write_actions_enabled:
+    if coordinator.cloud_configured and coordinator.write_actions_enabled:
         entities.extend(
             [
                 MaroShareLatestShotSwitch(coordinator),

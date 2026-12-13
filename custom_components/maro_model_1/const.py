@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "maro_model_1"
-INTEGRATION_VERSION = "2.6.1"
+INTEGRATION_VERSION = "2.7.0"
 MANUFACTURER = "MARO Coffee Engineering"
 MODEL = "Model 1"
 
@@ -34,6 +34,7 @@ CONF_LOCAL_MAC = "local_mac"
 CONF_ADD_CLOUD = "add_cloud"
 
 # Config entry keys — MARO Home Cloud (Optional)
+CONF_CLOUD_PAUSED = "cloud_paused"
 CONF_ACCESS_TOKEN = "access_token"
 CONF_REFRESH_TOKEN = "refresh_token"
 CONF_ID_TOKEN = "id_token"

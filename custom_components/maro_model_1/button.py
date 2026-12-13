@@ -37,7 +37,7 @@ async def async_setup_entry(
 
     entities.append(MaroForceRefreshButton(coordinator))
 
-    if coordinator.cloud_enabled:
+    if coordinator.cloud_configured:
         entities.extend(
             [
                 MaroRefreshSlowCatalogButton(coordinator),
@@ -117,6 +117,10 @@ class MaroForceRefreshButton(MaroBaseEntity, ButtonEntity):
 
     _attr_translation_key = "force_refresh"
 
+    @property
+    def available(self) -> bool:
+        return self.coordinator.local_enabled or self.coordinator.cloud_enabled
+
     def __init__(self, coordinator: MaroDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "button_force_refresh")
 
@@ -148,7 +152,7 @@ class MaroRefreshClaimsButton(MaroBaseEntity, ButtonEntity):
         super().__init__(coordinator, "button_refresh_claims")
 
     async def async_press(self) -> None:
-        if self.coordinator.auth is None:
+        if not self.coordinator.cloud_enabled or self.coordinator.auth is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="cloud_not_configured",

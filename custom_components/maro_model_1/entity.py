@@ -17,7 +17,7 @@ async def async_require_write_access(
     context: Context | None,
 ) -> None:
     """Enforce read-only-by-default mode and HA admin permissions for MARO cloud write actions."""
-    if not coordinator.write_actions_enabled:
+    if not coordinator.cloud_enabled or not coordinator.write_actions_enabled:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="read_only_mode",
@@ -106,6 +106,10 @@ class MaroBaseEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):
 
     _attr_has_entity_name = True
 
+    @property
+    def available(self) -> bool:
+        return self.coordinator.cloud_available
+
     def __init__(
         self,
         coordinator: MaroDataUpdateCoordinator,
@@ -145,6 +149,10 @@ class MaroMachineEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):
     """Base entity bound to a specific MARO Model 1 cloud machine ID."""
 
     _attr_has_entity_name = True
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.cloud_available
 
     def __init__(
         self,

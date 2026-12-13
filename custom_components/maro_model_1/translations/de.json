@@ -259,6 +259,7 @@
       "latest_changelog": { "name": "Letztes MARO Changelog" }
     },
     "binary_sensor": {
+      "cloud_available": { "name": "Cloud verfügbar" },
       "water_tank_empty": { "name": "Wassertank leer" },
       "machine_fault": { "name": "Maschinenstörung" },
       "brewing": { "name": "Bezug aktiv" },
