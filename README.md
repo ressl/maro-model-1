@@ -45,6 +45,8 @@ curves. The [mode table](#choose-your-mode) compares those options with cloud-on
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
+**New in 2.7.1** — Morning preheat learns seven separate routines. Existing samples and settings carry over. Some days may now show **Learning** until that weekday has three samples. The cockpit shows progress and start times for all seven days, with a shorter list of relevant options for holidays, vacation and presence. No dashboard YAML changes are required for this update.
+
 **New in 2.7.0** — The existing cockpit card adds cloud controls and a morning plan for administrators. Learning and automatic start are off by default. Existing Home Assistant automations keep running independently. The [updated templates](#dashboards) also hide cloud-dependent tiles, graphs and badges while sync is paused. Home Assistant keeps your saved dashboard YAML, so apply those visibility conditions separately.
 
 **Upgrading from 2.6.0** — Version 2.6.1 includes the final day in the statistics again. A restart fetches the corrected totals. The update leaves existing Home Assistant history and saved dashboards in place. For an older Espresso Bar layout, use the [updated cockpit](dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml) or follow the notes below.
@@ -79,15 +81,17 @@ actions:
 Open **Morning preheat** in the machine cockpit (`custom:maro-maintenance-card`) as a Home Assistant administrator. Each local or hybrid entry has its own plan. Home Assistant runs the schedule even when all dashboards are closed.
 
 1. Choose a fixed **start time** between 04:00 and 13:59, or turn on **Learning mode** and set a lead time of 1–60 minutes. The default lead is 15 minutes.
-2. Choose allowed days. Sunday starts unchecked. Optionally select a regional holiday calendar or a Workday binary sensor, a presence entity and a vacation period. The end date is inclusive. **Vacation mode** pauses indefinitely. A vacation calendar, binary sensor or input boolean can also pause the schedule.
+2. Choose the days when the machine may preheat. Sunday starts unchecked. In learning mode the machine still learns on unchecked days.
 3. Select **Save plan**. Saving always turns automatic start off. You can leave learning enabled for as long as you want without heating. Select a day in the preview to see the proposed start, the first-shot estimate and the individual samples used.
 4. Check for existing preheat automations before choosing **Enable automatic start** and confirming the schedule. **Turn off automatic start** stops future requests. It leaves an already running machine alone.
 
-**How learning works** — The plan records the first observed local brew that completes each morning, using its start time from 04:00 up to 14:00 in the Home Assistant time zone. A vacation or holiday exclusion also skips that day's local sample. When learning is first enabled in hybrid mode, the plan can use already cached shots from a single identified cloud machine. The preview marks these with an asterisk because past calendar states are unknown.
+**Holidays, vacation and presence** — These settings are optional. Use **Pause until further notice** for an open-ended vacation or enter both dates for a temporary pause that includes the last day. To skip holidays, choose a regional holiday calendar or a Workday sensor. Without a selection, the normal schedule applies on holidays. To require someone to be home, select a person or a presence sensor. The card suggests relevant entities by integration, device class or name. Check the selected entity's meaning before enabling automatic start. Existing selections remain visible even if unavailable.
+
+**How learning works** — The plan records the first observed local brew that completes each morning, using its start time from 04:00 through 13:59 in the Home Assistant time zone. A vacation or holiday exclusion also skips that day's local sample. When learning is first enabled in hybrid mode, the plan can use already cached shots from a single identified cloud machine. The preview marks these with an asterisk because past calendar states are unknown.
 
 **Reset learning** is available even when learning is off. The number on the button shows how many days are stored. Confirming the reset clears the local samples and turns off automatic start. Your plan settings and MARO Home library stay intact. If learning is enabled, it starts again with new local brews. Switching learning or cloud sync back on will not import the old shots again.
 
-The estimate uses the last eight weeks of completed days. It excludes unchecked weekdays and dates in the selected vacation period, including historical samples. Three or more samples for the same weekday take priority. Otherwise the plan groups Monday through Friday separately from the weekend. It subtracts the lead time from the median first shot. For example, 08:10, 08:15 and 10:30 give a median of 08:15 and a 15-minute lead gives an 08:00 start.
+Each weekday uses only its own samples from the eight weeks before the planned start. The selected vacation period also excludes historical samples. For example, three Mondays at 08:10, 08:15 and 10:30 give a median first coffee of 08:15 and a 15-minute lead gives an 08:00 Monday start. Tuesday waits for three Tuesdays. Today's first completed brew immediately counts toward next week's estimate.
 
 Learning skips the start if there are fewer than three matching days, the latest matching sample is over 21 days old, the median absolute deviation exceeds 30 minutes or the start would be before 04:00. There is no fallback to a fixed time in learning mode.
 

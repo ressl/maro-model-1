@@ -2,6 +2,9 @@
 
 import asyncio
 from datetime import date, datetime, timedelta
+from pathlib import Path
+import shutil
+import subprocess
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -200,8 +203,8 @@ def test_prediction_robust_same_day_weekend_and_noisy_history():
         2,
         3,
     )
-    weekend = predict(today + timedelta(days=5), samples, today)
-    assert (weekend["group"], weekend["median"]) == ("weekend", "10:10")
+    saturday = predict(today + timedelta(days=5), samples, today)
+    assert (saturday["count"], saturday["median"], saturday["reason"]) == (1, "10:00", "few")
     assert (
         predict(today, {"2026-12-07": 300, "2026-11-30": 450, "2026-11-23": 610}, today)["reason"]
         == "irregular"
@@ -489,3 +492,100 @@ async def test_reset_prevents_old_shots_returning_after_reload_and_cloud_reconne
     assert restored.data["samples"] == {"2026-12-14": 435}
     assert not restored.data["enabled"]
     mock_maro_local_api.async_send_action.assert_not_called()
+
+
+@pytest.mark.parametrize("weekday", range(7))
+async def test_every_weekday_requires_its_own_history(plan, mock_maro_local_api, weekday):
+    target = MONDAY + timedelta(days=weekday)
+    await configure(plan, "save", learn=True, days=list(range(7)))
+    # Six other well-sampled days used to arm a day with no relevant history.
+    samples = {(target.date() - timedelta(days=n)).isoformat(): 450 for n in range(1, 29) if n % 7}
+    plan.data["samples"] = samples
+    await configure(plan, "enable")
+    for count in range(3):
+        estimate = plan._plan(target.date(), target.date())
+        assert estimate["count"] == count and estimate["reason"] == "few"
+        assert estimate["time"] is None
+        await tick(plan, target)
+        mock_maro_local_api.async_send_action.assert_not_called()
+        samples[(target.date() - timedelta(weeks=count + 1)).isoformat()] = 450 + weekday * 30
+    result = plan._plan(target.date(), target.date())
+    assert result["count"] == 3 and result["reason"] is None
+    assert all(date.fromisoformat(s["day"]).weekday() == weekday for s in result["samples"])
+    when = target + timedelta(minutes=weekday * 30)
+    assert result["time"] == when.strftime("%H:%M")
+    await tick(plan, when)
+    mock_maro_local_api.async_send_action.assert_awaited_once_with("preheat")
+
+
+async def test_sunday_learning_is_independent_of_start_permission(plan, mock_maro_local_api):
+    sunday = MONDAY - timedelta(days=1)
+    await configure(plan, "save", learn=True)
+    for weeks in (2, 1, 0):
+        await plan._record(sunday - timedelta(weeks=weeks) + timedelta(minutes=15))
+    with patch.object(dt_util, "now", return_value=sunday + timedelta(hours=1)):
+        view = plan.view()
+    assert view["recorded_today"]
+    assert view["days"][0]["count"] == 2
+    assert view["days"][7]["count"] == 3
+    assert view["days"][7]["block"] == "day_off"
+    assert view["days"][6]["count"] == 0
+    await configure(plan, "enable")
+    await tick(plan, sunday + timedelta(weeks=1))
+    mock_maro_local_api.async_send_action.assert_not_called()
+
+
+def test_forecast_does_not_use_future_or_expired_samples():
+    today = MONDAY.date()
+    shots = {(today + timedelta(weeks=n)).isoformat(): 480 for n in (-9, -8, -7, 0, 1)}
+    assert predict(today, shots, today)["count"] == 2
+    future = predict(today + timedelta(weeks=1), shots, today)
+    assert [sample["day"] for sample in future["samples"]] == [
+        today.isoformat(),
+        (today - timedelta(weeks=7)).isoformat(),
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+def test_morning_card_suggests_matching_conditions_and_preserves_existing_ones():
+    card = Path(__file__).resolve().parents[1] / "custom_components/maro_model_1/frontend/maro-model-1-cards.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const code = require("node:fs").readFileSync(process.argv[1], "utf8");
+const helper = code.slice(code.indexOf("function morningSources("), code.indexOf("function morningStrings("));
+const sources = require("node:vm").runInNewContext(helper + "\nmorningSources");
+const entity = (friendly_name, device_class) => ({attributes: {friendly_name, device_class}});
+const states = {
+  "calendar.meals": entity("Mealie"),
+  "calendar.workouts": entity("Training"),
+  "input_boolean.absent": entity("Nicht zu Hause"),
+  "binary_sensor.front_door": entity("Eingang", "door"),
+  "binary_sensor.living_room": entity("Wohnzimmer", "occupancy"),
+  "device_tracker.router": entity("Router"),
+};
+for (let i=0; i<399; i++) states["binary_sensor.smoke_alarm_"+i]=entity("Smoke alarm "+i);
+const hass = {states, entities: {
+  "calendar.region": {platform:"holiday"},
+  "binary_sensor.office": {platform:"workday"},
+}};
+const ids = key => Array.from(sources(hass, key, ""), v=>v.id).sort();
+for (const key of ["holiday","away","presence"]) assert.deepEqual(ids(key), []);
+Object.assign(states, {
+  "person.user": entity("Person"),
+  "binary_sensor.family": entity("Familie", "presence"),
+  "input_boolean.home": entity("Jemand zu Hause"),
+  "input_boolean.urlaubsmodus": entity("Urlaubsmodus"),
+  "calendar.region": entity("Zürich"),
+  "calendar.public": entity("Öffentliche Feiertage"),
+  "binary_sensor.office": entity("Office"),
+});
+assert.deepEqual(ids("holiday"), ["binary_sensor.office","calendar.public","calendar.region"]);
+assert.deepEqual(ids("away"), ["input_boolean.urlaubsmodus"]);
+assert.deepEqual(ids("presence"), ["binary_sensor.family","input_boolean.home","person.user"]);
+for (const old of ["device_tracker.router","person.missing"]) {
+  const previous = sources(hass, "presence", old)[0];
+  assert.equal(previous.id, old);
+  assert.equal(previous.previous, true);
+}
+"""
+    subprocess.run(["node", "-e", script, str(card)], check=True, timeout=10)

@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.7.0";
+  const VERSION = "2.7.1";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -97,8 +97,8 @@
       cloud_pause: "Cloud deaktivieren", cloud_resume: "Cloud aktivieren", cloud_setup: "Einrichten",
       cloud_paused: "Die MARO Cloud ist pausiert. Du kannst sie im Maschinen-Cockpit wieder aktivieren.",
       cloud_unreachable: "Die MARO Cloud ist gerade nicht erreichbar.",
-      cloud_sync: "Home Assistant synchronisiert die MARO-Daten.",
-      cloud_idle: "Die Synchronisierung ruht. Deine Anmeldung bleibt gespeichert.",
+      cloud_sync: "Home Assistant ruft MARO-Daten ab. Der Schalter steuert nur die Verbindung von Home Assistant.",
+      cloud_idle: "Home Assistant stellt für diese Maschine keine neuen Cloud-Anfragen. Die Anmeldung bleibt gespeichert. Maschine und App können weiter mit der Cloud kommunizieren.",
       cloud_error: "Änderung nicht bestätigt. Bitte aktualisieren und den Status prüfen.",
       status_map: {
         sleeping: "Standby",
@@ -227,8 +227,8 @@
       cloud_pause: "Disable cloud", cloud_resume: "Enable cloud", cloud_setup: "Set up",
       cloud_paused: "MARO Cloud is paused. Enable it again in the machine cockpit.",
       cloud_unreachable: "MARO Cloud is currently unavailable.",
-      cloud_sync: "Home Assistant syncs MARO data.",
-      cloud_idle: "Sync is paused. Your sign-in is saved.",
+      cloud_sync: "Home Assistant syncs MARO data. This switch controls only the Home Assistant connection.",
+      cloud_idle: "Home Assistant makes no new cloud requests for this machine. Your sign-in is saved. The machine and app can still connect to the cloud.",
       cloud_error: "Change unconfirmed. Refresh and check the status.",
       status_map: {
         sleeping: "Sleeping",
@@ -2011,23 +2011,33 @@
     .morning .body { padding: 0 12px 12px; }
     .morning .preview { background: rgba(127,127,127,.065); border-radius: 10px; padding: 10px; container-type: inline-size; }
     .morning .guard { border-left: 3px solid var(--warning-color, #dc9c40); padding-left: 8px; margin-top: 8px; }
-    .morning .week { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; margin: 10px 0; }
-    @container (min-width: 470px) {
-      .morning .week { grid-template-columns: repeat(8,minmax(0,1fr)); }
+    .morning .week { display: grid; gap: 4px; margin: 10px 0; }
+    .morning .slot, .morning .week-head { display: grid; gap: 5px; padding: 7px 8px;
+      grid-template-columns: 1.3fr 1fr 1fr; align-items: center; text-align: left; }
+    .morning .week-head { padding-block: 2px; font-size: .77rem; color: var(--maro-muted); }
+    .morning .slot { border: 1px solid var(--maro-border); border-radius: 8px;
+      min-width: 0; min-height: 40px; font: inherit; color: inherit; cursor: pointer;
+      font-size: .83rem; font-variant-numeric: tabular-nums; background: var(--maro-surface); }
+    .morning .slot > :last-child, .morning .week-head > :last-child { text-align: right; }
+    .morning .slot > :nth-child(2), .morning .week-head > :nth-child(2) { text-align: center; }
+    .morning .slot[aria-pressed="true"] { color: white; background: var(--maro-accent); border-color: var(--maro-accent-bright); }
+    .morning .short-day { display: none; }
+    @container (max-width: 289px) {
+      .morning .short-day { display: inline; }
+      .morning .full-day { display: none; }
+      .morning .slot, .morning .week-head { grid-template-columns: .65fr 1fr 1fr; }
     }
-    .morning .slot { display: grid; gap: 4px; border: 1px solid var(--maro-border); border-radius: 9px;
-      padding: 8px 1px; min-width: 0; font: inherit; color: inherit; cursor: pointer;
-      font-size: .78rem; font-variant-numeric: tabular-nums; background: var(--maro-surface); }
-    .morning .slot[aria-pressed="true"] { color: #fff; background: var(--maro-accent); border-color: var(--maro-accent-bright); }
+    .morning .advice { font-size: .86rem; margin-top: 6px; }
+    .morning .options { border-top: 1px solid var(--maro-border); }
+    .morning .options > summary { padding-inline: 0; }
+    .morning .options > div { display: grid; gap: 12px; min-width: 0; }
+    .morning .options a { color: var(--primary-color, var(--maro-accent-bright)); }
     .morning .slot:hover { border-color: var(--maro-accent-bright); }
-    .morning .metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,94px),1fr));
-      margin: 10px 0; gap: 8px; font-variant-numeric: tabular-nums; }
-    .morning .metrics strong { display: block; font-size: 1.15rem; }
     .morning .history { display: flex; flex-wrap: wrap; gap: 5px; max-height: 138px; overflow: auto; }
     .morning .history span { padding: 4px 7px; background: rgba(128,128,128,.10); border-radius: 6px; font-size: .8rem; }
     .morning .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,158px),1fr)); gap: 10px; }
     .morning label { display: grid; min-width: 0; gap: 4px; font-weight: 500; }
-    .morning label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 34px; }
+    .morning label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 34px; font-weight: 600; }
     .morning .sel, .morning .inp { width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px; }
     .morning fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
     .morning legend { padding: 0; margin-bottom: 6px; }
@@ -2044,6 +2054,42 @@
     .morning .notice:empty { display: none; }
   `;
 
+  // Only suggest entities whose purpose fits this condition. An existing selection
+  // remains visible even after a rename or if its integration is offline.
+  function morningSources(hass, key, selected) {
+    const states = hass.states || {};
+    const found = [];
+    for (const [id, state] of Object.entries(states)) {
+      const [domain, slug] = id.split(".");
+      if (!["person", "calendar", "binary_sensor", "input_boolean"].includes(domain)) continue;
+      const name = state.attributes?.friendly_name || slug.replaceAll("_", " ");
+      const platform = hass.entities?.[id]?.platform;
+      const device = state.attributes?.device_class;
+      const names = [slug, name].map(s => s.toLowerCase().replace(/[_-]/g," ").trim());
+      const sensor = domain === "binary_sensor";
+      const helper = domain === "input_boolean" || (sensor && !device);
+      let match = false;
+      if (key === "holiday") {
+        match = (domain === "calendar" && (platform === "holiday" ||
+          names.some(s => /feiertag|\bholidays?\b/.test(s)))) ||
+          (sensor && (platform === "workday" || (!device &&
+            names.some(s => /^(arbeitstag|werktag|work ?day)( sensor)?( |$)/.test(s)))));
+      } else if (key === "presence") {
+        match = domain === "person" || (sensor && device === "presence") ||
+          (helper && names.some(s => /^(anwesenheit|anwesend|zu ?hause|daheim|presence|someone home|anyone home|jemand zu ?hause)$/.test(s)));
+      } else if (key === "away") {
+        match = (helper || (domain === "calendar" && platform !== "holiday")) &&
+          names.some(s => /^(urlaub|ferien|vacation|abwesenheit|abwesend|away|out of office)(s?modus| mode| |$)/.test(s));
+      }
+      if (match) found.push({id, name});
+    }
+    found.sort((a,b) => a.name.localeCompare(b.name));
+    if (selected && !found.some(item => item.id === selected)) {
+      found.unshift({id:selected, name:states[selected]?.attributes?.friendly_name || selected, previous:true});
+    }
+    return found;
+  }
+
   function morningStrings(lang) {
     return lang === "de" ? {
       title: "Morgens vorheizen", on: "Automatik an", off: "Automatik aus", learn: "Lernmodus", fixed: "Feste Startzeit",
@@ -2058,27 +2104,37 @@
       invalid: "Wähle mindestens einen Tag und einen gültigen Zeitraum mit Anfang und Ende.",
       pending: "Änderungen noch nicht gespeichert. Die Vorschau zeigt den gespeicherten Plan.",
       saving: "Speichern schaltet die Automatik aus. Danach kannst du sie erneut aktivieren.",
-      days: "Erlaubte Tage", weekdays: ["Mo","Di","Mi","Do","Fr","Sa","So"],
-      today: "Heute", next: "Nächster Termin", preview: "Vorschau", lead: "Vorlauf in Minuten",
-      how: "Lernen funktioniert auch bei ausgeschalteter Automatik. Pro Tag zählt der erste lokale Bezug von 04:00 bis vor 14:00 Uhr.",
-      importHint: "Beim ersten Einschalten des Lernmodus können bereits geladene Cloud-Bezüge einfließen.",
-      vacation: "Urlaubsmodus", away: "Urlaubskalender oder Abwesenheit", from: "Urlaub ab", through: "Bis einschließlich",
-      dates: "Ein eingetragener Zeitraum pausiert automatisch. Der Urlaubsmodus pausiert bis zum Ausschalten.",
-      holiday: "Feiertagskalender oder Arbeitstag-Sensor", holidayHelp: "Wähle den Feiertagskalender deiner Region oder einen Arbeitstag-Sensor. Ein Kalendereintrag oder ein ausgeschalteter Sensor sperrt den Start.",
-      guards: "Auch unbekannte Zustände sperren den Start. Kalender und Anwesenheit werden zum Startzeitpunkt geprüft.",
-      presence: "Nur wenn zu Hause", none: "Keine Einschränkung", missing: "Nicht verfügbar",
-      first: "Erster Bezug", heat: "Vorheizen", spread: "Abweichung", source: "Bezugszeiten", last: "Letzte Prüfung",
-      weekday: "Montag bis Freitag", weekend: "Wochenende", same: "Gleicher Wochentag", samples: "Tage",
-      history: "Letzte 8 Wochen · Ab 3 gleichen Wochentagen zählen nur diese. Sonst werden die erlaubten Tage nach Montag bis Freitag und Wochenende getrennt. Die mittlere Bezugszeit ist der Median. Bei mehr als 30 Minuten mittlerer Abweichung oder über 21 Tagen ohne passenden Bezug bleibt die Maschine aus.",
+      days: "An diesen Tagen darf die Maschine vorheizen", weekdays: ["Mo","Di","Mi","Do","Fr","Sa","So"],
+      names: ["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"],
+      day: "Tag", count: "Gelernt", date: "Datum", warming: "Start", offDay: "Aus", paused: "Pause", learning: "Lernt",
+      today: "Heute", next: "Nächster Start", preview: "Vorschau", lead: "Wie viele Minuten vorher vorheizen?",
+      how: "Für jeden Wochentag zählt der erste Kaffee zwischen 04:00 und 13:59 Uhr. Für Montag braucht es drei Montage, für Dienstag drei Dienstage und so weiter. Lernen allein startet die Maschine nie.",
+      daysHelp: "Die Häkchen gelten fürs Vorheizen. Der Lernmodus erfasst auch abgewählte Tage.",
+      learningOnly: "Der Lernmodus erfasst deinen ersten Kaffee auch an diesem Wochentag. Zum Vorheizen musst du den Tag im Plan auswählen.",
+      importHint: "Beim ersten Einschalten können bereits geladene Cloud-Bezüge einfließen.",
+      exceptions: "Feiertage, Urlaub und Anwesenheit", vacation: "Bis auf Weiteres pausieren",
+      away: "Bei Urlaub automatisch pausieren", from: "Urlaub ab", through: "Bis einschließlich",
+      dates: "Für eine befristete Pause trägst du nur Anfang und Ende ein. Danach gilt der Plan wieder.",
+      holiday: "An Feiertagen pausieren", holidayHelp: "Ein Feiertagskalender sperrt den Start während eines Eintrags. Ein Arbeitstagssensor erlaubt ihn nur an Arbeitstagen.",
+      noHoliday: "Kein passender Feiertagskalender gefunden. Feiertage gelten wie normale Wochentage. Du kannst in Home Assistant „Feiertage“ einrichten oder unten einen Zeitraum eintragen.",
+      integrations: "Integrationen öffnen", previous: "Bisherige Auswahl prüfen", workday: "Arbeitstage",
+      guards: "Kann Home Assistant eine ausgewählte Bedingung beim Start nicht prüfen, bleibt die Maschine aus.",
+      presence: "Wer muss zu Hause sein?", none: "Nicht prüfen", missing: "Nicht verfügbar",
+      first: "Erster Kaffee", spread: "Abweichung", source: "Verwendete Bezugszeiten", last: "Letzte Prüfung",
+      progress: (n,min) => n < min ? n+" von "+min : n+" Bezüge",
+      explanation: (day,n,min) => n < min ? "Für "+day+" "+(min-n===1?"fehlt noch ein Wert.":"fehlen noch "+(min-n)+" Werte.")+" Bis dahin bleibt die Maschine an diesem Tag aus." :
+        "Die Berechnung für "+day+" nutzt nur die letzten "+n+" passenden Bezugszeiten.",
+      leadHint: (time,lead,start) => "Dein erster Kaffee ist meistens um "+time+" Uhr. Mit "+lead+(lead===1?" Minute":" Minuten")+" Vorlauf wäre der Start um "+start+" Uhr.",
+      history: "Wir sortieren die Uhrzeiten der letzten acht Wochen und nehmen die Mitte. So fällt ein einzelner später Kaffee kaum ins Gewicht. Weichen die Zeiten typischerweise um mehr als 30 Minuten ab oder liegt der letzte passende Bezug über 21 Tage zurück, bleibt die Maschine aus.",
       seed: "Mit * markierte Zeiten stammen aus der Cloud. Frühere Kalenderdaten sind dafür unbekannt.",
       reset: "Lernen zurücksetzen", resetConfirm: "Alle gelernten Zeiten löschen und die Automatik ausschalten? Bei aktivem Lernmodus zählen ab jetzt nur neue Bezüge. Die Cloud-Bibliothek bleibt erhalten.",
       resetDone: "Lerndaten gelöscht. Automatik aus. Frühere Bezüge werden nicht erneut importiert.",
       ready: "Geplant", previewOnly: "Nur Vorschau", waiting: "Wartet auf Muster",
       reasons: {
-        vacation: "Urlaub", day_off: "Tag abgewählt", unknown: "Sperrbedingung nicht verfügbar",
+        vacation: "Urlaub", day_off: "Vorheizen für diesen Tag aus", unknown: "Sperrbedingung nicht verfügbar",
         holiday: "Feiertag oder arbeitsfrei", absent: "Anwesenheitsbedingung nicht erfüllt", plug: "Steckdose nicht eingeschaltet",
         brewed: "Heute schon gebrüht", not_sleeping: "Maschine nicht im Standby", changed: "Maschine geändert",
-        few: "Mindestens 3 Tage erforderlich", stale: "Keine passenden Bezüge seit über 21 Tagen",
+        few: "Lernt noch", stale: "Keine passenden Bezüge seit über 21 Tagen",
         irregular: "Abweichung über 30 Minuten", early: "Start vor 04:00 Uhr", passed: "Zeit verstrichen",
         sent: "Vorheizen angefordert", reserved: "Start reserviert", failed: "Befehl nicht bestätigt", skipped: "Start abgebrochen",
       },
@@ -2095,27 +2151,37 @@
       invalid: "Select at least one day and enter both dates in order or leave both blank.",
       pending: "Unsaved changes. The preview shows the saved plan.",
       saving: "Saving turns automatic start off. You can enable it again afterwards.",
-      days: "Allowed days", weekdays: ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],
-      today: "Today", next: "Next slot", preview: "Preview", lead: "Lead time in minutes",
-      how: "Learning works with automatic start off. Only the first local brew between 04:00 and 13:59 counts each day.",
+      days: "Allow preheating on these days", weekdays: ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],
+      names: ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
+      day: "Day", count: "Learned", date: "Date", warming: "Start", offDay: "Off", paused: "Paused", learning: "Learning",
+      today: "Today", next: "Next start", preview: "Preview", lead: "How many minutes before your first coffee?",
+      how: "Each weekday learns from its own first coffees between 04:00 and 13:59. Monday needs three Mondays, Tuesday needs three Tuesdays, and so on. Learning alone never starts the machine.",
+      daysHelp: "Learning continues on unchecked days. Check a day to allow preheating.",
+      learningOnly: "Learning still records your first coffee on this day. Select the day in your plan to allow preheating.",
       importHint: "When learning is first enabled it can use already cached cloud shots.",
-      vacation: "Vacation mode", away: "Vacation calendar or away sensor", from: "Vacation from", through: "Through (inclusive)",
-      dates: "Dates pause the plan for that period. Vacation mode pauses it until switched off.",
-      holiday: "Holiday calendar or workday sensor", holidayHelp: "A busy calendar or a workday sensor that is off blocks the start. Choose a calendar for your region.",
-      guards: "Unavailable conditions block a start. Calendars and presence are checked at start time.",
-      presence: "Only when home", none: "No restriction", missing: "Unavailable",
-      first: "First shot", heat: "Preheat", spread: "Deviation", source: "Shot times", last: "Last check",
-      weekday: "Monday to Friday", weekend: "Weekend", same: "Same weekday", samples: "days",
-      history: "Last 8 weeks · Three or more matching weekdays take priority. Otherwise allowed days are grouped by weekday or weekend. A median absolute deviation above 30 minutes or no matching shot in 21 days prevents a start.",
+      exceptions: "Holidays, vacation and presence", vacation: "Pause until further notice",
+      away: "Pause automatically during vacations", from: "Vacation from", through: "Through (inclusive)",
+      dates: "For a temporary pause, enter just the start and end dates. The schedule resumes after the end date.",
+      holiday: "Skip public holidays", holidayHelp: "A holiday calendar blocks starts during events. A Workday sensor allows starts only on workdays.",
+      noHoliday: "No matching holiday calendar found. Holidays follow the usual schedule. Add Holidays in Home Assistant or enter a date range below.",
+      integrations: "Open integrations", previous: "Check previous selection", workday: "Workdays",
+      guards: "If Home Assistant cannot check a selected condition at start time, the machine stays off.",
+      presence: "Only preheat when home", none: "Do not check", missing: "Unavailable",
+      first: "First coffee", spread: "Deviation", source: "Shot times used", last: "Last check",
+      progress: (n,min) => n < min ? n+" of "+min : n+" shots",
+      explanation: (day,n,min) => n < min ? day+" needs "+(min-n)+" more "+(min-n===1?"shot.":"shots.")+" The machine stays off that day until then." :
+        day+" uses only the last "+n+" matching mornings.",
+      leadHint: (time,lead,start) => "Your typical first coffee is at "+time+". With a "+lead+"-minute lead, preheating would start at "+start+".",
+      history: "The estimate uses the median first shot from the last eight weeks. A median absolute deviation above 30 minutes or no matching shot in 21 days prevents a start.",
       seed: "Times marked * come from the cloud. Past calendar exclusions are unknown for those shots.",
       reset: "Reset learning", resetConfirm: "Clear all learned times and turn off automatic start? Learning will use only new shots. The cloud library is preserved.",
       resetDone: "Learning reset. Automatic start is off. Past shots will not be imported again.",
       ready: "Scheduled", previewOnly: "Preview only", waiting: "Waiting for a pattern",
       reasons: {
-        vacation: "Vacation", day_off: "Day excluded", unknown: "Condition unavailable",
+        vacation: "Vacation", day_off: "Preheating off for this day", unknown: "Condition unavailable",
         holiday: "Holiday or non-workday", absent: "Selected presence is away", plug: "Plug is not on",
         brewed: "Already brewed", not_sleeping: "Machine is not asleep", changed: "Machine changed",
-        few: "At least 3 days needed", stale: "No matching shots in the last 21 days",
+        few: "Still learning", stale: "No matching shots in the last 21 days",
         irregular: "Deviation over 30 minutes", early: "Start before 04:00", passed: "Time passed",
         sent: "Preheat requested", reserved: "Start reserved", failed: "Command unconfirmed", skipped: "Start cancelled",
       },
@@ -2129,7 +2195,7 @@
       this.entry = card._state.entry_id;
       this.lang = lang;
       this.l = morningStrings(lang);
-      this.index = 0;
+      this.weekday = null;
       this.date = new Intl.DateTimeFormat(lang, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
       this.root.innerHTML = `<details class="morning"><summary><span>${this.l.title}</span>
         <span id="armed" class="signal"></span><span class="headline" id="headline"></span></summary>
@@ -2140,7 +2206,7 @@
       this.el = id => this.root.querySelector("#" + id);
       this.root.querySelector("details").ontoggle = e => {
         if (e.target.open) {
-          if (!this.root.querySelector("form")) this.form();
+          if (!this.dirty || !this.root.querySelector("form")) this.form();
           this.refresh();
         }
         else this.cancelConfirm();
@@ -2149,13 +2215,14 @@
         const button = e.target.closest("button");
         if (button?.dataset.action) this.action(button.dataset.action);
         if (button?.dataset.day != null) {
-          this.index = Number(button.dataset.day);
+          this.weekday = Number(button.dataset.day);
           this.showAnalysis();
         }
       };
     }
 
     fmt(day) { return this.date.format(new Date(day + "T12:00:00Z")); }
+    weekdayOf(day) { return (new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7; }
 
     update(plan) {
       if (this.busy || !plan) return;
@@ -2182,95 +2249,121 @@
         this.buttons(plan.enabled);
       }
       const l = this.l;
-      const first = plan.days.find(d => d.time && !d.block);
       const today = plan.days[0];
+      const current = this.weekdayOf(today.day);
+      // Once this morning has finished, show the next occurrence of this weekday.
+      const done = plan.recorded_today || plan.last?.day === today.day || ["passed","brewed"].includes(today.block);
+      const upcoming = plan.days.slice(done ? 1 : 0, done ? 8 : 7);
+      const first = upcoming.find(d => d.time && !d.block);
+      this.week = [];
+      for (const d of upcoming) this.week[this.weekdayOf(d.day)] = d;
+      this.weekday ??= current;
       this.el("armed").textContent = plan.enabled ? l.on : l.off;
       this.el("armed").classList.toggle("on", plan.enabled);
+      const nextAllowed = upcoming.find(d => d.block !== "day_off");
       const caption = first ? `${plan.enabled ? l.next : l.preview} · ${this.fmt(first.day)} ${first.time}` :
-        (l.reasons[today.block] || l.waiting);
+        (l.reasons[nextAllowed?.block] || l.waiting);
       this.el("headline").textContent = (plan.settings.learn ? l.learn + " · " : "") + caption +
         (today.guard ? " · " + l.blockedNow + " · " + l.reasons[today.guard] : "");
       if (!this.el("week")) {
         this.el("preview").innerHTML = `<div class="sub">${l.preview} · ${esc(plan.zone)}</div>
           <div class="week" id="week" role="group" aria-label="${l.preview}">
-          ${plan.days.map((_,i) => `<button type="button" data-day="${i}" class="slot"></button>`).join("")}</div>
+          <div class="week-head" aria-hidden="true"><span>${l.day}</span><span id="column"></span><span>${l.warming}</span></div>
+          ${l.names.map((_,i) => `<button type="button" data-day="${i}" class="slot"></button>`).join("")}</div>
           <div id="analysis"></div>`;
       }
+      this.el("column").textContent = plan.settings.learn ? l.count : l.date;
       this.el("week").querySelectorAll("button").forEach((button, i) => {
-        const day = plan.days[i];
+        const day = this.week[i];
         const date = new Date(day.day + "T12:00:00Z");
-        const wd = i === 0 ? l.today : l.weekdays[(date.getUTCDay() + 6) % 7];
-        const title = this.fmt(day.day) + " · " + (l.reasons[day.block] || day.time || "—") +
+        const progress = plan.settings.learn ? l.progress(day.count,plan.minimum_samples ?? 3) :
+          date.toLocaleDateString(this.lang, { month:"numeric", day:"numeric", timeZone:"UTC" });
+        const slot = !day.block ? day.time : day.block === "day_off" ? l.offDay :
+          day.block === "few" ? l.learning : l.paused;
+        const title = this.fmt(day.day) + " · " + (plan.settings.learn ? progress + " · " : "") +
+          (l.reasons[day.block] || day.time || "—") +
           (day.guard ? " · " + l.blockedNow + " · " + l.reasons[day.guard] : "");
         button.title = title;
         button.setAttribute("aria-label", title);
-        button.innerHTML = `<span>${wd}</span><strong>${day.block ? "—" : esc(day.time)}</strong>`;
+        button.innerHTML = `<span><span class="full-day">${l.names[i]}</span><span class="short-day">${l.weekdays[i]}</span></span>
+          <span>${esc(progress)}</span><strong>${esc(slot)}</strong>`;
       });
       this.showAnalysis();
     }
 
     showAnalysis() {
-      const l = this.l, p = this.plan, day = p.days[this.index];
+      const l = this.l, p = this.plan, day = this.week[this.weekday];
       const reset = this.root.querySelector('[data-action="reset"]');
       if (reset) reset.textContent = l.reset + " (" + (p.sample_count ?? 0) + ")";
       if (this.el("seedHelp")) this.el("seedHelp").hidden = !p.can_seed;
       this.el("week").querySelectorAll("button").forEach((button, i) =>
-        button.setAttribute("aria-pressed", String(i === this.index)));
-      const metric = (label, value) => `<div>${label}<strong>${esc(value ?? "—")}</strong></div>`;
+        button.setAttribute("aria-pressed", String(i === this.weekday)));
       const learned = p.settings.learn;
       const samples = day.samples || [];
       const last = p.last;
       const details = this.el("analysis");
       const before = details.querySelector("details");
-      const html = `<div class="sub" aria-live="polite">${this.fmt(day.day)} · ${esc(l.reasons[day.block] || (p.enabled ? l.ready : l.previewOnly))}</div>
-        <div class="metrics">${learned ? metric(l.first, day.median) : ""}
-        ${metric(l.heat, day.block ? null : day.time)}${learned ? metric(l.spread, day.spread == null ? null : day.spread.toLocaleString(this.lang)+" min") : ""}</div>
+      const hasCloud = samples.some(s => p.seeded.includes(s.day));
+      const explanation = day.block === "day_off" ? l.learningOnly :
+        day.time && !day.block ? l.leadHint(day.median, p.settings.lead, day.time) :
+        l.explanation(l.names[this.weekday],day.count,p.minimum_samples ?? 3);
+      const html = `<div aria-live="polite"><strong>${this.fmt(day.day)}</strong> · ${esc(l.reasons[day.block] || (p.enabled ? l.ready : l.previewOnly))}
+        ${learned ? `<div class="advice">${esc(explanation)}</div>` : !day.block ? " · " + esc(day.time) : ""}</div>
         ${day.guard ? `<div class="guard">${l.blockedNow} · ${esc(l.reasons[day.guard])}<br>${l.retryCheck}</div>` : ""}
-        ${day.reason && day.reason !== day.block ? `<div>${l.reasons[day.reason]}</div>` : ""}
-        ${learned ? `<div>${l[day.group]} · ${day.count} ${l.samples} · −${p.settings.lead} min</div>
-          <details><summary>${l.source} (${samples.length})</summary>
+        ${learned && samples.length ? `<details><summary>${l.source} (${samples.length})</summary>
           <div class="history">${samples.map(s => `<span>${this.fmt(s.day)} · ${esc(s.time)}${p.seeded.includes(s.day)?"*":""}</span>`).join("")}</div>
-          <p class="sub">${l.history} ${p.seeded.length ? l.seed : ""}</p></details>` : ""}
+          ${day.count >= (p.minimum_samples ?? 3) ? `<p>${l.first} <strong>${esc(day.median)}</strong> · ${l.spread} ${esc(day.spread?.toLocaleString(this.lang))} min</p>` : ""}
+          <p class="sub">${l.history} ${hasCloud ? l.seed : ""}</p></details>` : ""}
         ${last ? `<div class="sub">${l.last} · ${this.fmt(last.day)} ${esc(last.time)} · ${esc(l.reasons[last.result])}</div>` : ""}`;
       if (html === this.lastAnalysis && details.childElementCount) return;
       this.lastAnalysis = html;
       const open = before?.open;
       const restoreFocus = before?.contains(this.card.shadowRoot.activeElement);
       details.innerHTML = html;
-      if (open && learned) details.querySelector("details").open = true;
+      if (open && learned && samples.length) details.querySelector("details").open = true;
       if (restoreFocus) details.querySelector("summary")?.focus();
     }
 
     form() {
       const l = this.l, cfg = this.plan.settings;
       const states = this.card._hass.states || {};
-      const keys = Object.keys(states);
       const check = (key, label) => `<label class="check"><input name="${key}" type="checkbox" ${cfg[key]?"checked":""}>${label}</label>`;
       const input = (key, label, type, bounds = "") =>
         `<label>${label}<input class="inp" type="${type}" name="${key}" value="${esc(cfg[key])}" ${bounds}></label>`;
-      const entity = (key, title, domains) => {
-        const ids = domains.flatMap(domain => keys.filter(id => id.startsWith(domain + ".")).sort());
-        if (cfg[key] && !states[cfg[key]]) ids.unshift(cfg[key]);
-        return `<label>${title}<select class="sel" name="${key}"><option value="">${l.none}</option>${ids.map(id => {
-          const label = states[id]?.attributes?.friendly_name || (states[id] ? "" : l.missing);
-          return `<option value="${esc(id)}" ${cfg[key] === id ? "selected" : ""}>${esc(label)} · ${esc(id)}</option>`;
-        }).join("")}</select></label>`;
+      const entity = key => {
+        const choices = morningSources(this.card._hass,key,cfg[key]);
+        if (!choices.length) {
+          return key === "holiday" ? `<div><strong>${l.holiday}</strong><div class="sub">${l.noHoliday}
+            <a href="/config/integrations">${l.integrations}</a></div></div>` : "";
+        }
+        const options = choices.map(({id,name,previous}) => {
+          const duplicate = choices.some(item => item.name === name && item.id !== id);
+          const hint = !states[id] ? l.missing : previous ? l.previous :
+            key === "holiday" && id.startsWith("binary_sensor.") ? l.workday : "";
+          const label = name + (duplicate ? " · " + id : "") + (hint ? " · " + hint : "");
+          return `<option value="${esc(id)}" ${cfg[key] === id ? "selected" : ""}>${esc(label)}</option>`;
+        });
+        return `<div><label>${l[key]}<select class="sel" name="${key}"><option value="">${l.none}</option>
+          ${options.join("")}</select></label>${key === "holiday" ? `<div class="sub">${l.holidayHelp}</div>` : ""}</div>`;
       };
+      const hasExceptions = cfg.away || cfg.presence || cfg.holiday || cfg.vacation || cfg.from_date;
       this.el("settings").innerHTML = `<form class="section">
-        ${check("learn", l.learn)}
-        <div class="sub">${l.how} <span id="seedHelp" ${this.plan.can_seed ? "" : "hidden"}>${l.importHint}</span></div>
+        <div>${check("learn", l.learn)}
+        <div class="sub">${l.how} <span id="seedHelp" ${this.plan.can_seed ? "" : "hidden"}>${l.importHint}</span></div></div>
         <div id="fixedTime">${input("time",l.fixed,"time",'required min="04:00" max="13:59"')}</div>
         <div id="leadTime">${input("lead",l.lead,"number",'required min="1" max="60"')}</div>
         <fieldset><legend>${l.days}</legend><div class="days">${l.weekdays.map((wd,i)=>
           `<label>${wd}<input type="checkbox" name="days" value="${i}" ${cfg.days.includes(i)?"checked":""}></label>`
-        ).join("")}</div></fieldset>
-        ${entity("holiday",l.holiday,["calendar","binary_sensor"])}
-        <div class="sub">${l.holidayHelp}</div>
-        ${entity("presence",l.presence,["person","device_tracker","binary_sensor","input_boolean"])}
-        <div class="section">${check("vacation",l.vacation)}<div class="sub">${l.dates}</div></div>
-        <div class="pair">${input("from_date",l.from,"date")}${input("through_date",l.through,"date")}</div>
-        ${entity("away",l.away,["calendar","input_boolean","binary_sensor"])}
-        <div class="sub">${l.guards} ${l.saving}</div>
+        ).join("")}</div><div class="sub" id="daysHelp">${l.daysHelp}</div></fieldset>
+        <details class="options" ${hasExceptions ? "open" : ""}><summary>${l.exceptions}</summary><div>
+          ${entity("presence")}${entity("holiday")}
+          <div class="section"><strong>${l.reasons.vacation}</strong>
+            ${check("vacation",l.vacation)}<div class="sub">${l.dates}</div></div>
+          <div class="pair">${input("from_date",l.from,"date")}${input("through_date",l.through,"date")}</div>
+          ${entity("away")}
+          <div class="sub">${l.guards}</div>
+        </div></details>
+        <div class="sub">${l.saving}</div>
         <div class="bar"><button type="submit" class="btn active">${l.save}</button>
         <button type="button" class="btn" data-action="reset">${l.reset} (${esc(this.plan.sample_count ?? 0)})</button></div>
         <div role="status" class="notice" id="formMsg"></div>
@@ -2280,6 +2373,7 @@
         const learn = form.elements.learn.checked;
         this.el("fixedTime").hidden = form.elements.time.disabled = learn;
         this.el("leadTime").hidden = form.elements.lead.disabled = !learn;
+        this.el("daysHelp").hidden = !learn;
       };
       mode();
       form.oninput = () => {

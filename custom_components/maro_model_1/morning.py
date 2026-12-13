@@ -89,25 +89,20 @@ def _clock(minutes: int) -> str:
 
 
 def predict(day: date, samples: dict[str, int], today: date, cfg: dict | None = None) -> dict:
-    """Estimate from completed days. A noisy or stale cohort cannot start the machine."""
-    cutoff = (today - timedelta(days=HISTORY_DAYS)).isoformat()
-    pool = []
+    """Use only this weekday's first shots in the eight weeks preceding the target."""
+    cutoff = (day - timedelta(days=HISTORY_DAYS)).isoformat()
+    # A completed shot today can inform next week, never this morning's start.
+    end = min(day, today + timedelta(days=1)).isoformat()
+    cohort = []
     for key, minute in samples.items():
-        if not cutoff <= key < today.isoformat():
+        if not cutoff <= key < end:
             continue
         observed = date.fromisoformat(key)
-        if cfg and (
-            observed.weekday() not in cfg["days"] or cfg["from_date"] <= key <= cfg["through_date"]
-        ):
+        if observed.weekday() != day.weekday():
             continue
-        pool.append((observed, minute))
-    same = [(d, m) for d, m in pool if d.weekday() == day.weekday()]
-    group = "weekday" if day.weekday() < 5 else "weekend"
-    if len(same) >= MIN_DAYS:
-        group = "same"
-        cohort = same
-    else:
-        cohort = [(d, m) for d, m in pool if (d.weekday() < 5) == (day.weekday() < 5)]
+        if cfg and cfg["from_date"] <= key <= cfg["through_date"]:
+            continue
+        cohort.append((observed, minute))
     times = [m for _, m in cohort]
     center = median(times) if times else None
     deviation = median(abs(t - center) for t in times) if times else None
@@ -119,7 +114,7 @@ def predict(day: date, samples: dict[str, int], today: date, cfg: dict | None = 
     elif deviation > 30:
         reason = "irregular"
     return {
-        "group": group,
+        "group": "same",
         "count": len(times),
         "median": _clock(int(center)) if times else None,
         "spread": deviation,
@@ -325,6 +320,8 @@ class MorningPlan:
             "enabled": self.data["enabled"],
             "revision": self.data["revision"],
             "days": forecasts,
+            "minimum_samples": MIN_DAYS,
+            "recorded_today": today.isoformat() in self.data["samples"],
             "last": self.data["last"],
             "seeded": self.data["seeded"],
             "sample_count": len(self.data["samples"]),
