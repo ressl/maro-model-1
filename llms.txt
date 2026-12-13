@@ -1,0 +1,15 @@
+# MARO Model 1 for Home Assistant
+
+> Home Assistant integration for local control, optional MARO Home shot history, dashboard cards and espresso automations.
+
+## Documentation
+
+- [README](https://raw.githubusercontent.com/ressl/maro-model-1/main/README.md): What the project does and how to get started.
+- [Agent guide](https://raw.githubusercontent.com/ressl/maro-model-1/main/AGENTS.md): Repository layout, constraints and verification steps.
+- [Integration](https://raw.githubusercontent.com/ressl/maro-model-1/main/custom_components/maro_model_1/manifest.json): Integration metadata and dependencies.
+- [Local dashboard](https://raw.githubusercontent.com/ressl/maro-model-1/main/dashboards/maro_model_1_local_dashboard.yaml): Views that use local data.
+- [Combined dashboard](https://raw.githubusercontent.com/ressl/maro-model-1/main/dashboards/maro_model_1_with_mahlkoenig_dashboard.yaml): Machine and grinder views.
+- [Contributing](https://raw.githubusercontent.com/ressl/maro-model-1/main/CONTRIBUTING.md): Checks and testing expectations.
+- [Accessibility](https://raw.githubusercontent.com/ressl/maro-model-1/main/ACCESSIBILITY.md): Current limitations and how to report a barrier.
+- [Security policy](https://raw.githubusercontent.com/ressl/maro-model-1/main/SECURITY.md): How to report a concern privately.
+- [Licence](https://raw.githubusercontent.com/ressl/maro-model-1/main/LICENSE): Licence text for this project.

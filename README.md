@@ -1,6 +1,5 @@
 # MARO Model 1 for Home Assistant
 
-<!-- ressl-badges -->
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ressl&repository=maro-model-1&category=integration)
 [![GitHub Release](https://badgen.net/github/tag/ressl/maro-model-1?color=90218A&label=release)](https://github.com/ressl/maro-model-1/releases)
 [![HACS Custom](https://badgen.net/badge/HACS/Custom/41BDF5)](https://hacs.xyz/)
@@ -11,6 +10,12 @@
 Preheat your MARO Model 1, switch brew profiles and automate your morning routine from Home Assistant. Local control works over your LAN with firmware 2.2+. Connect [MARO Home](https://home.maro.coffee) for shot curves, extraction analysis, maintenance reminders and energy and water totals.
 
 [Installation](#installation) · [Upgrading](#upgrading) · [Dashboard cards](#dashboard-cards) · [Blueprints](#automation-blueprints) · [Services and events](#services-and-events)
+
+[Agent guide](https://github.com/ressl/maro-model-1/blob/main/AGENTS.md) · [Documentation index](https://ressl.github.io/maro-model-1/llms.txt)
+
+**Which mode should I choose?** Start with local control for preheating and
+brew events on the LAN. Choose hybrid if you also want shot history and
+curves. The [mode table](#choose-your-mode) compares those options with cloud-only access.
 
 ![MARO Model 1 cockpit and shot viewer with pressure and flow curves](docs/images/cockpit-and-shotviewer.png)
 
@@ -178,16 +183,18 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 - **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator) (Copyright © 2026 ElFerminador and contributors — full license text in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
 
-## Author, Support & License
+## Author and licence
 
-Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch) · [@ressl](https://github.com/ressl) · [GitHub Sponsors](https://github.com/sponsors/ressl)).
-
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/ressl)
-
-If this integration makes your daily espresso routine better, consider supporting development.
+Created and maintained by **Robert Ressl** ([ressl.ch](https://ressl.ch) · [@ressl](https://github.com/ressl)).
 
 Licensed under the [MIT License](LICENSE).
 
 ## Disclaimer
 
 This is an unofficial community integration. MARO Coffee Engineering GmbH does not maintain, endorse, or support it. Please report integration issues on [GitHub](https://github.com/ressl/maro-model-1/issues).
+
+## Support the project
+
+If this helped you, [star the repository](https://github.com/ressl/maro-model-1) to help others find it.
+You can also support ongoing work through [GitHub Sponsors](https://github.com/sponsors/ressl)
+or [Buy Me a Coffee](https://buymeacoffee.com/ressl). Both are optional.
