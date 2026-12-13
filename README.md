@@ -155,7 +155,13 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 
 ## Troubleshooting
 
-For intermittent LAN failures, check the machine status and download diagnostics from **Settings → Devices & services → MARO Model 1 → ⋮**. A successful poll can report an offline machine. Look for `local.last_error_type`, `local.last_error_errno` and `local.consecutive_failures`. The last authentication failure includes its source, code and timestamp. Review the file before attaching it to a [GitHub issue](https://github.com/ressl/maro-model-1/issues).
+For intermittent LAN failures, check the machine status and download diagnostics from **Settings → Devices & services → MARO Model 1 → ⋮**. A successful poll can report an offline machine. Look for `local.last_error_type`, `local.last_error_errno` and `local.consecutive_failures`. The last authentication failure includes its source, code and timestamp. In a [bug report](https://github.com/ressl/maro-model-1/issues/new?template=bug_report.yml), share only relevant, redacted values. Keep the full file private.
+
+## Community
+
+You can [open an issue](https://github.com/ressl/maro-model-1/issues/new/choose) in English or German. For security concerns, please [contact the maintainer privately](https://github.com/ressl/maro-model-1/security/policy).
+
+[Contributing](https://github.com/ressl/maro-model-1/blob/main/CONTRIBUTING.md) · [Code of conduct](https://github.com/ressl/maro-model-1/blob/main/CODE_OF_CONDUCT.md) · [Accessibility and barrier reports](https://github.com/ressl/maro-model-1/blob/main/ACCESSIBILITY.md)
 
 ## Development & Testing
 

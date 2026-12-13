@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a problem with setup, connectivity, cards, automations or data.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German is welcome. **This issue will be public.**
+        For security concerns, please [contact the maintainer privately](https://github.com/ressl/maro-model-1/security/policy).
+        Leave out passwords, tokens, codes, email and network addresses, device IDs, private links and QR codes.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you expected and what you saw instead. Name the affected card, action or entity if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If the problem is intermittent, describe when it happens, how often and what restores normal operation.
+      placeholder: |
+        1. Open the local cockpit while the machine is asleep.
+        2. Wake the machine using its own controls.
+        3. Check the status displayed in Home Assistant.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection mode
+      options:
+        - Local only
+        - Hybrid (local and MARO Home)
+        - Cloud only (MARO Home)
+        - Setup incomplete, unknown or unrelated
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Integration and Home Assistant Core versions
+      description: Include the last working integration version if this started after an update.
+      placeholder: "MARO integration …, Home Assistant Core …"
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: |
+        For a dashboard problem, include the browser or Companion app, device and layout.
+        For a connection problem, mention the machine state and whether a smart plug was involved.
+        From diagnostics, share only the relevant values of `local.last_error_type`, `local.last_error_errno` and `local.consecutive_failures`.
+        Omit complete logs and diagnostic files.

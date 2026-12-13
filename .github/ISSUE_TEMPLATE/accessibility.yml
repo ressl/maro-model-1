@@ -1,0 +1,22 @@
+name: Accessibility barrier
+description: Tell us what got in the way when using the integration or reading the documentation.
+labels: [accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German is welcome. **This issue will be public.**
+        Please omit personal and medical details. No screenshots are required.
+        You can also [report a barrier by email](https://github.com/ressl/maro-model-1/blob/main/ACCESSIBILITY.md#report-a-barrier).
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do and what got in the way?
+      description: Name the page, card or control if you know it. Tell us what would have helped.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant settings or tools
+      description: If helpful, mention your browser or app, input method, zoom level, theme or assistive technology.

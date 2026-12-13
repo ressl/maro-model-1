@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a change to the integration, cards, dashboards or blueprints.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German is welcome. **This issue will be public.**
+        Use fictional examples and omit private account, machine and network details.
+        [Report security concerns privately](https://github.com/ressl/maro-model-1/security/policy).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: Describe the task and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: How would it work?
+      description: An example of the desired behavior, a dashboard interaction or an automation is helpful.
+  - type: input
+    id: setup
+    attributes:
+      label: Relevant setup
+      description: Mention the connection mode, affected card or blueprint if it matters.
