@@ -45,6 +45,8 @@ curves. The [mode table](#choose-your-mode) compares those options with cloud-on
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
+**New in 2.8.0** — You can install this version while your machine is still on firmware 2.2. The integration keeps your connection, cloud preference, morning plan and learned times. When the machine starts serving API v1 with firmware 2.2.1, the cockpit automatically shows the new connection and update details. No new token or dashboard YAML is needed. The integration does not install machine firmware.
+
 **New in 2.7.1** — Morning preheat learns seven separate routines. Existing samples and settings carry over. Some days may now show **Learning** until that weekday has three samples. The cockpit shows progress and start times for all seven days, with a shorter list of relevant options for holidays, vacation and presence. No dashboard YAML changes are required for this update.
 
 **New in 2.7.0** — The existing cockpit card adds cloud controls and a morning plan for administrators. Learning and automatic start are off by default. Existing Home Assistant automations keep running independently. The [updated templates](#dashboards) also hide cloud-dependent tiles, graphs and badges while sync is paused. Home Assistant keeps your saved dashboard YAML, so apply those visibility conditions separately.
@@ -69,12 +71,15 @@ actions:
 
 ![Local cockpit and cascading brew profile selector](docs/images/local-cockpit.png)
 
-- **Discovery and connection** — Home Assistant discovers `mm1-*` DHCP hostnames. A saved MAC address lets the integration follow IPv4 address changes. A manual host change clears the previous binding.
+- **Discovery and connection** — Home Assistant discovers `mm1-*` DHCP hostnames and the `_maro._tcp.local.` mDNS service for model `mm1` on port 443. A saved MAC address lets the integration follow IPv4 address changes. A manual host change clears the previous binding.
 - **TLS** — The integration pins the local certificate over TLS 1.3. Firmware 2.2 machines can share a certificate, so also verify the machine address. If a certificate changes, review its SHA-256 fingerprint in Repairs or Reconfigure before trusting it.
-- **Status and alerts** — With default adaptive polling, the integration checks active states every 2 seconds, idle states every 10 seconds and sleeping or offline machines every 30 seconds. The integration tracks 18 states and exposes separate alerts for an empty tank, a fault, brewing and readiness.
+- **Firmware 2.2** — The cockpit shows **Periodic checks** and **Classic API**. Default adaptive polling checks active states every 2 seconds, idle states every 10 seconds and sleeping or offline machines every 30 seconds. A successful classic status read requires no API v1 probes.
+- **Firmware 2.2.1** — The integration recognizes the machine's redirect to `/api/v1/` or checks the alternate status endpoint if the current one returns 404. With Python 3.13 or later, one local event stream (SSE) delivers status changes and profile updates. The cockpit shows a live connection after the first status event. If the stream stops or misses a heartbeat, regular polling resumes while the integration reconnects. Python 3.12 uses polling on both firmware versions.
+- **Machine updates** — API v1 can report the app version, OS version and update phase even when MARO Home sync is paused. Confirm installation on the machine when an update is ready. During installation the cockpit disables machine controls and the integration skips scheduled morning starts and auto-sleep.
+- **Status and alerts** — The integration tracks 18 states and exposes separate alerts for an empty tank, a fault, brewing and readiness.
 - **Power and timing** — Use the preheat and sleep buttons or the power switch. Set auto-sleep to 0–240 minutes after the machine becomes idle or preheated. Zero disables it.
 - **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine.
-- **Brew history** — The local brew event entity reports the selected profile and estimated duration. The local shot counter survives Home Assistant restarts. Duration accuracy depends on the polling interval.
+- **Brew history** — The local brew event entity reports the selected profile and estimated duration. Live events let the morning plan observe short brews that could fall between polls. Duration estimates depend on when Home Assistant receives each state change. The local shot counter survives Home Assistant restarts.
 
 ## Morning preheat
 
@@ -174,6 +179,8 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 
 ### Local REST API Entities (Firmware 2.2+)
 - **Sensors:** `machine_status` (18 states incl. `offline`), `active_profile`, `active_coffee`, `active_roaster`, `active_mode`, `last_brew_duration`, `local_shots_total`
+- **Connection** — The `machine_status` attributes include `connection_mode` (`sse`, `polling`, `offline`) and `api_version` (`legacy` or the reported version once connected).
+- **API v1 diagnostics** — `local_app_version`, `local_os_version` and `local_update_state` (`idle`, `downloading`, `ready`, `installing`) appear after API v1 is detected. An empty version from the machine appears as unknown.
 - **Event:** `event.brew` (`brew_started`, `brew_completed`)
 - **Binary Sensors:** `water_tank_empty`, `machine_fault`, `brewing`, `ready`
 - **Switch & Number:** `machine_power` (`turn_on` = preheat, `turn_off` = sleep), `number.auto_sleep_minutes` (0–240 min)
@@ -191,6 +198,8 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 </details>
 
 ## Troubleshooting
+
+If the cockpit switches from live updates to polling, check whether the machine status still changes. A stream interruption can leave regular status requests working. The diagnostics include `local.stream_disconnects`, `local.last_stream_event` and `local.stream_error`. For a LAN outage, `local.last_contact` and `local.last_outage` help match a failure and its recovery to router logs. These details cover the current integration session.
 
 For intermittent LAN failures, check the machine status and download diagnostics from **Settings → Devices & services → MARO Model 1 → ⋮**. A successful poll can report an offline machine. Look for `local.last_error_type`, `local.last_error_errno` and `local.consecutive_failures`. The last authentication failure includes its source, code and timestamp. In a [bug report](https://github.com/ressl/maro-model-1/issues/new?template=bug_report.yml), share only relevant, redacted values. Keep the full file private.
 
@@ -213,6 +222,7 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 ## Credits & Acknowledgments
 
+- **Local live updates** use [MARO-COFFEE/maro-python-api](https://github.com/MARO-COFFEE/maro-python-api/tree/v1.0.0) (`maro-api` 1.0.0, MIT).
 - **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator) (Copyright © 2026 ElFerminador and contributors — full license text in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
 
 ## Author and licence

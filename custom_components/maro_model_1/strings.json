@@ -100,6 +100,8 @@
       "unknown": "Unexpected error occurred during setup. Check Home Assistant logs for details."
     },
     "abort": {
+      "unsupported_device": "This device does not advertise a MARO Model 1 API.",
+      "already_in_progress": "This machine is already being set up.",
       "already_configured": "This MARO Model 1 machine or account is already configured.",
       "reauth_successful": "Re-authentication with MARO Model 1 succeeded.",
       "reconfigure_successful": "MARO Model 1 configuration updated successfully.",
@@ -127,6 +129,21 @@
   },
   "entity": {
     "sensor": {
+      "local_app_version": {
+        "name": "Machine app version"
+      },
+      "local_os_version": {
+        "name": "Machine OS version"
+      },
+      "local_update_state": {
+        "name": "Machine update",
+        "state": {
+          "idle": "No update in progress",
+          "downloading": "Downloading",
+          "ready": "Ready to install",
+          "installing": "Installing"
+        }
+      },
       "machine_status": {
         "name": "Machine status",
         "state": {

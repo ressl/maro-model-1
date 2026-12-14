@@ -2355,8 +2355,26 @@ wheels = [
 ]
 
 [[package]]
+name = "maro-api"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp", version = "3.11.16", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13.2'" },
+    { name = "aiohttp", version = "3.13.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13.2'" },
+    { name = "cryptography", version = "44.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13.2'" },
+    { name = "cryptography", version = "46.0.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13.2'" },
+    { name = "mashumaro" },
+    { name = "zeroconf", version = "0.146.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13.2'" },
+    { name = "zeroconf", version = "0.148.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13.2'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/72/81/535f4c77cc3945891d9c86bb3e44885680467b1ee380f37d66e93d1b2406/maro_api-1.0.0.tar.gz", hash = "sha256:4a9a2b0297bd8f90456d20ec52c9b1a9e9a5eac53f0350fe55f5a4532fdd7b1e", size = 23829, upload-time = "2026-12-14T17:40:30.544Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fd/b3/3e9e8826056bf3d30ddfacca796224dd81c978b5f1133a1ee867be53d8c0/maro_api-1.0.0-py3-none-any.whl", hash = "sha256:b177a5020961dbee6bbf9c2f9ad03708317aaee1cd72ffd284f0fcdaa1557e2a", size = 13512, upload-time = "2026-12-14T17:40:29.478Z" },
+]
+
+[[package]]
 name = "maro-model-1-ha"
-version = "2.7.1"
+version = "2.8.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -2365,6 +2383,7 @@ dev = [
     { name = "homeassistant", version = "2025.1.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "homeassistant", version = "2025.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and python_full_version < '3.13.2'" },
     { name = "homeassistant", version = "2026.2.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13.2'" },
+    { name = "maro-api", marker = "python_full_version >= '3.13'" },
     { name = "pytest", version = "8.3.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "pytest", version = "8.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and python_full_version < '3.13.2'" },
     { name = "pytest", version = "9.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13.2'" },
@@ -2385,6 +2404,7 @@ dev = [
 dev = [
     { name = "aioresponses", specifier = ">=0.7.8" },
     { name = "homeassistant", specifier = ">=2025.1.0" },
+    { name = "maro-api", marker = "python_full_version >= '3.13'", specifier = "==1.0.0" },
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", specifier = ">=0.24.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },

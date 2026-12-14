@@ -66,6 +66,29 @@ class MaroLocalSensorDescription(SensorEntityDescription):
     attr_fn: Callable[[MaroLocalData, MaroDataUpdateCoordinator], dict[str, Any]] | None = None
 
 
+LOCAL_FIRMWARE_SENSORS = (
+    MaroLocalSensorDescription(
+        key="local_app_version",
+        translation_key="local_app_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.firmware.get("app_version"),
+    ),
+    MaroLocalSensorDescription(
+        key="local_os_version",
+        translation_key="local_os_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.firmware.get("os_version"),
+    ),
+    MaroLocalSensorDescription(
+        key="local_update_state",
+        translation_key="local_update_state",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=["idle", "downloading", "ready", "installing"],
+        value_fn=lambda d: d.firmware.get("update_state"),
+    ),
+)
+
 LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
     MaroLocalSensorDescription(
         key="machine_status",
@@ -74,6 +97,7 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         options=list(LOCAL_MACHINE_STATUSES),
         value_fn=lambda d: d.status,
         attr_fn=lambda d, h: {
+            **h.local_coordinator.connection_details,
             "is_awake": d.is_awake,
             "is_ready": d.is_ready,
             "is_busy": d.is_busy,
@@ -790,6 +814,22 @@ async def async_setup_entry(
         for local_desc in LOCAL_SENSORS:
             entities.append(MaroLocalSensor(coordinator, local_desc))
         entities.append(MaroLocalShotCounterSensor(coordinator))
+        local = coordinator.local_coordinator
+        firmware_added = local.local_api.versioned is True
+
+        @callback
+        def _add_firmware_sensors() -> None:
+            nonlocal firmware_added
+            if not firmware_added and local.local_api.versioned is True:
+                firmware_added = True
+                async_add_entities(
+                    [MaroLocalSensor(coordinator, desc) for desc in LOCAL_FIRMWARE_SENSORS]
+                )
+
+        if firmware_added:
+            entities.extend(MaroLocalSensor(coordinator, desc) for desc in LOCAL_FIRMWARE_SENSORS)
+        else:
+            entry.async_on_unload(local.async_add_listener(_add_firmware_sensors))
 
     added_machine_sensors: set[tuple[str, str]] = set()
 

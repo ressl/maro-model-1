@@ -267,6 +267,8 @@ class MorningPlan:
         plug = self.hub.smart_plug_switch_entity
         if plug and not self.hass.states.is_state(plug, "on"):
             return "plug"
+        if self.local.local_api.update_state == "installing":
+            return "updating"
         if (
             not self.local.last_update_success
             or not self.local.data

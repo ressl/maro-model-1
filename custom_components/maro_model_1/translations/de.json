@@ -100,6 +100,8 @@
       "unknown": "Unerwarteter Fehler bei der Einrichtung. Details findest du im Home-Assistant-Protokoll."
     },
     "abort": {
+      "unsupported_device": "Das Gerät meldet sich nicht als MARO Model 1.",
+      "already_in_progress": "Die Einrichtung dieser Maschine läuft bereits.",
       "already_configured": "Diese MARO Model 1 oder dieses Konto ist bereits eingerichtet.",
       "reauth_successful": "Erneute Anmeldung bei MARO Model 1 erfolgreich.",
       "reconfigure_successful": "MARO Model 1 Konfiguration erfolgreich aktualisiert.",
@@ -127,6 +129,21 @@
   },
   "entity": {
     "sensor": {
+      "local_app_version": {
+        "name": "App-Version der Maschine"
+      },
+      "local_os_version": {
+        "name": "Betriebssystem der Maschine"
+      },
+      "local_update_state": {
+        "name": "Update der Maschine",
+        "state": {
+          "idle": "Kein Update aktiv",
+          "downloading": "Wird heruntergeladen",
+          "ready": "Bereit zur Installation",
+          "installing": "Wird installiert"
+        }
+      },
       "machine_status": {
         "name": "Maschinenstatus",
         "state": {

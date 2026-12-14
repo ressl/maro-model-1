@@ -327,6 +327,9 @@ async def test_offline_poll_diagnostics_and_recovery(
             diag = await async_get_config_entry_diagnostics(hass, entry)
             assert diag["local"]["last_error_type"] == "ClientConnectorError"
             assert diag["local"]["last_error_errno"] == errno.ECONNREFUSED
+            assert diag["local"]["connection_mode"] == "offline"
+            outage = diag["local"]["last_outage"]
+            assert outage["errno"] == errno.ECONNREFUSED and "recovered_at" not in outage
 
             mocked.get(f"{BASE}/api/status", exception=unreachable)
             mocked.get(f"{BASE}/api/status", exception=unreachable)
@@ -356,6 +359,10 @@ async def test_offline_poll_diagnostics_and_recovery(
             assert local.data.status == "sleeping"
             assert local.consecutive_failures == 0
             assert local.last_error_type is None and local.last_error_errno is None
+            recovered = (await async_get_config_entry_diagnostics(hass, entry))["local"]
+            assert recovered["connection_mode"] == "polling"
+            assert recovered["last_outage"]["started_at"] == outage["started_at"]
+            assert recovered["last_outage"]["recovered_at"] == recovered["last_contact"]
 
 
 async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(hass) -> None:

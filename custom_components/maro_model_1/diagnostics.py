@@ -79,9 +79,12 @@ async def async_get_config_entry_diagnostics(
         local_diag.update(
             {
                 "last_update_success": lcoord.last_update_success,
+                **lcoord.connection_details,
+                "last_contact": lcoord.last_contact.isoformat() if lcoord.last_contact else None,
+                "last_outage": lcoord.last_outage,
+                "stream_disconnects": lcoord.live.disconnects,
+                "last_stream_event": lcoord.live.last_event,
                 "consecutive_failures": lcoord.consecutive_failures,
-                "last_error_type": lcoord.last_error_type,
-                "last_error_errno": lcoord.last_error_errno,
                 "verify_ssl": lcoord.local_api.verify_ssl,
                 "tls_pinned": bool(pinned_cert),
                 "status": ldata.status if ldata else None,

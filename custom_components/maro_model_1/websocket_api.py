@@ -98,6 +98,7 @@ def _serialize_local(coord: MaroDataUpdateCoordinator) -> dict[str, Any] | None:
     prof_dict = local_data.profiles_response.to_dict()
     return {
         "host": coord.local_host,
+        **local_coord.connection_details,
         "available": bool(local_coord.last_update_success and not local_data.is_offline),
         "is_offline": local_data.is_offline,
         "status": local_data.status,

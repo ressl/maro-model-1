@@ -36,6 +36,11 @@ try:
 except ImportError:  # pragma: no cover - Home Assistant 2024.12 compatibility
     from homeassistant.components.dhcp import DhcpServiceInfo  # type: ignore[no-redef]
 
+try:
+    from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+except ImportError:  # pragma: no cover - Home Assistant 2024.12 compatibility
+    from homeassistant.components.zeroconf import ZeroconfServiceInfo  # type: ignore[no-redef]
+
 from .api import MaroApiClient, MaroApiError
 from .auth import (
     MaroAuthClient,
@@ -163,6 +168,10 @@ def _is_ipv4_literal(host_part: str) -> bool:
         return False
 
 
+def _discovery_host(raw: str) -> str:
+    return _host_without_port(raw).rstrip(".").removesuffix(".local")
+
+
 def _replace_host_preserving_port(current_host: str, new_ip: str) -> str:
     """Replace the host portion of `host[:port]` or `[ipv6][:port]` while keeping any custom port."""
     cleaned = current_host.strip()
@@ -202,6 +211,40 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow handler."""
         return MaroModel1OptionsFlow()
 
+    def is_matching(self, other_flow: MaroModel1ConfigFlow) -> bool:
+        """Merge concurrent DHCP and mDNS announcements for the same machine."""
+        return bool(self._discovered_host and self._discovered_host == other_flow._discovered_host)
+
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> ConfigFlowResult:
+        """Offer a local setup form without moving an existing entry or sending a token."""
+        service = "_maro._tcp.local."
+        name = discovery_info.name.removesuffix("." + service)
+        if (
+            discovery_info.type != service
+            or discovery_info.properties.get("model") != "mm1"
+            or discovery_info.port != 443
+            or not name
+            or name == discovery_info.name
+        ):
+            return self.async_abort(reason="unsupported_device")
+        host = _replace_host_preserving_port("", discovery_info.host)
+        candidates = {str(addr) for addr in discovery_info.ip_addresses}
+        candidates.update({discovery_info.host, _discovery_host(discovery_info.hostname)})
+        for entry in self._async_current_entries():
+            configured = entry.data.get(CONF_LOCAL_HOST)
+            if configured and _discovery_host(configured) in candidates:
+                return self.async_abort(reason="already_configured")
+        self._discovered_host = host
+        self._discovered_hostname = name
+        if self.hass.config_entries.flow.async_has_matching_flow(self):
+            return self.async_abort(reason="already_in_progress")
+        await self.async_set_unique_id(f"mdns_{name.lower()}")
+        self._abort_if_unique_id_configured()
+        self.context["title_placeholders"] = {"name": name}
+        return await self.async_step_local()
+
     async def async_step_dhcp(
         self, discovery_info: DhcpServiceInfo
     ) -> ConfigFlowResult:
@@ -227,14 +270,10 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
 
         # 2. Match existing manual/hybrid entries by IP or hostname (with or without .local) and link their MAC
-        def _normalize_match_host(raw: str) -> str:
-            h = _host_without_port(raw).rstrip(".")
-            return h[:-6] if h.endswith(".local") else h
-
-        candidate_hosts = {_normalize_match_host(h) for h in (ip, hostname) if h}
+        candidate_hosts = {_discovery_host(h) for h in (ip, hostname) if h}
         for existing in self._async_current_entries():
             configured = str(existing.data.get(CONF_LOCAL_HOST) or "").strip()
-            if configured and _normalize_match_host(configured) in candidate_hosts:
+            if configured and _discovery_host(configured) in candidate_hosts:
                 if not existing.data.get(CONF_LOCAL_MAC):
                     self.hass.config_entries.async_update_entry(
                         existing,
@@ -248,6 +287,8 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
 
         self._discovered_host = ip
+        if self.hass.config_entries.flow.async_has_matching_flow(self):
+            return self.async_abort(reason="already_in_progress")
         self._discovered_hostname = hostname or None
         self._discovered_mac = mac
         self.context["title_placeholders"] = {"name": hostname or ip}
@@ -524,8 +565,9 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._update_local_settings(target, local_data), None, ""
 
         # A user can edit the address prefilled by the DHCP discovery step.
-        if self._discovered_mac and CONF_LOCAL_MAC not in local_data:
+        if self._discovered_host and _host_without_port(host) != _host_without_port(self._discovered_host):
             await self.async_set_unique_id(None)
+            self._discovered_hostname = None
 
         # Prevent duplicate entries for the same host before branching to Cloud or creating
         self._async_abort_entries_match({CONF_LOCAL_HOST: host})
@@ -563,7 +605,11 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         unique_id = entry.unique_id
         if changed:
             # Preserve account IDs and stable entity IDs (based on entry_id).
-            if unique_id and (unique_id == old_mac or unique_id == f"local_{old_host.lower()}"):
+            if unique_id and (
+                unique_id == old_mac
+                or unique_id == f"local_{old_host.lower()}"
+                or unique_id.startswith("mdns_")
+            ):
                 unique_id = f"local_{host.lower()}" if host else f"entry_{entry.entry_id}"
                 if any(
                     other.entry_id != entry.entry_id and other.unique_id == unique_id

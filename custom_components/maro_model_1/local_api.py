@@ -1,11 +1,4 @@
-"""Async local HTTPS REST API client for MARO Model 1 (Firmware 2.2+).
-
-Implements the machine's OpenAPI 3.1.0 REST API v1 served on port 443 (TLS 1.3):
-  - GET  /api/status    — Live machine status (17 states)
-  - POST /api/action    — Wake & preheat (`preheat`) or send to sleep (`sleep`)
-  - GET  /api/profiles  — All diary brew profiles and the currently active profile ID
-  - POST /api/profiles  — Select a brew profile as active (`roaster/coffee/profile`)
-"""
+"""Local HTTPS transport for both the original 2.2 API and the versioned API."""
 
 from __future__ import annotations
 
@@ -15,10 +8,15 @@ import errno
 import logging
 import re
 import ssl
+import sys
+import time
 from typing import Any
 from urllib.parse import urlparse
 
 import aiohttp
+
+if sys.version_info >= (3, 13):
+    import maro_api
 
 from .const import (
     INTEGRATION_VERSION,
@@ -32,6 +30,11 @@ from .tls import MARO_CERT_HOSTNAME, split_host_port
 _LOGGER = logging.getLogger(__name__)
 
 PROFILE_ID_RE = re.compile(r"^[0-9]+/[0-9]+/[0-9]+$")
+UPDATE_STATES = ("downloading", "ready", "installing")
+
+
+class _MovedToV1(Exception):
+    """The machine returned its documented 308 for this exact operation."""
 
 
 class MaroLocalApiError(Exception):
@@ -225,6 +228,10 @@ class MaroLocalApiClient:
         self._verify_ssl = verify_ssl or ssl_context is not None
         self._ssl_context = ssl_context
         self._server_hostname = server_hostname
+        self.versioned = False
+        self.info: dict[str, str | int] = {}
+        self.update_state: str | None = None
+        self._next_info = 0.0
         self._timeout = aiohttp.ClientTimeout(
             total=timeout_seconds,
             connect=min(5.0, timeout_seconds),
@@ -264,7 +271,35 @@ class MaroLocalApiClient:
         *,
         json_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Execute an authenticated HTTPS request against the local MARO REST API."""
+        """Learn the API from a real response, without probing legacy machines."""
+        v1_path = path.replace("/api/", "/api/v1/", 1)
+        try:
+            return await self._request_path(
+                method, v1_path if self.versioned else path, json_data=json_data
+            )
+        except _MovedToV1:
+            use_v1 = True
+        except MaroLocalNotFoundError:
+            # Only a read of the status resource can detect a firmware rollback
+            # or a v1-only machine. A 404 on a profile selection is final.
+            if method != "GET" or path != "/api/status":
+                raise
+            use_v1 = not self.versioned
+        try:
+            data = await self._request_path(
+                method, v1_path if use_v1 else path, json_data=json_data
+            )
+        except _MovedToV1 as err:
+            raise MaroLocalApiError("Inconsistent API version response") from err
+        self.versioned = use_v1
+        self.info = {}
+        self._next_info = 0.0
+        return data
+
+    async def _request_path(
+        self, method: str, path: str, *, json_data: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Execute one operation on the configured host. Only GETs can be retried."""
         url = f"{self._base_url}{path}"
         headers = {
             "Authorization": f"Bearer {self._api_token}",
@@ -276,6 +311,7 @@ class MaroLocalApiClient:
             "json": json_data,
             "headers": headers,
             "timeout": self._timeout,
+            "allow_redirects": False,
         }
         if self._ssl_context is not None:
             request_kwargs["ssl"] = self._ssl_context
@@ -295,6 +331,15 @@ class MaroLocalApiClient:
                     url,
                     **request_kwargs,
                 ) as resp:
+                    if 300 <= resp.status < 400:
+                        moved = path.replace("/api/", "/api/v1/", 1)
+                        if (
+                            resp.status == 308
+                            and path in {"/api/status", "/api/profiles", "/api/action"}
+                            and resp.headers.get("Location") in (moved, self._base_url + moved)
+                        ):
+                            raise _MovedToV1
+                        raise MaroLocalApiError("Unexpected local API redirect", status=resp.status)
                     if resp.status == 401:
                         raise MaroLocalAuthError(
                             "Local API rejected the Bearer token (HTTP 401)", status=401
@@ -371,12 +416,61 @@ class MaroLocalApiClient:
             f"Cannot connect to MARO Model 1 at {self._base_url}{path}"
         )
 
+    def invalidate_info(self) -> None:
+        """Re-read versions after a restart or the end of an update."""
+        self._next_info = 0.0
+
+    def event_client(self, pinned_pem: str) -> maro_api.MaroClient:
+        """Build the library's stream client in the executor using the same TLS pin."""
+        host, port = split_host_port(self._host)
+        return maro_api.MaroClient(
+            host,
+            self._api_token,
+            session=self._session,
+            port=port,
+            ca_cert=pinned_pem,
+            request_timeout=LOCAL_REQUEST_TIMEOUT_SECONDS,
+            stream_read_timeout=80,
+        )
+
+    def observe_update(self, state: str | None) -> None:
+        if self.update_state and not state:
+            self.invalidate_info()
+        self.update_state = state if state in UPDATE_STATES else None
+
+    @property
+    def info_due(self) -> bool:
+        return self.versioned and time.monotonic() >= self._next_info
+
+    async def async_refresh_info(self) -> None:
+        """Read optional local metadata independently of MARO Home."""
+        if not self.info_due:
+            return
+        self._next_info = time.monotonic() + 60
+        try:
+            data = await self._request_path("GET", "/api/v1/info")
+        except (MaroLocalAuthError, MaroLocalCertificateError):
+            raise
+        except MaroLocalApiError as err:
+            _LOGGER.debug("Machine information unavailable (%s)", type(err).__name__)
+            return
+        if data.get("model") != "mm1" or type(data.get("api_version")) is not int or data["api_version"] < 1:
+            return
+        self.info = {"api_version": data["api_version"]}
+        for key in ("app_version", "os_version"):
+            version = data.get(key)
+            if isinstance(version, str) and version.strip():
+                self.info[key] = version.strip()[:64]
+        if len(self.info) == 3:
+            self._next_info = time.monotonic() + 3600
+
     async def async_get_status(self) -> str:
         """GET /api/status — Return current machine status string."""
         data = await self._request("GET", "/api/status")
         status = str(data.get("status") or "").strip()
         if not status:
             raise MaroLocalApiError("Local API /api/status returned empty status")
+        self.observe_update(data.get("update"))
         return status
 
     async def async_send_action(self, action: str) -> str:
@@ -388,6 +482,7 @@ class MaroLocalApiClient:
         status = str(data.get("status") or "").strip()
         if not status:
             raise MaroLocalApiError("Local API /api/action returned empty status")
+        self.observe_update(data.get("update"))
         return status
 
     async def async_preheat(self) -> str:

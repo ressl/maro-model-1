@@ -295,6 +295,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MaroConfigEntry) -> bool
 
     # Periodic daily certificate expiry re-check (named @callback runs safely on event loop)
     if local_coordinator is not None:
+        local_coordinator.live.start()
 
         @callback
         def _async_daily_cert_check(_now: datetime) -> None:

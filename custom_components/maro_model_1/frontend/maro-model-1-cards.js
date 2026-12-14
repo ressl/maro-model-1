@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.7.1";
+  const VERSION = "2.8.0";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -42,6 +42,16 @@
       to_latest: "Zum letzten Bezug",
       load_error: "Bezug konnte nicht geladen werden.",
       firmware_unknown: "Update-Status unbekannt",
+      local_live: "Live verbunden",
+      local_poll: "Regelmäßige Abfragen",
+      local_classic: "Klassische API",
+      local_retry: "Live-Verbindung unterbrochen. Die Maschine wird weiter abgefragt.",
+      local_unreachable: "Maschine im Netzwerk nicht erreichbar. Prüfe die WLAN-Verbindung und die IP-Adresse am Display.",
+      local_wait: "Keine Antwort von der Maschine. Home Assistant versucht es erneut.",
+      local_repair: "Das Zertifikat der Maschine muss in Home Assistant geprüft werden.",
+      update_downloading: "Update wird heruntergeladen.",
+      update_ready: "Update bereit. Bestätige die Installation an der Maschine.",
+      update_installing: "Update wird installiert. Die Verbindung kann kurz ausfallen.",
       compare: "Vergleich",
       none: "Keiner",
       dose: "Dosis",
@@ -172,6 +182,16 @@
       to_latest: "Back to latest",
       load_error: "Could not load shot.",
       firmware_unknown: "Update status unknown",
+      local_live: "Live connection",
+      local_poll: "Periodic checks",
+      local_classic: "Classic API",
+      local_retry: "Live connection interrupted. Home Assistant is polling the machine.",
+      local_unreachable: "Machine unreachable on the network. Check Wi-Fi and the IP address on the machine.",
+      local_wait: "No response from the machine. Home Assistant will try again.",
+      local_repair: "Check the machine certificate in Home Assistant.",
+      update_downloading: "Downloading the update.",
+      update_ready: "Update ready. Confirm installation on the machine.",
+      update_installing: "Installing the update. The machine may disconnect briefly.",
       compare: "Compare",
       none: "None",
       dose: "Dose",
@@ -842,6 +862,9 @@
         "mark_latest_shot_recipe",
         "inspected_shot",
         "machine_status",
+        "local_update_state",
+        "local_os_version",
+        "local_app_version",
         "active_brew_profile",
         "active_profile",
         "machine_power",
@@ -2133,6 +2156,7 @@
       reasons: {
         vacation: "Urlaub", day_off: "Vorheizen für diesen Tag aus", unknown: "Sperrbedingung nicht verfügbar",
         holiday: "Feiertag oder arbeitsfrei", absent: "Anwesenheitsbedingung nicht erfüllt", plug: "Steckdose nicht eingeschaltet",
+        updating: "Die Maschine installiert gerade ein Update",
         brewed: "Heute schon gebrüht", not_sleeping: "Maschine nicht im Standby", changed: "Maschine geändert",
         few: "Lernt noch", stale: "Keine passenden Bezüge seit über 21 Tagen",
         irregular: "Abweichung über 30 Minuten", early: "Start vor 04:00 Uhr", passed: "Zeit verstrichen",
@@ -2180,6 +2204,7 @@
       reasons: {
         vacation: "Vacation", day_off: "Preheating off for this day", unknown: "Condition unavailable",
         holiday: "Holiday or non-workday", absent: "Selected presence is away", plug: "Plug is not on",
+        updating: "The machine is installing an update",
         brewed: "Already brewed", not_sleeping: "Machine is not asleep", changed: "Machine changed",
         few: "Still learning", stale: "No matching shots in the last 21 days",
         irregular: "Deviation over 30 minutes", early: "Start before 04:00", passed: "Time passed",
@@ -2572,6 +2597,32 @@
       }
     }
 
+    _connectionHtml(local) {
+      if (!local?.connection_mode) return "";
+      const h = this._labels;
+      const live = local.connection_mode === "sse";
+      const offline = !local.available || local.connection_mode === "offline";
+      const api = local.api_version === "legacy" ? t(h, "local_classic") :
+        Number.isInteger(local.api_version) ? "API v" + local.api_version : "";
+      const parts = [api];
+      if (local.app_version) parts.push("App " + local.app_version);
+      if (local.os_version) parts.push("OS " + local.os_version);
+      let hint = "";
+      if (offline) {
+        hint = t(h, local.last_error_type === "certificate" ? "local_repair" :
+          [101, 113].includes(local.last_error_errno) ? "local_unreachable" : "local_wait");
+      } else if (["ready","downloading","installing"].includes(local.update_state)) {
+        hint = t(h, "update_" + local.update_state);
+      } else if (!live && local.stream_error && !["python_version","no_pin"].includes(local.stream_error)) {
+        hint = t(h, "local_retry");
+      }
+      return `<div class="connection">
+        <span class="badge ${offline ? "warn" : live ? "ok" : ""}">${esc(t(h, offline ? "local_offline" : live ? "local_live" : "local_poll"))}</span>
+        <span>${esc(parts.filter(Boolean).join(" · "))}</span>
+        ${hint ? `<div class="connection-hint" role="status">${esc(hint)}</div>` : ""}
+      </div>`;
+    }
+
     _statusBadgeClass(local) {
       if (!local || !local.status || local.status === "offline") return "";
       if (!local.available) return "danger";
@@ -2667,16 +2718,18 @@
           : t(h, "local_offline")
         : "";
       const statusBadgeClass = hasLocal ? this._statusBadgeClass(local) : "";
+      const localDisabled = this._localBusy || !local?.available || local?.update_state === "installing";
 
       const localControlHtml = hasLocal
         ? `<div class="local-panel">
+            ${this._connectionHtml(local)}
             <div class="local-top">
               <div class="controls">
                 <button class="btn ${local.is_awake ? "active" : ""}" id="btn-preheat" ${
-                  this._localBusy || !local.available ? "disabled" : ""
+                  localDisabled ? "disabled" : ""
                 }>🔥 ${esc(t(h, "preheat"))}</button>
                 <button class="btn ${local.available && !local.is_awake ? "active" : ""}" id="btn-sleep" ${
-                  this._localBusy || !local.available ? "disabled" : ""
+                  localDisabled ? "disabled" : ""
                 }>🌙 ${esc(t(h, "sleep"))}</button>
               </div>
               ${
@@ -2690,7 +2743,7 @@
                 ? `<div class="profile-row">
                     <label class="kpi-label" for="sel-local-profile">${esc(t(h, "active_profile"))}</label>
                     <select class="sel" id="sel-local-profile" style="width:100%;" ${
-                      this._localBusy || !local.available ? "disabled" : ""
+                      localDisabled ? "disabled" : ""
                     }>
                       ${local.profiles
                         .map(
@@ -2750,8 +2803,9 @@
             padding: 6px 8px; border-radius: 12px; font-variant-numeric: tabular-nums;
             background: rgba(127,127,127,0.06); border: 1px solid var(--maro-border);
           }
-          .ring-card svg { flex: none; }
-          .ring-card .kpi-label { overflow-wrap: anywhere; }
+          .ring-card svg { flex: none; width: clamp(32px, calc(100% - 96px), 48px); height: auto; }
+          .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr)); }
+          .kpi .kpi-label, .kpi .kpi-val, .ring-card .kpi-label { white-space: normal; overflow-wrap: anywhere; }
           .ring-limit { font-size: 0.84rem; color: var(--maro-muted); }
           .plug-bar {
             display: flex; justify-content: space-between; align-items: center; gap: 10px;
@@ -2759,10 +2813,15 @@
             background: rgba(144, 33, 138, 0.1); border: 1px solid rgba(197, 91, 197, 0.28);
           }
           .local-panel {
-            display: grid; gap: 10px;
+            display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
             padding: 12px; margin-bottom: 14px; border-radius: 12px;
             background: rgba(127, 127, 127, 0.06); border: 1px solid var(--maro-border);
           }
+          .connection {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+            font-size: .82rem; color: var(--maro-muted); line-height: 1.45; overflow-wrap: anywhere;
+          }
+          .connection-hint { flex-basis: 100%; color: var(--maro-text); }
           .local-top {
             display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
           }
@@ -2787,7 +2846,7 @@
             <div class="controls">
               ${hasLocal ? `<span class="badge ${statusBadgeClass}">● ${esc(statusLabel)}</span>` : ""}
               ${
-                m
+                m && !local?.update_state && !local?.app_version
                   ? `<span class="badge ${!firmwareKnown ? "" : m.update_available ? "warn" : "ok"}">v${esc(m.version || "?")} · ${esc(
                       !firmwareKnown ? t(h, "firmware_unknown") : m.update_available ? `${t(h, "firmware_update")} ${m.latest_changelog_version}` : t(h, "firmware_ok")
                     )}</span>`

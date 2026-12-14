@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import logging
 import time
@@ -85,6 +85,7 @@ from .const import (
     SMART_PLUG_OFF_POLL_INTERVAL,
     UI_MODE_LABELS,
 )
+from .live import LiveUpdates
 from .local_api import (
     LocalProfile,
     LocalProfilesResponse,
@@ -177,6 +178,9 @@ class MaroLocalData:
     last_brew_duration: float | None = None
     session_brew_count: int = 0
     idle_since: datetime | None = None
+    # Include the metadata in coordinator equality so a firmware-only change
+    # also notifies entities, even when the machine stays asleep.
+    firmware: dict[str, str | int | None] = field(default_factory=dict)
 
     @property
     def profiles_response(self) -> LocalProfilesResponse:
@@ -244,6 +248,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             always_update=False,
         )
         self.local_api = local_api
+        self.live = LiveUpdates(self)
+        self.last_contact: datetime | None = None
+        self.last_outage: dict[str, Any] | None = None
         self._base_scan_interval: int = scan_interval
         self._adaptive_polling: bool = bool(
             config_entry.options.get(CONF_LOCAL_ADAPTIVE_POLLING, True)
@@ -252,6 +259,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             str(config_entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
         ) and not bool(config_entry.data.get(CONF_LOCAL_VERIFY_SSL, False))
         self._last_profiles_mono: float = float("-inf")
+        self._retry_profiles_at: float | None = None
         self._last_status: str | None = None
         self._force_profiles_next: bool = False
         self._on_brew_finished: Callable[[], None] | None = None
@@ -288,10 +296,29 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     def _reset_connection_failures(self) -> None:
         """Clear stale failure details after successful local communication."""
+        self.last_contact = dt_util.utcnow()
+        if self.last_outage and "recovered_at" not in self.last_outage:
+            self.last_outage["recovered_at"] = self.last_contact.isoformat()
         self._consecutive_failures = 0
         self._unreachable_since = None
         self._last_error_type = None
         self._last_error_errno = None
+
+    @property
+    def connection_details(self) -> dict[str, Any]:
+        """Local capabilities for entities, diagnostics and the cockpit, without IDs."""
+        api = self.local_api
+        v1 = api.versioned is True
+        offline = not self.data or self.data.is_offline or not self.last_update_success
+        return {
+            "connection_mode": "offline" if offline else "sse" if self.live.connected else "polling",
+            "api_version": 1 if v1 else "legacy" if self.last_contact else None,
+            **(api.info if v1 else {}),
+            "update_state": api.update_state if v1 and not offline else None,
+            "stream_error": self.live.last_error,
+            "last_error_errno": self.last_error_errno,
+            "last_error_type": self.last_error_type,
+        }
 
     @property
     def adaptive_polling_enabled(self) -> bool:
@@ -316,7 +343,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     def _update_adaptive_interval(self, status: str) -> None:
         """Adjust local polling interval dynamically based on live machine activity."""
-        if not self._adaptive_polling:
+        if self.live.connected and status != "offline":
+            # Every live status refreshes this watchdog. A missing heartbeat
+            # closes the stream first, then ordinary REST intervals take over.
+            target_s = 90
+        elif not self._adaptive_polling:
             target_s = self._base_scan_interval
         elif status in LOCAL_FAST_POLL_STATUSES:
             target_s = min(self._base_scan_interval, LOCAL_FAST_SCAN_INTERVAL)
@@ -355,6 +386,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         now_dt: datetime,
     ) -> MaroLocalData:
         """Handle expired pin vs mismatch: report offline, raise Repair issue, and keep polling."""
+        self.live.disconnect()
+        self._last_error_type = "certificate"
+        self._last_error_errno = None
         pinned_cert = str(self.config_entry.data.get(CONF_LOCAL_CERTIFICATE) or "").strip()
         pin_expired = False
         if pinned_cert:
@@ -485,6 +519,9 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         now_dt: datetime,
     ) -> MaroLocalData:
         """Refuse sending Bearer token over unverified TLS when an unknown cert is served."""
+        self.live.disconnect()
+        self._last_error_type = "certificate"
+        self._last_error_errno = None
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -520,6 +557,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
 
     def _record_local_auth_failure(self) -> None:
         """Identify the failing credential before starting a hybrid reauth flow."""
+        self.live.disconnect()
         host = self.local_api.host
         record_auth_failure(
             self.hass,
@@ -570,7 +608,65 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     async def _async_update_data(self) -> MaroLocalData:
         """Poll GET /api/status (every interval) and GET /api/profiles (periodically/on change)."""
         async with self._lock:
-            return await self._async_update_data_locked()
+            return self._with_firmware(await self._async_update_data_locked())
+
+    def _with_firmware(self, snapshot: MaroLocalData) -> MaroLocalData:
+        if self.local_api.versioned is not True or snapshot.is_offline:
+            return snapshot
+        return replace(
+            snapshot,
+            firmware={**self.local_api.info, "update_state": self.local_api.update_state or "idle"},
+        )
+
+    async def async_resume_polling(self) -> None:
+        """Restore the normal interval immediately, even if the next read fails."""
+        async with self._lock:
+            self._update_adaptive_interval(self._last_status or "offline")
+            self.local_api.invalidate_info()
+            self._force_profiles_next = True
+            self.async_update_listeners()
+        if self.live.enabled and not self.hass.is_stopping:
+            await self.async_refresh()
+
+    async def async_push_profiles(self, profiles: LocalProfilesResponse) -> None:
+        """Publish the complete list without simulating a machine status change."""
+        async with self._lock:
+            if not self.data or self.data.is_offline or self.live.task is not asyncio.current_task():
+                return
+            self._last_profiles_mono = time.monotonic()
+            self._retry_profiles_at = None
+            if self.data.profiles_response == profiles:
+                return
+            self.async_set_updated_data(
+                replace(
+                    self.data,
+                    active_profile_id=profiles.active,
+                    profiles=profiles.profiles,
+                    last_profiles_update=dt_util.utcnow(),
+                )
+            )
+
+    async def async_push_status(self, status: str, update: str | None) -> None:
+        """Feed SSE through exactly the same transition and brew logic as polling."""
+        async with self._lock:
+            if self.live.task is not asyncio.current_task() or self.local_api.versioned is not True:
+                return
+            self.live.connected = True
+            self.live.last_error = None
+            self.local_api.observe_update(update)
+            result = await self._async_apply_status(
+                status, time.monotonic(), dt_util.utcnow(), pushed=True
+            )
+            self.async_set_updated_data(self._with_firmware(result))
+            # Buffered events can be stale. Confirm an idle machine via REST before sleep.
+            now = time.monotonic()
+            needs_refresh = (
+                self.local_api.info_due
+                or self._auto_sleep_due(now)
+                or (self._retry_profiles_at is not None and now >= self._retry_profiles_at)
+            )
+        if needs_refresh:
+            await self.async_refresh()
 
     async def _async_update_data_locked(self) -> MaroLocalData:
         """Internal serialized poll implementation (protected by self._lock)."""
@@ -583,6 +679,10 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             if unpinned_snapshot is not None:
                 return unpinned_snapshot
             status = await self.local_api.async_get_status()
+            if self.local_api.versioned is True:
+                if prev and prev.is_offline:
+                    self.local_api.invalidate_info()
+                await self.local_api.async_refresh_info()
         except MaroLocalAuthError as err:
             self._raise_local_auth_failed(err)
         except MaroLocalCertificateError as err:
@@ -599,6 +699,12 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             self._last_error_errno = transport_errno(cause)
             if self._unreachable_since is None:
                 self._unreachable_since = now_mono
+                self.last_outage = {
+                    "started_at": now_dt.isoformat(),
+                    "previous_status": prev.status if prev else None,
+                    "error": self._last_error_type,
+                    "errno": self._last_error_errno,
+                }
 
             # Startup while machine is hard-powered-off (main switch / smart plug):
             # cleanly start in `offline` state instead of failing HA integration setup.
@@ -642,6 +748,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 )
                 return prev
 
+            self.live.disconnect()
             prev_status = self._last_status
             self._last_status = "offline"
             self._idle_since_mono = None
@@ -685,6 +792,24 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 translation_placeholders={"host": self.local_api.host},
             ) from err
 
+        if self.local_api.versioned is not True:
+            self.live.disconnect()
+        snapshot = await self._async_apply_status(status, now_mono, now_dt)
+        if not snapshot.is_offline:
+            self.live.after_poll()
+        return snapshot
+
+    def _auto_sleep_due(self, now_mono: float) -> bool:
+        return (
+            self._idle_since_mono is not None
+            and self.auto_sleep_minutes > 0
+            and now_mono - self._idle_since_mono >= self.auto_sleep_minutes * 60
+        )
+
+    async def _async_apply_status(
+        self, status: str, now_mono: float, now_dt: datetime, *, pushed: bool = False
+    ) -> MaroLocalData:
+        prev = self.data
         self._reset_connection_failures()
         if not self._tls_verified_once or self._cert_reauth_started:
             self._tls_verified_once = True
@@ -701,14 +826,11 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         )
 
         # Auto-sleep check: when enabled and machine stays idle/preheated past configured minutes
-        if status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
+        if status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES and self.local_api.update_state != "installing":
             if self._idle_since_mono is None:
                 self._idle_since_mono = now_mono
                 self._idle_since_dt = now_dt
-            elif (
-                self.auto_sleep_minutes > 0
-                and (now_mono - self._idle_since_mono) >= self.auto_sleep_minutes * 60
-            ):
+            elif not pushed and self._auto_sleep_due(now_mono):
                 _LOGGER.info(
                     "MARO Model 1 (%s) idle for %d min; triggering local auto-sleep",
                     self.local_api.host,
@@ -749,14 +871,19 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             or prev_status == "offline"
             or not profiles
             or self._force_profiles_next
+            or (self._retry_profiles_at is not None and now_mono >= self._retry_profiles_at)
             or (now_mono - self._last_profiles_mono) >= LOCAL_PROFILES_REFRESH_INTERVAL
             or (status_changed and status in {"idle", "preheated"})
         )
-        self._force_profiles_next = False
-
-        if need_profiles:
+        if not pushed:
+            self._force_profiles_next = False
+        if need_profiles and not pushed:
+            # A healthy stream can suppress periodic GETs indefinitely. A failed
+            # profile read still needs a retry even if no profile ever changes.
+            self._retry_profiles_at = now_mono + 30
             try:
                 profiles_resp = await self.local_api.async_get_profiles()
+                self._retry_profiles_at = None
                 active_profile_id = profiles_resp.active
                 profiles = profiles_resp.profiles
                 last_profiles_update = now_dt
@@ -926,7 +1053,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 session_brew_count=self._session_brew_count,
                 idle_since=self._idle_since_dt,
             )
-            self.async_set_updated_data(updated)
+            self.async_set_updated_data(self._with_firmware(updated))
             if status_changed:
                 self._handle_status_transition(prev_status, new_status, updated.active_profile_id)
             return new_status
@@ -979,7 +1106,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 session_brew_count=self._session_brew_count,
                 idle_since=self._idle_since_dt,
             )
-            self.async_set_updated_data(updated)
+            self.async_set_updated_data(self._with_firmware(updated))
             return profiles_resp
 
     async def async_refresh_all(self) -> None:
