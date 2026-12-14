@@ -225,6 +225,8 @@ You can [open an issue](https://github.com/ressl/maro-model-1/issues/new/choose)
 
 CI runs the full suite on Python 3.12 with the minimum Home Assistant version (2024.12.0), plus Python 3.13 and 3.14 with the versions in `uv.lock`. The loopback simulator covers firmware 2.2, API v1 and upgrades. Streaming tests require Python 3.13 or later. A separate job runs `python -m tests.smoke_stable` against the latest stable Home Assistant release independently of the pytest plugin.
 
+The lockfile covers the development and test environments. Home Assistant reads runtime requirements from the [integration manifest](custom_components/maro_model_1/manifest.json). When a Dependabot update conflicts with a Home Assistant pin, run `uv tree --locked --universal --invert --package zeroconf` with the affected package name to see which test environments require each version.
+
 ```bash
 uv sync --dev
 uv run ruff check custom_components tests
