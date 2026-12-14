@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import inspect
 import json
+import sys
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -31,6 +32,16 @@ from custom_components.maro_model_1.local_api import (
     LocalProfile,
     LocalProfilesResponse,
 )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def initialize_legacy_dns_worker() -> None:
+    """Start pycares' shared cleanup worker before HA 2024.12 tracks per-test threads."""
+    if sys.version_info[:2] == (3, 12):
+        import pycares
+
+        # Closing a channel releases it but keeps the process-wide worker for later channels.
+        pycares.Channel().close()
 
 
 @pytest.fixture(autouse=True)
