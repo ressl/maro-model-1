@@ -1,0 +1,15 @@
+# Changelog
+
+## Unreleased
+
+- Add a walkthrough, documentation checks and an automatically refreshed index for agents.
+- Mask local network addresses in the dashboard preview.
+- Prepare signed checksums and a software inventory for future releases.
+
+## [v2.8.1](https://github.com/ressl/maro-model-1/releases/tag/v2.8.1) · 2026-12-14
+
+Reliable profile selection and live connection recovery
+
+## [v2.8.0](https://github.com/ressl/maro-model-1/releases/tag/v2.8.0) · 2026-12-14
+
+Live updates and local firmware status for MARO Model 1

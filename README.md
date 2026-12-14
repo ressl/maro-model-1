@@ -13,11 +13,17 @@ Preheat your MARO Model 1, switch brew profiles and automate your morning routin
 
 [Agent guide](https://github.com/ressl/maro-model-1/blob/main/AGENTS.md) · [Documentation index](https://ressl.github.io/maro-model-1/llms.txt)
 
+**Versioned** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/ressl/maro-model-1/releases) · [Checks](https://github.com/ressl/maro-model-1/actions/workflows/project.yml)
+
 **Which mode should I choose?** Start with local control for preheating and
 brew events on the LAN. Choose hybrid if you also want shot history and
 curves. The [mode table](#choose-your-mode) compares those options with cloud-only access.
 
 ![MARO Model 1 cockpit and shot viewer with pressure and flow curves](docs/images/cockpit-and-shotviewer.png)
+
+## Explore a shot without starting a brew
+
+Use the [local cockpit](docs/images/local-cockpit.png) to identify the selected profile. In the [shot viewer](docs/images/cockpit-and-shotviewer.png), compare pressure and flow across the same extraction. Shot history requires the corresponding data source.
 
 ## Choose your mode
 
