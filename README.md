@@ -51,6 +51,8 @@ Use the [local cockpit](docs/images/local-cockpit.png) to identify the selected 
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
+**New in 2.8.2** — Home Assistant remembers the duration of the last completed local brew across restarts and integration reloads. On upgrade, the integration can recover the duration from the last saved brew event if it records a completed brew. Otherwise, the sensor stays unknown until the next completed brew. No dashboard or automation changes are required.
+
 **New in 2.8.1** — Machine status and power controls keep working if the profile list temporarily fails to load. The cockpit shows a retry message until profiles are available again. Roasters and coffees with identical names now have separate choices. Existing unique names and profile IDs stay the same. Firmware 2.2 and 2.2.1 are both supported. No dashboard changes are required.
 
 **New in 2.8.0** — You can install this version while your machine is still on firmware 2.2. The integration keeps your connection, cloud preference, morning plan and learned times. When the machine starts serving API v1 with firmware 2.2.1, the cockpit automatically shows the new connection and update details. No new token or dashboard YAML is needed. The integration does not install machine firmware.
@@ -87,7 +89,7 @@ actions:
 - **Status and alerts** — The integration tracks 18 states and exposes separate alerts for an empty tank, a fault, brewing and readiness.
 - **Power and timing** — Use the preheat and sleep buttons or the power switch. Set auto-sleep to 0–240 minutes after the machine becomes idle or preheated. Zero disables it.
 - **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine. When names repeat, the selector adds the roaster or coffee ID in brackets. For automations that used an ambiguous name, choose the new label or use the full profile ID with `maro_model_1.select_profile`.
-- **Brew history** — The local brew event entity reports the selected profile and estimated duration. Live events let the morning plan observe short brews that could fall between polls. Duration estimates depend on when Home Assistant receives each state change. The local shot counter survives Home Assistant restarts.
+- **Brew history** — The local brew event entity reports the selected profile and estimated duration. Live events let the morning plan observe short brews that could fall between polls. Duration estimates depend on when Home Assistant receives each state change. The local shot counter and last completed brew duration survive Home Assistant restarts. Restoring a duration leaves the counter and morning plan unchanged.
 
 ## Morning preheat
 

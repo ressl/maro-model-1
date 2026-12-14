@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## [v2.8.2](https://github.com/ressl/maro-model-1/releases/tag/v2.8.2) · 2026-12-14
+
+- Restore the last completed local brew duration after a restart or reload. When upgrading, recover the duration from a saved completion event if available.
 - Pass the machine software version to Home Assistant when creating the device to avoid a Core deprecation warning.
 - Add a walkthrough, documentation checks and an automatically refreshed index for agents.
 - Mask local network addresses in the dashboard preview.

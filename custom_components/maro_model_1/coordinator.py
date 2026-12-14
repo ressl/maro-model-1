@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import logging
+import math
 import time
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -335,6 +336,27 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
     def adaptive_polling_enabled(self) -> bool:
         """Return True when adaptive local polling (2s / base / 60s) is active."""
         return self._adaptive_polling
+
+    def restore_brew_duration(self, value: object, *, from_event: bool = False) -> None:
+        """Seed the duration without replaying a brew or incrementing the counter."""
+        # Platforms can load in either order. A live completion takes precedence
+        # over sensor data, which in turn takes precedence over a legacy event.
+        if self._session_brew_count or (from_event and self._last_brew_duration is not None):
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return
+        try:
+            seconds = float(value)
+        except OverflowError:
+            return
+        if not math.isfinite(seconds) or seconds < 0 or seconds == self._last_brew_duration:
+            return
+        self._last_brew_duration = seconds
+        if self.data is not None:
+            self.data = replace(self.data, last_brew_duration=seconds)
+            if from_event:
+                # The sensor may already have published its initial state.
+                self.async_update_listeners()
 
     def add_brew_event_listener(
         self, callback: Callable[[str, dict[str, Any]], None]

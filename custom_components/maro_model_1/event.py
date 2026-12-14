@@ -40,6 +40,10 @@ class MaroBrewEventEntity(MaroLocalEntity, EventEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to local coordinator brew transition callbacks."""
         await super().async_added_to_hass()
+        # Before 2.8.2 only the event entity persisted the duration.
+        attributes = self.state_attributes
+        if self.state is not None and attributes.get("event_type") == "brew_completed":
+            self.coordinator.restore_brew_duration(attributes.get("duration_s"), from_event=True)
         self.async_on_remove(self.coordinator.add_brew_event_listener(self._handle_brew_event))
 
     @callback
