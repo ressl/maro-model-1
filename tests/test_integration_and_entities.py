@@ -42,6 +42,7 @@ from custom_components.maro_model_1.const import (
     SMART_PLUG_OFF_GRACE_SECONDS,
 )
 from custom_components.maro_model_1.coordinator import get_auth_failure
+from custom_components.maro_model_1.entity import build_machine_device_info
 from custom_components.maro_model_1.local_api import (
     LocalProfile,
     MaroLocalAuthError,
@@ -61,6 +62,23 @@ from .conftest import (
     make_jwt,
     make_local_config_entry_data,
 )
+
+
+@pytest.mark.parametrize("version", ["2.2.1", 22, None])
+def test_machine_version_is_supplied_when_building_device_info(version: str | int | None) -> None:
+    """Avoid item assignment on Core's DeviceInfo dataclass and omit an unknown version."""
+    coordinator = MagicMock(local_api=None)
+    coordinator.config_entry.data = {}
+    coordinator.data.machine_ids = ["machine-test"]
+    coordinator.data.machine_stats = {"machine-test": {"version": version}}
+    with patch("custom_components.maro_model_1.entity.DeviceInfo", wraps=dr.DeviceInfo) as create:
+        build_machine_device_info(coordinator, "machine-test")
+    metadata = create.call_args.kwargs
+    assert metadata["identifiers"] == {(DOMAIN, "machine-test")}
+    if version is None:
+        assert "sw_version" not in metadata
+    else:
+        assert metadata["sw_version"] == str(version)
 
 
 async def _setup_integration(
