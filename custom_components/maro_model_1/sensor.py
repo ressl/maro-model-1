@@ -143,15 +143,6 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         options=list(LOCAL_PROFILE_MODES),
         value_fn=lambda d: d.active_profile.mode if d.active_profile else None,
     ),
-    MaroLocalSensorDescription(
-        key="last_brew_duration",
-        translation_key="last_brew_duration",
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-        value_fn=lambda d: d.last_brew_duration,
-    ),
 )
 
 
@@ -813,6 +804,7 @@ async def async_setup_entry(
     if coordinator.local_enabled:
         for local_desc in LOCAL_SENSORS:
             entities.append(MaroLocalSensor(coordinator, local_desc))
+        entities.append(MaroLocalBrewDurationSensor(coordinator))
         entities.append(MaroLocalShotCounterSensor(coordinator))
         local = coordinator.local_coordinator
         firmware_added = local.local_api.versioned is True
@@ -865,6 +857,31 @@ async def async_setup_entry(
                 async_add_entities(new_entities)
 
         entry.async_on_unload(coordinator.async_add_listener(_async_add_new_machines))
+
+
+class MaroLocalBrewDurationSensor(MaroLocalEntity, RestoreSensor):
+    """Keep the last completed brew duration even if the next brew is interrupted."""
+
+    _attr_translation_key = "last_brew_duration"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
+        super().__init__(hub, "sensor_last_brew_duration")
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the native value independent of the user's display unit."""
+        await super().async_added_to_hass()
+        saved = await self.async_get_last_sensor_data()
+        if saved and saved.native_unit_of_measurement == UnitOfTime.SECONDS:
+            self.coordinator.restore_brew_duration(saved.native_value)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return seconds for the latest completed brew."""
+        return self.local_data.last_brew_duration if self.local_data is not None else None
 
 
 class MaroLocalShotCounterSensor(MaroLocalEntity, RestoreSensor):
