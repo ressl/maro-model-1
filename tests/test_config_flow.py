@@ -8,7 +8,6 @@ from urllib.parse import parse_qs, urlparse
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.maro_model_1.auth import (
@@ -16,6 +15,7 @@ from custom_components.maro_model_1.auth import (
     MaroAuthInvalidCredentialsError,
     TokenData,
 )
+from custom_components.maro_model_1.config_flow import DhcpServiceInfo
 from custom_components.maro_model_1.const import (
     AUTH_METHOD_CREDENTIALS,
     CONF_ADD_CLOUD,
@@ -769,7 +769,7 @@ async def test_dhcp_discovery_prefills_host_and_deduplicates(hass: HomeAssistant
     assert entry.data[CONF_LOCAL_MAC] == "aa:bb:cc:dd:ee:ff"
 
 
-async def test_dhcp_links_mac_to_manual_and_tracks_hybrid_ip_change(hass: HomeAssistant) -> None:
+async def test_dhcp_links_mac_to_manual_and_tracks_hybrid_ip_change(hass: HomeAssistant, monkeypatch) -> None:
     """DHCP links MAC onto existing manual/hybrid entries and updates Hybrid IP on change."""
     manual_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -777,6 +777,8 @@ async def test_dhcp_links_mac_to_manual_and_tracks_hybrid_ip_change(hass: HomeAs
         data=make_hybrid_config_entry_data(),
     )
     manual_entry.add_to_hass(hass)
+    # Only check the configuration change. A reload would contact the fixture address.
+    monkeypatch.setattr(hass.config_entries, "async_schedule_reload", lambda entry_id: None)
 
     # First DHCP match by IP links the MAC onto the existing Hybrid entry
     linked = await hass.config_entries.flow.async_init(

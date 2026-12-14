@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
+import aioresponses.core
 from homeassistant.util import dt as dt_util
 import pytest
 
@@ -28,6 +31,20 @@ from custom_components.maro_model_1.local_api import (
     LocalProfile,
     LocalProfilesResponse,
 )
+
+
+@pytest.fixture(autouse=True)
+def response_writer_compat(monkeypatch):
+    """Give aioresponses' in-memory responses the writer required by aiohttp 3.14."""
+    if "stream_writer" not in inspect.signature(aiohttp.ClientResponse).parameters:
+        return
+
+    class TestResponse(aiohttp.ClientResponse):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("stream_writer", MagicMock(output_size=0))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(aioresponses.core, "ClientResponse", TestResponse)
 
 
 def make_jwt(claims: dict[str, Any]) -> str:

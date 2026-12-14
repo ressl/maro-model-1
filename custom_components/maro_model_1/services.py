@@ -306,7 +306,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             # Allow matching by formatted label from select entity as a convenience
             matched = (
                 local.data.profiles_response.label_map().get(raw_profile)
-                if local.data is not None
+                if local.data is not None and local.data.profiles_available
                 else None
             )
             if matched is None:
@@ -358,6 +358,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError("MARO Model 1 local data is currently unavailable")
         payload = local.data.profiles_response.to_dict()
         payload["status"] = local.data.status
+        payload["profiles_available"] = local.data.profiles_available
         return payload
 
     # -------------------------------------------------------------------------

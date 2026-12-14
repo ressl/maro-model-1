@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 import ssl
 import tempfile
@@ -176,8 +178,34 @@ async def test_real_tls13_pinning_fetch_and_mismatch() -> None:
             bad_client = MaroLocalApiClient(
                 session, host, SAMPLE_LOCAL_TOKEN, ssl_context=wrong_ctx
             )
-            with pytest.raises(MaroLocalCertificateError):
-                await bad_client.async_get_status()
+            # Python 3.12 also reports the *server* side of the deliberately
+            # aborted handshake to the loop. Preserve all unrelated failures.
+            loop = asyncio.get_running_loop()
+            previous = loop.get_exception_handler()
+            handshake_reset = asyncio.Event()
+
+            def on_error(loop, context):
+                if (
+                    context.get("message") == "Error on transport creation for incoming connection"
+                    and isinstance(context.get("exception"), ConnectionResetError)
+                ):
+                    handshake_reset.set()
+                    return
+                if previous:
+                    previous(loop, context)
+                else:
+                    loop.default_exception_handler(context)
+
+            loop.set_exception_handler(on_error)
+            try:
+                with pytest.raises(MaroLocalCertificateError):
+                    await bad_client.async_get_status()
+                if loop.get_debug():
+                    # Some event loops silently discard the rejected connection.
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(handshake_reset.wait(), 1)
+            finally:
+                loop.set_exception_handler(previous)
     finally:
         await runner.cleanup()
 

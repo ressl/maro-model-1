@@ -19,7 +19,6 @@ from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
-from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
@@ -28,6 +27,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.maro_model_1.analytics import compute_typical_first_shot_time
 from custom_components.maro_model_1.api import MaroApiError
+from custom_components.maro_model_1.config_flow import DhcpServiceInfo
 from custom_components.maro_model_1.const import (
     CONF_ACCESS_TOKEN,
     CONF_LOCAL_ADAPTIVE_POLLING,
@@ -436,9 +436,10 @@ async def test_today_sensors_total_increasing_and_multi_machine_no_shared_mac(
 
 
 async def test_dhcp_preserves_dns_hostname_and_updates_ip_with_port(
-    hass: HomeAssistant,
+    hass: HomeAssistant, monkeypatch,
 ) -> None:
     """DHCP discovery must not overwrite DNS hostnames, while updating IP literals preserving ports."""
+    monkeypatch.setattr(hass.config_entries, "async_schedule_reload", lambda entry_id: None)
     # 1. Entry configured with DNS hostname -> DHCP IP update keeps hostname intact
     dns_entry = MockConfigEntry(
         domain=DOMAIN,

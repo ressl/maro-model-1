@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +21,7 @@ from .local_api import (
     MaroLocalBusyError,
     MaroLocalConnectionError,
     MaroLocalNotFoundError,
+    choice_labels,
 )
 
 PARALLEL_UPDATES = 1
@@ -36,25 +38,25 @@ def _format_shot_option(shot: dict[str, Any]) -> str:
 
 def _profile_name_map(profiles: list[LocalProfile]) -> dict[str, LocalProfile]:
     """Build collision-free profile labels within a single (roaster, coffee) group."""
-    name_counts: dict[str, int] = {}
-    for prof in profiles:
-        key = prof.name or prof.id
-        name_counts[key] = name_counts.get(key, 0) + 1
+    by_id = {profile.id: profile for profile in profiles}
+    counts = Counter(p.name or p.id for p in by_id.values())
+    names = {}
+    for key, profile in by_id.items():
+        name = profile.name or key
+        if counts[name] > 1 and profile.mode:
+            name = f"{name} ({profile.mode.capitalize()})"
+        names[key] = name
+    return {label: by_id[key] for label, key in choice_labels(names).items()}
 
-    base_labels: list[tuple[str, LocalProfile]] = []
-    full_counts: dict[str, int] = {}
-    for prof in profiles:
-        base = prof.name or prof.id
-        lbl = f"{base} ({prof.mode.capitalize()})" if name_counts[base] > 1 and prof.mode else base
-        full_counts[lbl] = full_counts.get(lbl, 0) + 1
-        base_labels.append((lbl, prof))
 
-    mapping: dict[str, LocalProfile] = {}
-    for lbl, prof in base_labels:
-        if full_counts[lbl] > 1:
-            lbl = f"{lbl} [{prof.id}]"
-        mapping[lbl] = prof
-    return mapping
+def _current_label(options: dict[str, str], selected: str | None, active: str | None) -> str | None:
+    """Prefer the browsed ID, then the machine's selection, then the first choice."""
+    for key in (selected, active):
+        if key is not None:
+            for label, candidate in options.items():
+                if key == candidate:
+                    return label
+    return next(iter(options), None)
 
 
 class LocalProfileBrowser:
@@ -93,68 +95,44 @@ class LocalProfileBrowser:
             self._browsed_roaster = None
             self._browsed_coffee = None
 
+    def _roasters(self, data: MaroLocalData | None) -> dict[str, str]:
+        return choice_labels({p.roaster_key: p.roaster or "—" for p in data.profiles}) if data else {}
+
     def roasters(self, data: MaroLocalData | None) -> list[str]:
-        """Return ordered unique roaster names present in the local diary."""
-        if not data or not data.profiles:
-            return []
-        return list(dict.fromkeys(p.roaster or "—" for p in data.profiles))
+        return list(self._roasters(data))
 
     def current_roaster(self, data: MaroLocalData | None) -> str | None:
-        """Return the currently selected (or active) roaster."""
         self.sync_active(data)
-        options = self.roasters(data)
-        if not options:
-            return None
-        if self._browsed_roaster in options:
-            return self._browsed_roaster
-        if data and data.active_profile:
-            active_roaster = data.active_profile.roaster or "—"
-            if active_roaster in options:
-                return active_roaster
-        return options[0]
-
-    def coffees(self, data: MaroLocalData | None) -> list[str]:
-        """Return ordered unique coffees for the current roaster."""
-        if not data or not data.profiles:
-            return []
-        roaster = self.current_roaster(data)
-        if roaster is None:
-            return []
-        return list(
-            dict.fromkeys(
-                p.coffee or "—" for p in data.profiles if (p.roaster or "—") == roaster
-            )
+        active = data.active_profile if data else None
+        return _current_label(
+            self._roasters(data), self._browsed_roaster, active.roaster_key if active else None
         )
 
+    def _coffees(self, data: MaroLocalData | None) -> dict[str, str]:
+        if not data:
+            return {}
+        roaster = self._roasters(data).get(self.current_roaster(data))
+        return choice_labels({
+            p.coffee_key: p.coffee or "—" for p in data.profiles if p.roaster_key == roaster
+        })
+
+    def coffees(self, data: MaroLocalData | None) -> list[str]:
+        return list(self._coffees(data))
+
     def current_coffee(self, data: MaroLocalData | None) -> str | None:
-        """Return the currently selected (or active) coffee for the current roaster."""
-        self.sync_active(data)
-        options = self.coffees(data)
-        if not options:
-            return None
-        if self._browsed_coffee in options:
-            return self._browsed_coffee
-        if data and data.active_profile:
-            active_roaster = data.active_profile.roaster or "—"
-            active_coffee = data.active_profile.coffee or "—"
-            if active_roaster == self.current_roaster(data) and active_coffee in options:
-                return active_coffee
-        return options[0]
+        options = self._coffees(data)
+        active = data.active_profile if data else None
+        return _current_label(options, self._browsed_coffee, active.coffee_key if active else None)
 
     def profiles_for_selection(self, data: MaroLocalData | None) -> dict[str, LocalProfile]:
-        """Return collision-free profile labels -> LocalProfile for current roaster + coffee."""
-        if not data or not data.profiles:
+        """Only return profiles for the selected roaster and coffee IDs."""
+        if not data:
             return {}
-        roaster = self.current_roaster(data)
-        coffee = self.current_coffee(data)
-        if roaster is None or coffee is None:
-            return {}
-        matching = [
-            p
-            for p in data.profiles
-            if (p.roaster or "—") == roaster and (p.coffee or "—") == coffee
-        ]
-        return _profile_name_map(matching)
+        roaster = self._roasters(data).get(self.current_roaster(data))
+        coffee = self._coffees(data).get(self.current_coffee(data))
+        return _profile_name_map([
+            p for p in data.profiles if p.roaster_key == roaster and p.coffee_key == coffee
+        ])
 
     def current_profile_label(self, data: MaroLocalData | None) -> str | None:
         """Return the active profile's label if it belongs to the currently browsed coffee."""
@@ -169,15 +147,15 @@ class LocalProfileBrowser:
     def select_roaster(self, roaster: str, data: MaroLocalData | None) -> None:
         """Locally filter by roaster (no machine API call)."""
         self.sync_active(data)
-        self._browsed_roaster = roaster
+        self._browsed_roaster = self._roasters(data)[roaster]
         self._browsed_coffee = None
         self._notify()
 
     def select_coffee(self, coffee: str, data: MaroLocalData | None) -> None:
         """Locally filter by coffee under the current roaster (no machine API call)."""
         self.sync_active(data)
-        self._browsed_roaster = self.current_roaster(data)
-        self._browsed_coffee = coffee
+        self._browsed_roaster = self._roasters(data).get(self.current_roaster(data))
+        self._browsed_coffee = self._coffees(data)[coffee]
         self._notify()
 
     def clear_browse(self, active_id: str | None) -> None:
@@ -282,6 +260,8 @@ class _MaroLocalProfileSelectBase(MaroLocalEntity, SelectEntity):
             super().available
             and self.local_data is not None
             and not self.local_data.is_offline
+            and self.local_data.status != "unknown"
+            and self.local_data.profiles_available
             and bool(self.local_data.profiles)
         )
 

@@ -543,6 +543,24 @@ for (const arch of ["rules", "blooming", "turbo", "lever", "slayer"]) {
   Object.getPrototypeOf(maintenance)._render.call(maintenance);
   assert.match(maintenance.shadowRoot.innerHTML, /Update-Status unbekannt/);
   assert.match(maintenance.shadowRoot.innerHTML, /Rückspülen/);
+  maintenance._state.local_enabled = true;
+  maintenance._state.local = {
+    available: true, status: "unknown", profiles_available: false,
+    profiles: [{ id: "1/2/3", label: "Cached" }], is_awake: null
+  };
+  Object.getPrototypeOf(maintenance)._render.call(maintenance);
+  assert.match(maintenance.shadowRoot.innerHTML, /Status unbekannt/);
+  assert.match(maintenance.shadowRoot.innerHTML, /Profile vorübergehend nicht verfügbar/);
+  assert.match(maintenance.shadowRoot.innerHTML, /id="btn-preheat"\s+disabled/);
+  assert.doesNotMatch(maintenance.shadowRoot.innerHTML, /id="sel-local-profile"/);
+  maintenance._state.local.status = "idle";
+  maintenance.setConfig({ language: "en" });
+  Object.getPrototypeOf(maintenance)._render.call(maintenance);
+  assert.match(maintenance.shadowRoot.innerHTML, /Profiles are temporarily unavailable/);
+  assert.doesNotMatch(maintenance.shadowRoot.innerHTML, /id="btn-preheat"\s+disabled/);
+  maintenance._state.local.profiles_available = true;
+  Object.getPrototypeOf(maintenance)._render.call(maintenance);
+  assert.match(maintenance.shadowRoot.innerHTML, /id="sel-local-profile"/);
 
   const stats = setup("maro-stats-card");
   const week = stats._loadRange(7);

@@ -220,7 +220,8 @@ async def test_dhcp_matches_dot_local_hostname_and_links_mac(hass) -> None:
 
     from homeassistant import config_entries
     from homeassistant.data_entry_flow import FlowResultType
-    from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+
+    from custom_components.maro_model_1.config_flow import DhcpServiceInfo
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -399,7 +400,8 @@ async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(
     assert first.profiles == []
     coord.data = first
 
-    # Next poll automatically retries GET /api/profiles because profiles list is empty
+    # Retry on the next eligible poll, without hammering a failing diary.
+    coord._retry_profiles_at = 0
     second = await coord._async_update_data()
     assert second.status == "idle"
     assert len(second.profiles) == 1

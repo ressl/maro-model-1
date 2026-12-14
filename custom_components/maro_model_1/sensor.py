@@ -95,7 +95,7 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         translation_key="machine_status",
         device_class=SensorDeviceClass.ENUM,
         options=list(LOCAL_MACHINE_STATUSES),
-        value_fn=lambda d: d.status,
+        value_fn=lambda d: d.status if d.status in LOCAL_MACHINE_STATUSES else None,
         attr_fn=lambda d, h: {
             **h.local_coordinator.connection_details,
             "is_awake": d.is_awake,

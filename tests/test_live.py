@@ -14,12 +14,12 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_ZEROCONF
-from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maro_model_1.config_flow import DhcpServiceInfo, ZeroconfServiceInfo
 from custom_components.maro_model_1.const import (
     CONF_CLOUD_PAUSED,
     CONF_LOCAL_CERTIFICATE,
@@ -67,6 +67,7 @@ class Machine:
         self.info_status = 200
         self.status_code = 200
         self.action_code = 200
+        self.profile_code = 200
 
     def status_data(self):
         return {"status": self.status, "update": self.update}
@@ -95,6 +96,8 @@ class Machine:
                 {"status": self.status} if self.version == "2.2" else self.status_data()
             )
         if op == "profiles":
+            if self.profile_code != 200:
+                return web.Response(status=self.profile_code)
             if request.method == "POST" and (await request.json())["active"] != "1/2/3":
                 return web.Response(status=404)
             return web.json_response(self.profiles())
@@ -443,3 +446,129 @@ async def test_zeroconf_setup_and_duplicates(hass):
         assert (await discover(service()))["reason"] == "already_configured"
         assert manual.data[CONF_LOCAL_HOST] == "mm1-fixture.local"
         reload.assert_not_called()
+
+
+@pytest.mark.parametrize("version", ["2.2", "2.2.1"])
+async def test_status_survives_profile_error_and_recovers(hass, machine, version):
+    """Both initial validation and ongoing control tolerate a broken diary."""
+    machine.version = version
+    machine.profile_code = 500
+    async with aiohttp.ClientSession() as session:
+        api = MaroLocalApiClient(
+            session, machine.host, SAMPLE_LOCAL_TOKEN, ssl_context=create_ssl_context(machine.pin)
+        )
+        state, profiles = await api.async_test_connection()
+        assert state == "sleeping" and profiles.profiles == []
+        machine.profile_code = 401
+        with pytest.raises(MaroLocalAuthError):
+            await api.async_test_connection()
+        machine.profile_code = 500
+
+    entry = await setup_local(hass, machine)
+    coord = entry.runtime_data.local_coordinator
+    try:
+        assert coord.last_update_success and coord.data.status == "sleeping"
+        assert not coord.connection_details["profiles_available"]
+        assert await coord.async_preheat() == "preheating"
+        assert not coord.data.profiles_available
+        machine.profile_code = 200
+        coord._retry_profiles_at = 0
+        await coord.async_refresh()
+        assert coord.data.profiles_available and coord.data.active_profile.name == "Test"
+        machine.profile_code = 500
+        await coord.async_refresh_all()
+        assert coord.last_update_success and not coord.data.profiles_available
+        assert coord.data.active_profile is None and coord.data.profiles[0].name == "Test"
+        assert await coord.async_sleep() == "sleeping"
+        assert not coord.data.profiles_available
+        machine.profile_code = 200
+        await coord.async_refresh_all()
+        assert coord.connection_details["profiles_available"]
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+@STREAM
+async def test_empty_diary_event_recovers_after_initial_error(hass, machine):
+    machine.version = "2.2.1"
+    machine.profile_code = 500
+    entry = await setup_local(hass, machine)
+    coord = entry.runtime_data.local_coordinator
+    try:
+        stream = await asyncio.wait_for(machine.streams.get(), 3)
+        assert not coord.data.profiles_available
+        stream.put_nowait(("status", machine.status_data()))
+        stream.put_nowait(("profiles", {"active": None, "profiles": []}))
+        await wait_until(coord, lambda: coord.data.profiles_available)
+        assert coord._retry_profiles_at is None and not coord.data.profiles
+        await coord.async_refresh()
+        assert machine.calls["GET", "/api/v1/profiles"] == 1
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+@STREAM
+@pytest.mark.parametrize("recovery", ["status", "rollback", "unload"])
+async def test_persistent_stream_refusal_repair(hass, machine, recovery):
+    entry = await setup_local(hass, machine)
+    machine.version = "2.2.1"
+    coord = entry.runtime_data.local_coordinator
+    registry = ir.async_get(hass)
+    issue_id = f"live_refused_{entry.entry_id}"
+
+    async def refuse(code):
+        count = coord.live.disconnects
+        machine.stream_error = code
+        coord.live.retry_at = 0
+        await coord.async_refresh()
+        # The stream task also refreshes REST after each refusal. Let its
+        # handshake finish before initiating another connection or unloading.
+        task = coord.live.task
+        assert task is not None
+        await asyncio.wait_for(task, 5)
+        assert coord.live.disconnects == count + 1
+
+    try:
+        for code in (403, 403, 408, 429, 503, 403, 403):
+            await refuse(code)
+            assert registry.async_get_issue(DOMAIN, issue_id) is None
+        machine.status = "idle"
+        await refuse(403)
+        issue = registry.async_get_issue(DOMAIN, issue_id)
+        assert issue and issue.translation_key == "live_refused"
+        assert coord.data.status == "idle" and coord.last_update_success
+        assert coord.connection_details["connection_mode"] == "polling"
+        if recovery == "status":
+            machine.stream_error = None
+            coord.live.retry_at = 0
+            await coord.async_refresh()
+            stream = await asyncio.wait_for(machine.streams.get(), 3)
+            assert registry.async_get_issue(DOMAIN, issue_id)
+            stream.put_nowait(("status", machine.status_data()))
+            await wait_until(coord, lambda: coord.live.connected)
+            assert registry.async_get_issue(DOMAIN, issue_id) is None
+        elif recovery == "rollback":
+            machine.version = "2.2"
+            await coord.async_refresh()
+            assert not coord.local_api.versioned
+            assert registry.async_get_issue(DOMAIN, issue_id) is None
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@STREAM
+async def test_new_stream_status_keeps_connection_and_does_not_complete_brew(hass, machine):
+    machine.version = "2.2.1"
+    entry = await setup_local(hass, machine)
+    coord = entry.runtime_data.local_coordinator
+    try:
+        stream = await asyncio.wait_for(machine.streams.get(), 3)
+        for raw, expected in (("brewing", "brewing"), ("future_cycle", "unknown"), ("idle", "idle")):
+            stream.put_nowait(("status", {"status": raw, "update": None}))
+            await wait_until(coord, lambda expected=expected: coord.data.status == expected)
+            assert coord.live.connected
+        assert coord.data.session_brew_count == 0
+        assert not any(method == "POST" for method, _ in machine.calls)
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)

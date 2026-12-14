@@ -440,6 +440,10 @@
     }
   },
   "issues": {
+    "live_refused": {
+      "title": "MARO Live-Verbindung wiederholt abgelehnt",
+      "description": "**{name}** hat die Live-Verbindung mehrfach abgelehnt. Home Assistant fragt den Status weiterhin regelmässig ab. Prüfe, ob die Maschine mindestens Firmware 2.2.1 verwendet und ein Update abgeschlossen ist. Home Assistant versucht die Verbindung automatisch erneut. Sobald wieder Live-Daten eintreffen, verschwindet dieser Hinweis."
+    },
     "certificate_expiring": {
       "title": "TLS-Zertifikat der MARO Model 1 läuft bald ab",
       "description": "Das gepinnte TLS-Zertifikat für **{name}** läuft am **{date}** ab. Öffne nach dem Aktualisieren der Maschine **Einstellungen → Geräte & Dienste → MARO Model 1 → Neu konfigurieren**, um das neue Zertifikat zu übernehmen."

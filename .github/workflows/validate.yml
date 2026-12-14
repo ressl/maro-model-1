@@ -10,20 +10,42 @@ on:
 
 jobs:
   tests-and-lint:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install dependencies
+        run: uv sync --dev --locked
+      - name: Ruff lint
+        if: matrix.python == '3.13'
+        run: uv run ruff check custom_components tests
+      - name: Pytest suite
+        run: uv run pytest tests/ -v --cov=custom_components/maro_model_1
+      - name: Validate frontend JS syntax
+        if: matrix.python == '3.13'
+        run: node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
+
+  current-core:
+    name: Latest stable Home Assistant
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.13"
-      - name: Install dependencies
-        run: uv sync --dev
-      - name: Ruff lint
-        run: uv run ruff check custom_components tests
-      - name: Pytest suite
-        run: uv run pytest tests/ -v --cov=custom_components/maro_model_1
-      - name: Validate frontend JS syntax
-        run: node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
+          python-version: "3.14"
+      # The pytest plugin pins Core and may lag behind the current release.
+      - name: Exercise all platform imports and the local coordinator on current Core
+        run: |
+          uv venv --python 3.14
+          uv pip install --refresh-package homeassistant homeassistant maro-api==1.0.0
+          .venv/bin/python -m tests.smoke_stable
 
   hacs:
     runs-on: ubuntu-latest

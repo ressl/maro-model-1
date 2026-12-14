@@ -440,6 +440,10 @@
     }
   },
   "issues": {
+    "live_refused": {
+      "title": "MARO live connection repeatedly refused",
+      "description": "**{name}** repeatedly refused live updates. Home Assistant continues to poll the machine. Check that the machine runs firmware 2.2.1 or later and has finished any update. Home Assistant retries automatically and clears this message when live status updates resume."
+    },
     "certificate_expiring": {
       "title": "MARO Model 1 TLS certificate expiring soon",
       "description": "The pinned TLS certificate for **{name}** expires on **{date}**. After updating your machine's firmware or certificate, open **Settings → Devices & Services → MARO Model 1 → Reconfigure** to trust the new certificate."

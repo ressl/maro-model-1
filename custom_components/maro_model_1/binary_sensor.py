@@ -216,7 +216,7 @@ class MaroLocalBinarySensor(MaroLocalEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
-        if self.local_data is None:
+        if self.local_data is None or self.local_data.status == "unknown":
             return None
         return self.entity_description.is_on_fn(self.local_data)
 

@@ -9,9 +9,10 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_LOCAL_CERTIFICATE, LOCAL_MACHINE_STATUSES
+from .const import CONF_LOCAL_CERTIFICATE, DOMAIN
 from .local_api import LocalProfile, LocalProfilesResponse
 
 if sys.version_info >= (3, 13):
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
     from .coordinator import MaroLocalCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+_REFUSAL_THRESHOLD = 3
+_REFUSAL_ERRORS = {"http_400", "http_403", "http_404", "http_405", "http_410"}
 
 
 class LiveUpdates:
@@ -36,6 +39,42 @@ class LiveUpdates:
         self.disconnects = 0
         self.last_error: str | None = None
         self.last_event: str | None = None
+        self._refusals = 0
+        self._issue_id = f"live_refused_{coordinator.config_entry.entry_id}"
+
+    def _clear_refusals(self) -> None:
+        if self._refusals >= _REFUSAL_THRESHOLD:
+            ir.async_delete_issue(self.coordinator.hass, DOMAIN, self._issue_id)
+        self._refusals = 0
+
+    def status_received(self) -> None:
+        """Only a status event confirms the stream is working again."""
+        self._clear_refusals()
+        self.connected = True
+        self.last_error = None
+        self.failures = 0
+
+    def _record_failure(self, reason: str) -> None:
+        # Timeouts, rate limits, a busy machine and brief network outages are normal.
+        # A token failure is handled separately by the authenticated REST refresh.
+        if reason not in _REFUSAL_ERRORS:
+            if self._refusals < _REFUSAL_THRESHOLD:
+                self._refusals = 0
+            return
+        if self._refusals >= _REFUSAL_THRESHOLD:
+            return
+        self._refusals += 1
+        if self._refusals == _REFUSAL_THRESHOLD:
+            coord = self.coordinator
+            ir.async_create_issue(
+                coord.hass,
+                DOMAIN,
+                self._issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="live_refused",
+                translation_placeholders={"name": coord.config_entry.title},
+            )
 
     def start(self) -> None:
         """Start only after the platforms and brew listeners are ready."""
@@ -46,6 +85,7 @@ class LiveUpdates:
 
     def stop(self) -> None:
         self.enabled = False
+        self._clear_refusals()
         self.disconnect()
 
     def disconnect(self) -> None:
@@ -62,6 +102,7 @@ class LiveUpdates:
             return
         if coord.local_api.versioned is not True:
             self.disconnect()
+            self._clear_refusals()
             self.failures = 0
             self.retry_at = 0.0
             self.last_error = None
@@ -96,7 +137,7 @@ class LiveUpdates:
                         break
                     if isinstance(event, maro_api.StatusEvent):
                         status = event.data.status.value
-                        if status not in LOCAL_MACHINE_STATUSES or status == "offline":
+                        if status == "offline":
                             reason = "unknown_status"
                             break
                         deadline = asyncio.get_running_loop().time() + 80
@@ -127,6 +168,7 @@ class LiveUpdates:
 
         if not self.enabled or coord.hass.is_stopping or not coord.local_api.versioned:
             return
+        self._record_failure(reason)
         self.last_error = reason
         self.disconnects += 1
         if time.monotonic() - started >= 60:

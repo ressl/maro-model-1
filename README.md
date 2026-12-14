@@ -45,6 +45,8 @@ curves. The [mode table](#choose-your-mode) compares those options with cloud-on
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
+**New in 2.8.1** — Machine status and power controls keep working if the profile list temporarily fails to load. The cockpit shows a retry message until profiles are available again. Roasters and coffees with identical names now have separate choices. Existing unique names and profile IDs stay the same. Firmware 2.2 and 2.2.1 are both supported. No dashboard changes are required.
+
 **New in 2.8.0** — You can install this version while your machine is still on firmware 2.2. The integration keeps your connection, cloud preference, morning plan and learned times. When the machine starts serving API v1 with firmware 2.2.1, the cockpit automatically shows the new connection and update details. No new token or dashboard YAML is needed. The integration does not install machine firmware.
 
 **New in 2.7.1** — Morning preheat learns seven separate routines. Existing samples and settings carry over. Some days may now show **Learning** until that weekday has three samples. The cockpit shows progress and start times for all seven days, with a shorter list of relevant options for holidays, vacation and presence. No dashboard YAML changes are required for this update.
@@ -78,7 +80,7 @@ actions:
 - **Machine updates** — API v1 can report the app version, OS version and update phase even when MARO Home sync is paused. Confirm installation on the machine when an update is ready. During installation the cockpit disables machine controls and the integration skips scheduled morning starts and auto-sleep.
 - **Status and alerts** — The integration tracks 18 states and exposes separate alerts for an empty tank, a fault, brewing and readiness.
 - **Power and timing** — Use the preheat and sleep buttons or the power switch. Set auto-sleep to 0–240 minutes after the machine becomes idle or preheated. Zero disables it.
-- **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine.
+- **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine. When names repeat, the selector adds the roaster or coffee ID in brackets. For automations that used an ambiguous name, choose the new label or use the full profile ID with `maro_model_1.select_profile`.
 - **Brew history** — The local brew event entity reports the selected profile and estimated duration. Live events let the morning plan observe short brews that could fall between polls. Duration estimates depend on when Home Assistant receives each state change. The local shot counter survives Home Assistant restarts.
 
 ## Morning preheat
@@ -199,6 +201,10 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 
 ## Troubleshooting
 
+If a future firmware reports an unfamiliar machine state, the cockpit displays **Unknown status** and pauses machine controls until a known state returns. The integration does not count an interrupted brew as completed, learn a morning time from it or request a post-brew cloud sync.
+
+If the machine repeatedly refuses live updates on API v1, Home Assistant shows a warning under **Settings → System → Repairs** after three consecutive refusals. The warning clears when live status resumes or the machine returns to the classic API. Timeouts, rate limits and temporary server errors do not count as refusals.
+
 If the cockpit switches from live updates to polling, check whether the machine status still changes. A stream interruption can leave regular status requests working. The diagnostics include `local.stream_disconnects`, `local.last_stream_event` and `local.stream_error`. For a LAN outage, `local.last_contact` and `local.last_outage` help match a failure and its recovery to router logs. These details cover the current integration session.
 
 For intermittent LAN failures, check the machine status and download diagnostics from **Settings → Devices & services → MARO Model 1 → ⋮**. A successful poll can report an offline machine. Look for `local.last_error_type`, `local.last_error_errno` and `local.consecutive_failures`. The last authentication failure includes its source, code and timestamp. In a [bug report](https://github.com/ressl/maro-model-1/issues/new?template=bug_report.yml), share only relevant, redacted values. Keep the full file private.
@@ -210,6 +216,8 @@ You can [open an issue](https://github.com/ressl/maro-model-1/issues/new/choose)
 [Contributing](https://github.com/ressl/maro-model-1/blob/main/CONTRIBUTING.md) · [Code of conduct](https://github.com/ressl/maro-model-1/blob/main/CODE_OF_CONDUCT.md) · [Accessibility and barrier reports](https://github.com/ressl/maro-model-1/blob/main/ACCESSIBILITY.md)
 
 ## Development & Testing
+
+CI runs the full suite on Python 3.12 with the minimum Home Assistant version (2024.12.0), plus Python 3.13 and 3.14 with the versions in `uv.lock`. The loopback simulator covers firmware 2.2, API v1 and upgrades. Streaming tests require Python 3.13 or later. A separate job runs `python -m tests.smoke_stable` against the latest stable Home Assistant release independently of the pytest plugin.
 
 ```bash
 uv sync --dev

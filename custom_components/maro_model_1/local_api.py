@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass
 import errno
 import logging
@@ -90,6 +91,19 @@ class LocalProfile:
             mode=str(data.get("mode") or "explorer").strip().lower(),
         )
 
+    @property
+    def roaster_key(self) -> str:
+        """An ID path is stable even when a name changes or is shared."""
+        if PROFILE_ID_RE.fullmatch(self.id):
+            return self.id.split("/", 1)[0]
+        return f"name:{self.roaster}"
+
+    @property
+    def coffee_key(self) -> str:
+        if PROFILE_ID_RE.fullmatch(self.id):
+            return self.id.rsplit("/", 1)[0]
+        return f"name:{self.coffee}"
+
     def base_label(self) -> str:
         """Human-readable label (without ID disambiguator)."""
         bean = " · ".join(part for part in (self.roaster, self.coffee) if part)
@@ -107,6 +121,23 @@ class LocalProfile:
             "mode": self.mode,
             "label": label if label is not None else self.base_label(),
         }
+
+
+def choice_labels(names: dict[str, str]) -> dict[str, str]:
+    """Map labels to IDs, reserving literal names before adding qualifiers."""
+    counts = Counter(names.values())
+    result = {}
+    for key, name in names.items():
+        label = name
+        if counts[name] > 1:
+            qualified = f"{name} [{key}]"
+            label = qualified
+            number = 2
+            while label in counts or label in result:
+                label = f"{qualified} ({number})"
+                number += 1
+        result[label] = key
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,18 +159,9 @@ class LocalProfilesResponse:
 
     def label_map(self) -> dict[str, LocalProfile]:
         """Return a deterministic, collision-free mapping of display label -> LocalProfile."""
-        counts: dict[str, int] = {}
-        for prof in self.profiles:
-            lbl = prof.base_label()
-            counts[lbl] = counts.get(lbl, 0) + 1
-
-        mapping: dict[str, LocalProfile] = {}
-        for prof in self.profiles:
-            lbl = prof.base_label()
-            if counts[lbl] > 1:
-                lbl = f"{lbl} [{prof.id}]"
-            mapping[lbl] = prof
-        return mapping
+        by_id = {profile.id: profile for profile in self.profiles}
+        labels = choice_labels({key: profile.base_label() for key, profile in by_id.items()})
+        return {label: by_id[key] for label, key in labels.items()}
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize active profile ID and profiles list with unique labels."""
@@ -511,7 +533,15 @@ class MaroLocalApiClient:
     async def async_test_connection(self) -> tuple[str, LocalProfilesResponse]:
         """Validate connectivity and Bearer token by fetching status and profiles."""
         status = await self.async_get_status()
-        profiles = await self.async_get_profiles()
+        try:
+            profiles = await self.async_get_profiles()
+        except (MaroLocalAuthError, MaroLocalCertificateError):
+            raise
+        except MaroLocalApiError as err:
+            # Status already proved connectivity. The coordinator retries the diary.
+            if err.status is not None and 400 <= err.status < 500:
+                raise
+            profiles = LocalProfilesResponse(active=None, profiles=[])
         return status, profiles
 
 
@@ -521,8 +551,9 @@ def _parse_profiles_response(data: dict[str, Any]) -> LocalProfilesResponse:
     active = str(raw_active).strip() if isinstance(raw_active, str) and raw_active.strip() else None
     raw_profiles = data.get("profiles")
     profiles: list[LocalProfile] = []
-    if isinstance(raw_profiles, list):
-        for item in raw_profiles:
-            if isinstance(item, dict) and item.get("id") is not None:
-                profiles.append(LocalProfile.from_dict(item))
+    if not isinstance(raw_profiles, list):
+        raise MaroLocalApiError("Local API returned no profile list")
+    for item in raw_profiles:
+        if isinstance(item, dict) and item.get("id") is not None:
+            profiles.append(LocalProfile.from_dict(item))
     return LocalProfilesResponse(active=active, profiles=profiles)

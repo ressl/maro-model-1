@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.8.0";
+  const VERSION = "2.8.1";
   const SHARE_BASE = "https://share.maro.coffee";
 
   // ---------------------------------------------------------------------------
@@ -45,6 +45,7 @@
       local_live: "Live verbunden",
       local_poll: "Regelmäßige Abfragen",
       local_classic: "Klassische API",
+      profiles_retry: "Profile vorübergehend nicht verfügbar. Neuer Versuch erfolgt automatisch.",
       local_retry: "Live-Verbindung unterbrochen. Die Maschine wird weiter abgefragt.",
       local_unreachable: "Maschine im Netzwerk nicht erreichbar. Prüfe die WLAN-Verbindung und die IP-Adresse am Display.",
       local_wait: "Keine Antwort von der Maschine. Home Assistant versucht es erneut.",
@@ -111,6 +112,7 @@
       cloud_idle: "Home Assistant stellt für diese Maschine keine neuen Cloud-Anfragen. Die Anmeldung bleibt gespeichert. Maschine und App können weiter mit der Cloud kommunizieren.",
       cloud_error: "Änderung nicht bestätigt. Bitte aktualisieren und den Status prüfen.",
       status_map: {
+        unknown: "Status unbekannt",
         sleeping: "Standby",
         starting: "Startet",
         idle: "Bereit",
@@ -185,6 +187,7 @@
       local_live: "Live connection",
       local_poll: "Periodic checks",
       local_classic: "Classic API",
+      profiles_retry: "Profiles are temporarily unavailable. Home Assistant will retry automatically.",
       local_retry: "Live connection interrupted. Home Assistant is polling the machine.",
       local_unreachable: "Machine unreachable on the network. Check Wi-Fi and the IP address on the machine.",
       local_wait: "No response from the machine. Home Assistant will try again.",
@@ -251,6 +254,7 @@
       cloud_idle: "Home Assistant makes no new cloud requests for this machine. Your sign-in is saved. The machine and app can still connect to the cloud.",
       cloud_error: "Change unconfirmed. Refresh and check the status.",
       status_map: {
+        unknown: "Unknown status",
         sleeping: "Sleeping",
         starting: "Starting",
         idle: "Idle",
@@ -2718,7 +2722,7 @@
           : t(h, "local_offline")
         : "";
       const statusBadgeClass = hasLocal ? this._statusBadgeClass(local) : "";
-      const localDisabled = this._localBusy || !local?.available || local?.update_state === "installing";
+      const localDisabled = this._localBusy || !local?.available || local.status === "unknown" || local.update_state === "installing";
 
       const localControlHtml = hasLocal
         ? `<div class="local-panel">
@@ -2728,7 +2732,7 @@
                 <button class="btn ${local.is_awake ? "active" : ""}" id="btn-preheat" ${
                   localDisabled ? "disabled" : ""
                 }>🔥 ${esc(t(h, "preheat"))}</button>
-                <button class="btn ${local.available && !local.is_awake ? "active" : ""}" id="btn-sleep" ${
+                <button class="btn ${local.available && local.is_awake === false ? "active" : ""}" id="btn-sleep" ${
                   localDisabled ? "disabled" : ""
                 }>🌙 ${esc(t(h, "sleep"))}</button>
               </div>
@@ -2739,7 +2743,9 @@
               }
             </div>
             ${
-              local.profiles && local.profiles.length
+              local.available && local.profiles_available === false
+                ? `<div class="connection-hint" role="status">${esc(t(h, "profiles_retry"))}</div>`
+                : local.profiles && local.profiles.length
                 ? `<div class="profile-row">
                     <label class="kpi-label" for="sel-local-profile">${esc(t(h, "active_profile"))}</label>
                     <select class="sel" id="sel-local-profile" style="width:100%;" ${

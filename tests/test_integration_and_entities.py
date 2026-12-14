@@ -866,3 +866,71 @@ async def test_two_stage_polling_smart_plug_idle_and_new_shot_probe(
     assert ev_data["grind_feedback"] == "finer"
     assert ev_data["channeling_suspected"] is True
     assert ev_data["brew_ratio"] == 1.95
+
+
+async def test_profile_browser_separates_same_named_roasters_and_coffees(hass, mock_maro_local_api):
+    state = mock_maro_local_api._state
+    state["active"] = "1/2/3"
+    state["profiles"] = [
+        LocalProfile("1/2/3", "Espresso", "Hausblend", "Bar", "expert"),
+        LocalProfile("1/4/5", "Lungo", "Hausblend", "Bar", "expert"),
+        LocalProfile("1/5/6", "Flat", "Hausblend [1/2]", "Bar", "expert"),
+        LocalProfile("2/2/3", "Decaf", "Hausblend", "Bar", "expert"),
+    ]
+    entry = await _setup_integration(hass, mock_maro_local_api=mock_maro_local_api, mode="local")
+    coord = entry.runtime_data.local_coordinator
+    prefix = "select.maro_model_1_brew_profile"
+
+    async def select(suffix, option):
+        await hass.services.async_call(
+            "select", "select_option", {"entity_id": prefix + suffix, "option": option}, blocking=True
+        )
+
+    assert hass.states.get(prefix + "_roaster").attributes["options"] == ["Bar [1]", "Bar [2]"]
+    assert hass.states.get(prefix + "_coffee").attributes["options"] == [
+        "Hausblend [1/2] (2)", "Hausblend [1/4]", "Hausblend [1/2]"
+    ]
+    assert hass.states.get(prefix).attributes["options"] == ["Espresso"]
+    await select("_coffee", "Hausblend [1/4]")
+    assert hass.states.get(prefix).attributes["options"] == ["Lungo"]
+    # Removing the other blend changes the displayed label, not the browsed ID.
+    state["profiles"][0] = LocalProfile("1/2/3", "Espresso", "Other", "Bar", "expert")
+    await coord.async_refresh_all()
+    assert hass.states.get(prefix + "_coffee").state == "Hausblend"
+    assert hass.states.get(prefix).attributes["options"] == ["Lungo"]
+    mock_maro_local_api.async_select_profile.assert_not_awaited()
+    await select("", "Lungo")
+    mock_maro_local_api.async_select_profile.assert_awaited_once_with("1/4/5")
+    state["active"] = "2/2/3"
+    await coord.async_refresh_all()
+    assert hass.states.get(prefix + "_roaster").state == "Bar [2]"
+    assert hass.states.get(prefix).attributes["options"] == ["Decaf"]
+
+
+async def test_unknown_status_pauses_automation_and_incomplete_brew(
+    hass, mock_maro_local_api, mock_maro_api, caplog
+):
+    entry = await _setup_integration(
+        hass, mock_maro_local_api=mock_maro_local_api, mock_maro_api=mock_maro_api, mode="hybrid"
+    )
+    hub = entry.runtime_data
+    coord = hub.local_coordinator
+    events = []
+    coord.add_brew_event_listener(lambda event, data: events.append(event))
+    for status in ("brewing", "future_phase", "future_phase"):
+        mock_maro_local_api._state["status"] = status
+        await coord.async_refresh()
+    assert caplog.text.count("Unrecognized MARO machine status") == 1
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "unknown"
+    assert hass.states.get("binary_sensor.maro_model_1_ready").state == "unknown"
+    assert coord.data.is_awake is None and not coord.data.can_control
+    assert await coord.async_send_action("preheat", morning_guard=lambda: True) is None
+    with pytest.raises(MaroLocalBusyError):
+        await coord.async_preheat()
+    mock_maro_local_api.async_send_action.assert_not_awaited()
+    mock_maro_local_api._state["status"] = "idle"
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert events == ["brew_started"]
+    assert coord.data.session_brew_count == 0 and not hub._post_brew_unsubs
+    assert hass.states.get("sensor.maro_model_1_machine_status").state == "idle"
