@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pass the machine software version to Home Assistant when creating the device to avoid a Core deprecation warning.
 - Add a walkthrough, documentation checks and an automatically refreshed index for agents.
 - Mask local network addresses in the dashboard preview.
 - Prepare signed checksums and a software inventory for future releases.
