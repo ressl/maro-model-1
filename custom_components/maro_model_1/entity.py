@@ -59,7 +59,7 @@ def build_machine_device_info(
     # Attach MAC connection only on single-machine accounts so multi-machine devices never merge
     connections = {(CONNECTION_NETWORK_MAC, mac)} if (mac and not multi) else set()
 
-    info = DeviceInfo(
+    return DeviceInfo(
         identifiers={(DOMAIN, machine_id)},
         connections=connections,
         name=name,
@@ -67,10 +67,8 @@ def build_machine_device_info(
         model=MODEL,
         serial_number=machine_id,
         configuration_url=config_url,
+        **({"sw_version": str(sw_version)} if sw_version else {}),
     )
-    if sw_version:
-        info["sw_version"] = str(sw_version)
-    return info
 
 
 def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceInfo:
