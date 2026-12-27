@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -90,6 +91,7 @@ async def async_get_config_entry_diagnostics(
                 "status": ldata.status if ldata else None,
                 "active_profile_id": ldata.active_profile_id if ldata else None,
                 "profile_count": len(ldata.profiles) if ldata else 0,
+                "machine": asdict(ldata.machine) if ldata and ldata.machine else None,
                 "last_status_change": (
                     ldata.last_status_change.isoformat()
                     if ldata and ldata.last_status_change

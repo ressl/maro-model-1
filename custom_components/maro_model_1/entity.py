@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from homeassistant.core import Context, HomeAssistant
+from collections.abc import Callable
+
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -97,6 +99,26 @@ def build_primary_device_info(coordinator: MaroDataUpdateCoordinator) -> DeviceI
         model="MARO Home Cloud",
         configuration_url=HOME_BASE_URL,
     )
+
+
+@callback
+def async_when_heaters_reported(
+    hub: MaroDataUpdateCoordinator, add_entities: Callable[[], None]
+) -> None:
+    """Add heater entities once, now or after an update to firmware 2.2.2+."""
+    local = hub.local_coordinator
+    added = False
+
+    @callback
+    def _check() -> None:
+        nonlocal added
+        if not added and local.data is not None and local.data.machine is not None:
+            added = True
+            add_entities()
+
+    _check()
+    if not added:
+        hub.config_entry.async_on_unload(local.async_add_listener(_check))
 
 
 class MaroBaseEntity(CoordinatorEntity[MaroDataUpdateCoordinator]):

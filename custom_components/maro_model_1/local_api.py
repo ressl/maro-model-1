@@ -22,6 +22,7 @@ if sys.version_info >= (3, 13):
 from .const import (
     INTEGRATION_VERSION,
     LOCAL_ACTION_PREHEAT,
+    LOCAL_ACTION_SET_CUP_TRAY,
     LOCAL_ACTION_SLEEP,
     LOCAL_ACTIONS,
     LOCAL_REQUEST_TIMEOUT_SECONDS,
@@ -68,6 +69,34 @@ class MaroLocalConnectionError(MaroLocalApiError):
 
 class MaroLocalCertificateError(MaroLocalConnectionError):
     """Raised when the machine's TLS certificate does not match the pinned certificate."""
+
+
+@dataclass(frozen=True, slots=True)
+class LocalMachine:
+    """Heater state and active profile reported with the status since firmware 2.2.2."""
+
+    active_profile: str | None = None
+    cup_tray_target: float | None = None
+    preheat_percent: int | None = None
+
+    @classmethod
+    def from_status(cls, data: dict[str, Any]) -> LocalMachine | None:
+        """Parse the optional `machine` object. Older firmware does not send it."""
+        machine = data.get("machine")
+        if not isinstance(machine, dict):
+            return None
+        heater = machine.get("heater")
+        if not isinstance(heater, dict):
+            heater = {}
+        profile = machine.get("active_profile")
+        target = heater.get("cup_tray_target")
+        percent = heater.get("preheat_percent")
+        return cls(
+            active_profile=profile.strip() or None if isinstance(profile, str) else None,
+            # A float like in the stream, or the entity state alternates between 45 and 45.0
+            cup_tray_target=float(target) if type(target) in (int, float) else None,
+            preheat_percent=percent if type(percent) is int else None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +282,7 @@ class MaroLocalApiClient:
         self.versioned = False
         self.info: dict[str, str | int] = {}
         self.update_state: str | None = None
+        self.machine: LocalMachine | None = None
         self._next_info = 0.0
         self._timeout = aiohttp.ClientTimeout(
             total=timeout_seconds,
@@ -493,6 +523,7 @@ class MaroLocalApiClient:
         if not status:
             raise MaroLocalApiError("Local API /api/status returned empty status")
         self.observe_update(data.get("update"))
+        self.machine = LocalMachine.from_status(data)
         return status
 
     async def async_send_action(self, action: str) -> str:
@@ -500,12 +531,22 @@ class MaroLocalApiClient:
         normalized = action.strip().lower()
         if normalized not in LOCAL_ACTIONS:
             raise ValueError(f"Unsupported local action '{action}'; expected one of {LOCAL_ACTIONS}")
-        data = await self._request("POST", "/api/action", json_data={"action": normalized})
+        return await self._async_post_action({"action": normalized})
+
+    async def _async_post_action(self, payload: dict[str, Any]) -> str:
+        data = await self._request("POST", "/api/action", json_data=payload)
         status = str(data.get("status") or "").strip()
         if not status:
             raise MaroLocalApiError("Local API /api/action returned empty status")
         self.observe_update(data.get("update"))
+        self.machine = LocalMachine.from_status(data)
         return status
+
+    async def async_set_cup_tray(self, temperature: int) -> str:
+        """Set the cup tray target in °C (firmware 2.2.2+). 30 and below switch it off."""
+        return await self._async_post_action(
+            {"action": LOCAL_ACTION_SET_CUP_TRAY, "data": {"temperature": temperature}}
+        )
 
     async def async_preheat(self) -> str:
         """Wake the machine from sleep and start preheating."""

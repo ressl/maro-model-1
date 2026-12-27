@@ -85,9 +85,11 @@ actions:
 - **TLS** — The integration pins the local certificate over TLS 1.3. Firmware 2.2 machines can share a certificate, so also verify the machine address. If a certificate changes, review its SHA-256 fingerprint in Repairs or Reconfigure before trusting it.
 - **Firmware 2.2** — The cockpit shows **Periodic checks** and **Classic API**. Default adaptive polling checks active states every 2 seconds, idle states every 10 seconds and sleeping or offline machines every 30 seconds. A successful classic status read requires no API v1 probes.
 - **Firmware 2.2.1** — The integration recognizes the machine's redirect to `/api/v1/` or checks the alternate status endpoint if the current one returns 404. With Python 3.13 or later, one local event stream (SSE) delivers status changes and profile updates. The cockpit shows a live connection after the first status event. If the stream stops or misses a heartbeat, regular polling resumes while the integration reconnects. Python 3.12 uses polling on both firmware versions.
+- **Firmware 2.2.2** — The machine also reports its preheat progress, the cup tray target and the active profile with every status. The matching entities appear automatically once the machine sends these values. During polling, a profile change on the touchscreen shows up with the next status check.
 - **Machine updates** — API v1 can report the app version, OS version and update phase even when MARO Home sync is paused. Confirm installation on the machine when an update is ready. During installation the cockpit disables machine controls and the integration skips scheduled morning starts and auto-sleep.
 - **Status and alerts** — The integration tracks 18 states and exposes separate alerts for an empty tank, a fault, brewing and readiness.
 - **Power and timing** — Use the preheat and sleep buttons or the power switch. Set auto-sleep to 0–240 minutes after the machine becomes idle or preheated. Zero disables it.
+- **Cup tray** — With firmware 2.2.2 or later, set the cup tray target up to 55 °C. Values of 30 °C and below switch the heater off, and the machine then reports 0. While the machine is asleep, circulating, brewing or steaming it reports no target and the entity shows as unknown. A temperature set while it sleeps takes effect after it wakes up.
 - **Profiles** — Choose a profile directly or narrow the list by roaster and coffee. Only the final profile selection sends a command to the machine. When names repeat, the selector adds the roaster or coffee ID in brackets. For automations that used an ambiguous name, choose the new label or use the full profile ID with `maro_model_1.select_profile`.
 - **Brew history** — The local brew event entity reports the selected profile and estimated duration. Live events let the morning plan observe short brews that could fall between polls. Duration estimates depend on when Home Assistant receives each state change. The local shot counter and last completed brew duration survive Home Assistant restarts. Restoring a duration leaves the counter and morning plan unchanged.
 
@@ -191,6 +193,7 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 - **Sensors:** `machine_status` (18 states incl. `offline`), `active_profile`, `active_coffee`, `active_roaster`, `active_mode`, `last_brew_duration`, `local_shots_total`
 - **Connection** — The `machine_status` attributes include `connection_mode` (`sse`, `polling`, `offline`) and `api_version` (`legacy` or the reported version once connected).
 - **API v1 diagnostics** — `local_app_version`, `local_os_version` and `local_update_state` (`idle`, `downloading`, `ready`, `installing`) appear after API v1 is detected. An empty version from the machine appears as unknown.
+- **Firmware 2.2.2+** — `sensor.preheat_progress` (0–100 %, unknown while the machine is not heating up) and `number.cup_tray_temperature` (0–55 °C) appear once the machine reports its heaters.
 - **Event:** `event.brew` (`brew_started`, `brew_completed`)
 - **Binary Sensors:** `water_tank_empty`, `machine_fault`, `brewing`, `ready`
 - **Switch & Number:** `machine_power` (`turn_on` = preheat, `turn_off` = sleep), `number.auto_sleep_minutes` (0–240 min)
@@ -240,7 +243,7 @@ node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
 ## Credits & Acknowledgments
 
-- **Local live updates** use [MARO-COFFEE/maro-python-api](https://github.com/MARO-COFFEE/maro-python-api/tree/v1.0.0) (`maro-api` 1.0.0, MIT).
+- **Local live updates** use [MARO-COFFEE/maro-python-api](https://github.com/MARO-COFFEE/maro-python-api/tree/v1.1.0) (`maro-api` 1.1.0, MIT).
 - **Profile Generator Rule Engine (`custom:maro-profile-generator-card`):** Adapted under the MIT License from [ElFerminador/maro-profile-generator](https://github.com/ElFerminador/maro-profile-generator) (Copyright © 2026 ElFerminador and contributors — full license text in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), inspired by [Stéphane Ribes'](https://www.thepickychemist.com/) Decent Espresso Profile Generator.
 
 ## Author and licence

@@ -178,6 +178,7 @@
           "extreme": "Extreme"
         }
       },
+      "preheat_progress": { "name": "Aufheizfortschritt" },
       "last_brew_duration": { "name": "Letzte Bezugsdauer (Lokal)" },
       "local_shots_total": { "name": "Lokaler Bezugszähler" },
       "typical_first_shot": { "name": "Typischer erster Bezug" },
@@ -304,6 +305,7 @@
     },
     "number": {
       "auto_sleep_minutes": { "name": "Auto-Standby nach Leerlauf" },
+      "cup_tray_temperature": { "name": "Temperatur der Tassenablage" },
       "backflush_interval": { "name": "Rückspül-Intervall" },
       "descale_interval": { "name": "Entkalkungs-Intervall" }
     },

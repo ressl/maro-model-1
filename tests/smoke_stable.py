@@ -46,6 +46,7 @@ async def check(config_dir: str) -> None:
     api.versioned = False
     api.info = {}
     api.update_state = None
+    api.machine = None
     api.async_get_status = AsyncMock(side_effect=["sleeping", "brewing", "new_phase", "idle"])
     api.async_get_profiles = AsyncMock(
         side_effect=[

@@ -89,6 +89,7 @@ from .const import (
 )
 from .live import LiveUpdates
 from .local_api import (
+    LocalMachine,
     LocalProfile,
     LocalProfilesResponse,
     MaroLocalApiClient,
@@ -184,6 +185,8 @@ class MaroLocalData:
     # Include the metadata in coordinator equality so a firmware-only change
     # also notifies entities, even when the machine stays asleep.
     firmware: dict[str, str | int | None] = field(default_factory=dict)
+    # Only firmware 2.2.2+ reports its heaters. None means they cannot be controlled.
+    machine: LocalMachine | None = None
 
     @property
     def profiles_response(self) -> LocalProfilesResponse:
@@ -270,6 +273,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         ) and not bool(config_entry.data.get(CONF_LOCAL_VERIFY_SSL, False))
         self._last_profiles_mono: float = float("-inf")
         self._retry_profiles_at: float | None = None
+        self._reported_profile_id: str | None = None
         self._last_status: str | None = None
         self._unknown_statuses: set[str] = set()
         self._force_profiles_next: bool = False
@@ -659,6 +663,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         return replace(
             snapshot,
             firmware={**self.local_api.info, "update_state": self.local_api.update_state or "idle"},
+            machine=self.local_api.machine,
         )
 
     async def async_resume_polling(self) -> None:
@@ -690,13 +695,16 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                 )
             )
 
-    async def async_push_status(self, status: str, update: str | None) -> None:
+    async def async_push_status(
+        self, status: str, update: str | None, machine: LocalMachine | None = None
+    ) -> None:
         """Feed SSE through exactly the same transition and brew logic as polling."""
         async with self._lock:
             if self.live.task is not asyncio.current_task() or self.local_api.versioned is not True:
                 return
             self.live.status_received()
             self.local_api.observe_update(update)
+            self.local_api.machine = machine
             result = await self._async_apply_status(
                 status, time.monotonic(), dt_util.utcnow(), pushed=True
             )
@@ -911,6 +919,16 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         last_profiles_update = prev.last_profiles_update if prev else None
         profiles_available = bool(prev and prev.profiles_available)
 
+        # Since firmware 2.2.2 the status names the active profile, so a change on
+        # the touchscreen no longer has to wait for the periodic profile read.
+        machine = self.local_api.machine if self.local_api.versioned is True else None
+        reported = machine.active_profile if machine else None
+        profile_changed = reported not in (None, active_profile_id, self._reported_profile_id)
+        self._reported_profile_id = reported
+        if pushed and profile_changed and self._retry_profiles_at is None:
+            # The stream sends the profiles too, but skips an event it cannot decode.
+            self._retry_profiles_at = now_mono + 5
+
         profiles_due = (
             now_mono >= self._retry_profiles_at
             if self._retry_profiles_at is not None
@@ -921,6 +939,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             or prev_status == "offline"
             or self._force_profiles_next
             or profiles_due
+            or profile_changed
             or (status_changed and status in {"idle", "preheated"})
         )
         if not pushed:
@@ -1106,6 +1125,39 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
         """Send the machine to sleep."""
         return await self.async_send_action(LOCAL_ACTION_SLEEP)
 
+    async def async_set_cup_tray(self, temperature: float) -> str:
+        """Set the cup tray target temperature in °C and update coordinator state immediately."""
+        async with self._lock:
+            now_dt = dt_util.utcnow()
+            unpinned_snapshot = await self._async_ensure_pinned_before_auth(self.data, now_dt)
+            if unpinned_snapshot is not None:
+                self.async_set_updated_data(unpinned_snapshot)
+                raise MaroLocalCertificateError(
+                    "TLS certificate is not pinned yet; confirm via Repairs or Reconfigure"
+                )
+            if self._last_status == "unknown":
+                raise MaroLocalBusyError("Machine status is unknown")
+            try:
+                status = await self.local_api.async_set_cup_tray(round(temperature))
+            except MaroLocalAuthError:
+                self._record_local_auth_failure()
+                self.config_entry.async_start_reauth(self.hass)
+                raise
+            except MaroLocalCertificateError:
+                offline_data = self._handle_certificate_mismatch(self.data, now_dt)
+                self.async_set_updated_data(offline_data)
+                raise
+            if self._idle_since_mono is not None:
+                # Active user interaction resets auto-sleep countdown
+                self._idle_since_mono = time.monotonic()
+                self._idle_since_dt = dt_util.utcnow()
+            # The answer can be the first to show that a brew started or ended.
+            result = await self._async_apply_status(
+                status, time.monotonic(), dt_util.utcnow(), pushed=True
+            )
+            self.async_set_updated_data(self._with_firmware(result))
+            return result.status
+
     async def async_select_profile(self, profile_id: str) -> LocalProfilesResponse:
         """Select a brew profile via POST /api/profiles and update coordinator state immediately."""
         async with self._lock:
@@ -1134,6 +1186,7 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
             now_mono = time.monotonic()
             self._last_profiles_mono = now_mono
             self._retry_profiles_at = None
+            self._reported_profile_id = profiles_resp.active
             if prev and prev.status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
                 # Active user interaction resets auto-sleep countdown
                 self._idle_since_mono = now_mono

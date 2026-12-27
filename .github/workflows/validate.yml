@@ -47,7 +47,7 @@ jobs:
       - name: Exercise all platform imports and the local coordinator on current Core
         run: |
           uv venv --python 3.14
-          uv pip install --refresh-package homeassistant homeassistant maro-api==1.0.0
+          uv pip install --refresh-package homeassistant homeassistant maro-api==1.1.0
           .venv/bin/python -m tests.smoke_stable
 
   hacs:

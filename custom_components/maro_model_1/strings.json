@@ -178,6 +178,7 @@
           "extreme": "Extreme"
         }
       },
+      "preheat_progress": { "name": "Preheat progress" },
       "last_brew_duration": { "name": "Last brew duration" },
       "local_shots_total": { "name": "Local shots total" },
       "typical_first_shot": { "name": "Typical first shot" },
@@ -304,6 +305,7 @@
     },
     "number": {
       "auto_sleep_minutes": { "name": "Auto-sleep minutes" },
+      "cup_tray_temperature": { "name": "Cup tray temperature" },
       "backflush_interval": { "name": "Backflush reminder interval" },
       "descale_interval": { "name": "Descale reminder interval" }
     },
