@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_LOCAL_CERTIFICATE, DOMAIN
-from .local_api import LocalProfile, LocalProfilesResponse
+from .local_api import LocalMachine, LocalProfile, LocalProfilesResponse
 
 if sys.version_info >= (3, 13):
     import maro_api
@@ -142,7 +142,18 @@ class LiveUpdates:
                             break
                         deadline = asyncio.get_running_loop().time() + 80
                         update = event.data.update
-                        await coord.async_push_status(status, update.value if update else None)
+                        machine = event.data.machine
+                        await coord.async_push_status(
+                            status,
+                            update.value if update else None,
+                            LocalMachine(
+                                machine.active_profile,
+                                machine.heater.cup_tray_target,
+                                machine.heater.preheat_percent,
+                            )
+                            if machine
+                            else None,
+                        )
                     elif isinstance(event, maro_api.ProfilesEvent):
                         profiles = [
                             LocalProfile(p.id, p.name, p.coffee, p.roaster, p.mode.value)

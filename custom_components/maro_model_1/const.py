@@ -106,6 +106,9 @@ EVENT_STATUS_CHANGED = f"{DOMAIN}_status_changed"
 LOCAL_ACTION_PREHEAT = "preheat"
 LOCAL_ACTION_SLEEP = "sleep"
 LOCAL_ACTIONS: tuple[str, ...] = (LOCAL_ACTION_PREHEAT, LOCAL_ACTION_SLEEP)
+# Firmware 2.2.2+: takes a temperature and is only offered once the machine reports its heaters
+LOCAL_ACTION_SET_CUP_TRAY = "set_cup_tray"
+LOCAL_CUP_TRAY_MAX_TEMPERATURE = 55  # °C, the machine treats 30 and below as off
 
 LOCAL_MACHINE_STATUSES: tuple[str, ...] = (
     "sleeping",

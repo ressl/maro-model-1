@@ -1,4 +1,4 @@
-"""Firmware 2.2 and 2.2.1 on a loopback-only TLS simulator, including real SSE."""
+"""Firmware 2.2, 2.2.1 and 2.2.2 on a loopback-only TLS simulator, including real SSE."""
 
 import asyncio
 from collections import Counter
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_ZEROCONF
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 import pytest
@@ -54,6 +55,9 @@ class Machine:
         self.calls = Counter()
         self.status = "sleeping"
         self.update = None
+        self.cup_tray = 45
+        self.preheat = None
+        self.actions = []
         self.profile = {
             "id": "1/2/3",
             "name": "Test",
@@ -70,7 +74,16 @@ class Machine:
         self.profile_code = 200
 
     def status_data(self):
-        return {"status": self.status, "update": self.update}
+        data = {"status": self.status, "update": self.update}
+        if self.version == "2.2.2":
+            data["machine"] = {
+                "heater": {
+                    "cup_tray_target": None if self.status == "sleeping" else self.cup_tray,
+                    "preheat_percent": self.preheat,
+                },
+                "active_profile": self.profile["id"],
+            }
+        return data
 
     def profiles(self):
         return {"active": self.profile["id"], "profiles": [self.profile]}
@@ -104,9 +117,13 @@ class Machine:
         if op == "action":
             if self.action_code != 200:
                 return web.Response(status=self.action_code)
-            self.status = {"preheat": "preheating", "sleep": "sleeping"}[
-                (await request.json())["action"]
-            ]
+            body = await request.json()
+            self.actions.append(body)
+            if body["action"] == "set_cup_tray" and self.version == "2.2.2":
+                target = body["data"]["temperature"]
+                self.cup_tray = target if target > 30 else 0
+            else:
+                self.status = {"preheat": "preheating", "sleep": "sleeping"}[body["action"]]
             return web.json_response(self.status_data())
         if op == "info":
             return web.json_response(
@@ -192,7 +209,7 @@ async def wait_until(coord, predicate):
         remove()
 
 
-@pytest.mark.parametrize("version", ["2.2", "2.2.1", "only-v1"])
+@pytest.mark.parametrize("version", ["2.2", "2.2.1", "2.2.2", "only-v1"])
 async def test_transport_legacy_v1_and_rollback(machine, version):
     machine.version = version
     async with aiohttp.ClientSession() as session:
@@ -570,5 +587,120 @@ async def test_new_stream_status_keeps_connection_and_does_not_complete_brew(has
             assert coord.live.connected
         assert coord.data.session_brew_count == 0
         assert not any(method == "POST" for method, _ in machine.calls)
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+CUP_TRAY = "number.maro_model_1_cup_tray_temperature"
+PREHEAT = "sensor.maro_model_1_preheat_progress"
+
+
+async def set_cup_tray(hass, value):
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": CUP_TRAY, "value": value}, blocking=True
+    )
+
+
+async def test_heater_entities_follow_firmware(hass, machine):
+    """They appear with firmware 2.2.2 and never send anything to older firmware."""
+    machine.version = "2.2.1"
+    with patch("custom_components.maro_model_1.live.LiveUpdates.after_poll"):
+        entry = await setup_local(hass, machine)
+        coord = entry.runtime_data.local_coordinator
+        assert coord.data.machine is None
+        assert hass.states.get(CUP_TRAY) is None and hass.states.get(PREHEAT) is None
+
+        machine.version = "2.2.2"
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+        # Asleep the machine reports no target, but accepts one for the next start.
+        assert hass.states.is_state(CUP_TRAY, "unknown")
+        assert hass.states.is_state(PREHEAT, "unknown")
+        await set_cup_tray(hass, 50)
+        assert machine.actions == [{"action": "set_cup_tray", "data": {"temperature": 50}}]
+        assert hass.states.is_state(CUP_TRAY, "unknown")
+
+        machine.status, machine.preheat = "preheating", 40
+        await coord.async_refresh()
+        assert hass.states.is_state(CUP_TRAY, "50.0") and hass.states.is_state(PREHEAT, "40")
+        await set_cup_tray(hass, 30)
+        assert hass.states.is_state(CUP_TRAY, "0.0")
+        diag = await async_get_config_entry_diagnostics(hass, entry)
+        assert diag["local"]["machine"]["preheat_percent"] == 40
+
+        machine.action_code = 409
+        with pytest.raises(HomeAssistantError):
+            await set_cup_tray(hass, 45)
+        machine.version = "2.2"
+        await coord.async_refresh()
+        assert hass.states.is_state(CUP_TRAY, "unavailable")
+        assert hass.states.is_state(PREHEAT, "unknown")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_cup_tray_answer_keeps_brew_tracking(hass, machine):
+    """The answer to an action can be the first to show the end of a brew."""
+    machine.version = "2.2.2"
+    machine.status = "brewing"
+    with patch("custom_components.maro_model_1.live.LiveUpdates.after_poll"):
+        entry = await setup_local(hass, machine)
+        coord = entry.runtime_data.local_coordinator
+        coord.set_auto_sleep_minutes(1)
+        machine.status = "idle"
+        await set_cup_tray(hass, 40)
+        assert coord.data.status == "idle" and coord.data.session_brew_count == 1
+        # A manual change restarts the auto-sleep countdown.
+        coord._idle_since_mono -= 61
+        await set_cup_tray(hass, 45)
+        assert not coord._auto_sleep_due(asyncio.get_running_loop().time())
+    assert [action["action"] for action in machine.actions] == ["set_cup_tray"] * 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_profile_change_in_status_reads_profiles_once(hass, machine):
+    machine.version = "2.2.2"
+    profiles = "GET", "/api/v1/profiles"
+    with patch("custom_components.maro_model_1.live.LiveUpdates.after_poll"):
+        entry = await setup_local(hass, machine)
+        coord = entry.runtime_data.local_coordinator
+        await coord.async_refresh()
+        assert machine.calls[profiles] == 1
+        machine.profile = {**machine.profile, "id": "1/2/4", "name": "Touchscreen"}
+        await coord.async_refresh()
+        assert coord.data.active_profile.name == "Touchscreen"
+        assert machine.calls[profiles] == 2
+        # Answers that disagree must not cause a profile read with every poll.
+        with patch.object(machine, "profiles", return_value={"active": None, "profiles": []}):
+            machine.profile = {**machine.profile, "id": "1/2/5"}
+            for _ in range(3):
+                await coord.async_refresh()
+        assert machine.calls[profiles] == 3
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@STREAM
+async def test_stream_heaters_and_undecodable_profiles(hass, machine):
+    """maro-api skips an invalid event and keeps the stream, so REST has to fill the gap."""
+    machine.version = "2.2.2"
+    entry = await setup_local(hass, machine)
+    coord = entry.runtime_data.local_coordinator
+    try:
+        stream = await asyncio.wait_for(machine.streams.get(), 3)
+        machine.status, machine.preheat = "preheating", 60
+        stream.put_nowait(("status", machine.status_data()))
+        await wait_until(coord, lambda: coord.live.connected)
+        await hass.async_block_till_done()
+        assert hass.states.is_state(PREHEAT, "60") and hass.states.is_state(CUP_TRAY, "45.0")
+
+        machine.profile = {**machine.profile, "id": "1/2/4", "name": "Touchscreen"}
+        stream.put_nowait(("profiles", {"active": "1/2/4", "profiles": [{"id": "1/2/4"}]}))
+        stream.put_nowait(("status", machine.status_data()))
+        await wait_until(coord, lambda: coord.data.machine.active_profile == "1/2/4")
+        assert coord.data.active_profile.name == "Test" and coord._retry_profiles_at is not None
+        coord._retry_profiles_at = 0
+        stream.put_nowait(("status", machine.status_data()))
+        await wait_until(coord, lambda: coord.data.active_profile.name == "Touchscreen")
+        assert coord.live.connected and coord.live.disconnects == 0
+        assert machine.calls["GET", "/api/v1/events"] == 1
     finally:
         await hass.config_entries.async_unload(entry.entry_id)

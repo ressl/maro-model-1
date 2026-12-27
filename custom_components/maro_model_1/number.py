@@ -1,15 +1,23 @@
-"""Number platform for MARO Model 1 (local auto-sleep timer & cloud maintenance intervals)."""
+"""Number platform for MARO Model 1 (local auto-sleep & cup tray, cloud maintenance intervals)."""
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberMode,
+    RestoreNumber,
+)
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
+from .const import DOMAIN, LOCAL_CUP_TRAY_MAX_TEMPERATURE
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroLocalEntity
+from .entity import MaroBaseEntity, MaroLocalEntity, async_when_heaters_reported
+from .local_api import MaroLocalApiError, MaroLocalBusyError, MaroLocalConnectionError
 
 PARALLEL_UPDATES = 1
 
@@ -19,12 +27,15 @@ async def async_setup_entry(
     entry: MaroConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MARO Model 1 number entities (local auto-sleep & cloud maintenance intervals)."""
+    """Set up MARO Model 1 number entities (local auto-sleep & cup tray, cloud maintenance)."""
     coordinator = entry.runtime_data
     entities: list[RestoreNumber] = []
 
     if coordinator.local_enabled:
         entities.append(MaroAutoSleepNumber(coordinator))
+        async_when_heaters_reported(
+            coordinator, lambda: async_add_entities([MaroCupTrayNumber(coordinator)])
+        )
 
     if coordinator.cloud_configured:
         entities.extend(
@@ -82,6 +93,58 @@ class MaroAutoSleepNumber(MaroLocalEntity, RestoreNumber):
     async def async_set_native_value(self, value: float) -> None:
         self.coordinator.set_auto_sleep_minutes(int(value))
         self.async_write_ha_state()
+
+
+class MaroCupTrayNumber(MaroLocalEntity, NumberEntity):
+    """Cup tray target temperature (firmware 2.2.2+). 30 °C and below switch the heater off."""
+
+    _attr_translation_key = "cup_tray_temperature"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_native_min_value = 0
+    _attr_native_max_value = LOCAL_CUP_TRAY_MAX_TEMPERATURE
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, hub: MaroDataUpdateCoordinator) -> None:
+        super().__init__(hub, "number_cup_tray_temperature")
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.local_data is not None
+            and self.local_data.machine is not None
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the target, or None while the machine cannot heat the tray (e.g. asleep)."""
+        machine = self.local_data.machine if self.local_data else None
+        return machine.cup_tray_target if machine else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        try:
+            await self.coordinator.async_set_cup_tray(value)
+        except MaroLocalBusyError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_busy",
+                translation_placeholders={
+                    "status": self.local_data.status if self.local_data else "busy"
+                },
+            ) from err
+        except MaroLocalConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="machine_offline",
+            ) from err
+        except MaroLocalApiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_communication_error",
+                translation_placeholders={"host": self.coordinator.local_api.host},
+            ) from err
 
 
 class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):

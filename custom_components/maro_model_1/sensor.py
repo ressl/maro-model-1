@@ -43,6 +43,7 @@ from .entity import (
     MaroBaseEntity,
     MaroLocalEntity,
     MaroMachineEntity,
+    async_when_heaters_reported,
     effective_machine_ids,
 )
 
@@ -87,6 +88,14 @@ LOCAL_FIRMWARE_SENSORS = (
         options=["idle", "downloading", "ready", "installing"],
         value_fn=lambda d: d.firmware.get("update_state"),
     ),
+)
+
+LOCAL_PREHEAT_PROGRESS_SENSOR = MaroLocalSensorDescription(
+    key="preheat_progress",
+    translation_key="preheat_progress",
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
+    value_fn=lambda d: d.machine.preheat_percent if d.machine else None,
 )
 
 LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
@@ -822,6 +831,12 @@ async def async_setup_entry(
             entities.extend(MaroLocalSensor(coordinator, desc) for desc in LOCAL_FIRMWARE_SENSORS)
         else:
             entry.async_on_unload(local.async_add_listener(_add_firmware_sensors))
+        async_when_heaters_reported(
+            coordinator,
+            lambda: async_add_entities(
+                [MaroLocalSensor(coordinator, LOCAL_PREHEAT_PROGRESS_SENSOR)]
+            ),
+        )
 
     added_machine_sensors: set[tuple[str, str]] = set()
 
