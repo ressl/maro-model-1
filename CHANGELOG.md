@@ -24,6 +24,7 @@
 - Offer every automation blueprint in English and German. Existing imports keep their language.
 - Load the machine state once per update for all cards that need the same data.
 - Show the full temperature while fine-tuning a recipe on narrow screens, and keep QR codes at full size next to long names.
+- Replace packages with known vulnerabilities in the test environment. Installations are not affected.
 
 ## [v2.8.2](https://github.com/ressl/maro-model-1/releases/tag/v2.8.2) · 2026-12-14
 

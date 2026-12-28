@@ -66,5 +66,30 @@ force-sort-within-sections = true
 combine-as-imports = true
 
 [tool.uv]
-# Home Assistant for Python 3.14 requires at least 3.14.2.
-environments = ["python_full_version < '3.14' or python_full_version >= '3.14.2'"]
+# Home Assistant pins exact versions, and older releases pin packages with known
+# vulnerabilities. Use patched versions for the locked test environment. CI also
+# runs the suite with the original packages through `--no-config`.
+override-dependencies = [
+  "aiohttp>=3.14.4",
+  "cryptography>=50.0.0",
+  "jinja2>=3.1.6",
+  "orjson>=3.11.6",
+  "pillow>=13.0.0",
+  "pyjwt>=2.15.0",
+  "pyopenssl>=26.0.0",
+  "pytest>=9.0.3",
+  "requests>=2.33.0",
+  "urllib3>=2.8.0",
+  "uv>=0.13.4",
+  "zeroconf>=0.149.16",
+  # Needed by the patched aiohttp and pyOpenSSL.
+  "acme>=5.0.0",
+  "josepy>=2.0.0",
+  "yarl>=1.25.1",
+]
+# Current Home Assistant releases require at least Python 3.13.2 or 3.14.2.
+environments = [
+  "python_full_version < '3.13'",
+  "python_full_version >= '3.13.2' and python_full_version < '3.14'",
+  "python_full_version >= '3.14.2'",
+]
