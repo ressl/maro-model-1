@@ -15,12 +15,19 @@
   const DOMAIN = "maro_model_1";
   const VERSION = "2.9.0";
   const SHARE_BASE = "https://share.maro.coffee";
+  const GRINDER_DOMAIN = "mahlkoenig_e64_ws";
+  const CUP_TRAY_OFF = 30; // °C, the machine treats 30 and below as off
 
   // ---------------------------------------------------------------------------
   // Localization (DE / EN automatic from hass.locale)
   // ---------------------------------------------------------------------------
   const I18N = {
     de: {
+      preheat_progress: "Aufheizen",
+      cup_tray: "Tassenablage",
+      off: "Aus",
+      tray_unknown: "Die Maschine meldet gerade keinen Wert.",
+      tray_asleep: "Im Standby meldet die Maschine keinen Wert. Änderungen greifen nach dem Aufwachen.",
       pressure: "Druck (bar)",
       flow: "Durchfluss (g/s)",
       pressure_target: "Sollwerte",
@@ -166,6 +173,11 @@
       mode: { 0: "Explorer", 1: "Expert", 2: "Extreme" },
     },
     en: {
+      preheat_progress: "Preheating",
+      cup_tray: "Cup tray",
+      off: "Off",
+      tray_unknown: "The machine reports no value right now.",
+      tray_asleep: "The machine reports no value in standby. A change applies after it wakes up.",
       pressure: "Pressure (bar)",
       flow: "Flow (g/s)",
       pressure_target: "Targets",
@@ -315,6 +327,19 @@
   function getLang(hass) {
     const lang = hass?.locale?.language || hass?.language || "en";
     return String(lang).toLowerCase().startsWith("de") ? "de" : "en";
+  }
+
+  // Entity IDs depend on the system language, the area and later renames. The
+  // integration and the translation key identify an entity on every system.
+  // Returns {"sensor.machine_status": [entity IDs]} without hidden entities.
+  function findEntities(hass, platform, belongs = () => true) {
+    const found = {};
+    for (const [id, meta] of Object.entries(hass?.entities || {})) {
+      if (meta.platform !== platform || !meta.translation_key || meta.hidden) continue;
+      if (!belongs(hass.devices?.[meta.device_id])) continue;
+      (found[`${id.split(".")[0]}.${meta.translation_key}`] ??= []).push(id);
+    }
+    return found;
   }
 
   function t(hass, key) {
@@ -622,6 +647,13 @@
       --maro-border: var(--divider-color, rgba(255, 255, 255, 0.1));
       --maro-text: var(--primary-text-color, #f4eef6);
       --maro-muted: var(--secondary-text-color, #a89eb0);
+      /* Text in a signal colour. Mixing in the theme's text colour keeps it readable on light and dark cards. */
+      --maro-accent-text: color-mix(in srgb, #c55bc5 55%, var(--maro-text));
+      --maro-gold-text: color-mix(in srgb, #ffc452 40%, var(--maro-text));
+      --maro-flow-text: color-mix(in srgb, #5ea3f7 50%, var(--maro-text));
+      --maro-ok-text: color-mix(in srgb, #22c55e 45%, var(--maro-text));
+      --maro-warn-text: color-mix(in srgb, #f59e0b 45%, var(--maro-text));
+      --maro-danger-text: color-mix(in srgb, #ef4444 60%, var(--maro-text));
       font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
     }
     ha-card {
@@ -647,7 +679,7 @@
       font-weight: 700;
       letter-spacing: 0.12em;
       text-transform: uppercase;
-      color: var(--maro-accent-bright);
+      color: var(--maro-accent-text);
       display: flex;
       align-items: center;
       gap: 8px;
@@ -676,13 +708,13 @@
       font-weight: 700;
       letter-spacing: 0.04em;
       background: rgba(144, 33, 138, 0.18);
-      color: var(--maro-accent-bright);
+      color: var(--maro-accent-text);
       border: 1px solid rgba(197, 91, 197, 0.35);
     }
-    .badge.ok { background: rgba(34, 197, 94, 0.16); color: #4ade80; border-color: rgba(74, 222, 128, 0.35); }
-    .badge.warn { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border-color: rgba(251, 191, 36, 0.35); }
-    .badge.danger { background: rgba(239, 68, 68, 0.16); color: #f87171; border-color: rgba(248, 113, 113, 0.35); }
-    .badge.gold { background: rgba(255, 196, 82, 0.16); color: #ffc452; border-color: rgba(255, 196, 82, 0.35); }
+    .badge.ok { background: rgba(34, 197, 94, 0.16); color: var(--maro-ok-text); border-color: rgba(74, 222, 128, 0.35); }
+    .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--maro-warn-text); border-color: rgba(251, 191, 36, 0.35); }
+    .badge.danger { background: rgba(239, 68, 68, 0.16); color: var(--maro-danger-text); border-color: rgba(248, 113, 113, 0.35); }
+    .badge.gold { background: rgba(255, 196, 82, 0.16); color: var(--maro-gold-text); border-color: rgba(255, 196, 82, 0.35); }
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
@@ -702,9 +734,7 @@
       letter-spacing: 0.07em;
       color: var(--maro-muted);
       font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
     }
     .kpi-val {
       font-size: 1.08rem;
@@ -753,7 +783,7 @@
     }
     button.btn.danger {
       border-color: rgba(239, 68, 68, 0.5);
-      color: #f87171;
+      color: var(--maro-danger-text);
     }
     button.btn.danger:hover {
       background: rgba(239, 68, 68, 0.22);
@@ -794,7 +824,7 @@
       border: 1px solid rgba(197, 91, 197, 0.3);
     }
     a.link {
-      color: var(--maro-accent-bright);
+      color: var(--maro-accent-text);
       text-decoration: none;
       font-weight: 600;
     }
@@ -843,6 +873,11 @@
     disconnectedCallback() {
       window.removeEventListener("maro-cloud-changed", this._onCloudChange);
       this._resizeObserver?.disconnect();
+    }
+
+    get _axisColor() {
+      const color = window.getComputedStyle?.(this).getPropertyValue("--secondary-text-color").trim();
+      return color || "rgba(168, 158, 176, 0.85)";
     }
 
     // Drawing changes only the bitmap. Comparing it with the layout prevents redundant draws.
@@ -919,7 +954,10 @@
 
     set hass(hass) {
       const first = !this._hass;
+      const recolor = !first && this._hass.themes?.darkMode !== hass?.themes?.darkMode;
       this._hass = hass;
+      // A canvas keeps its colours, so draw it again once the new theme is applied.
+      if (recolor && this._drawCanvas) requestAnimationFrame(() => this._drawCanvas());
       // Track latest shot or total shots entity changes to auto-refresh via WS
       const stamp = this._computeEntityStamp(hass);
       if (first || (stamp && stamp !== this._lastEntityStamp)) {
@@ -1733,7 +1771,7 @@
       ctx.strokeStyle = "rgba(128, 128, 128, 0.16)";
       ctx.lineWidth = 1;
       ctx.font = "11px -apple-system, sans-serif";
-      ctx.fillStyle = "rgba(168, 158, 176, 0.85)";
+      ctx.fillStyle = this._axisColor;
       for (let g = 0; g <= 4; g++) {
         const y = padT + (plotH * g) / 4;
         ctx.beginPath();
@@ -2041,7 +2079,7 @@
           ${BASE_STYLES}
           .rank-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
           .rank-box { background: rgba(127,127,127,0.06); border: 1px solid var(--maro-border); border-radius: 12px; padding: 12px; }
-          .rank-title { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--maro-accent-bright); margin-bottom: 8px; }
+          .rank-title { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--maro-accent-text); margin-bottom: 8px; }
           .rank-row { margin-bottom: 7px; }
           .rank-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.83rem; margin-bottom: 3px; }
           .rank-meta { color: var(--maro-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -2122,7 +2160,7 @@
 
       ctx.strokeStyle = "rgba(128,128,128,0.16)";
       ctx.font = "11px -apple-system, sans-serif";
-      ctx.fillStyle = "rgba(168,158,176,0.85)";
+      ctx.fillStyle = this._axisColor;
       for (let g = 0; g <= 4; g++) {
         const val = maxShots - g * yStep;
         const y = padT + (plotH * g) / 4;
@@ -2157,7 +2195,7 @@
         const isLast = i === daily.length - 1;
         const wantLabel = i % labelEvery === 0 || (isLast && cx - lastLabelX >= 42);
         if (wantLabel && (cx - lastLabelX >= 42 || i === 0)) {
-          ctx.fillStyle = "rgba(168,158,176,0.85)";
+          ctx.fillStyle = this._axisColor;
           ctx.textAlign = "center";
           const date = label.format(new Date(`${d.date}T00:00:00Z`));
           ctx.fillText(date, Math.min(cx, W - ctx.measureText(date).width / 2), H - 6);
@@ -2681,7 +2719,10 @@
       this._localBusy = false;
       this._plugError = "";
       this._lastPlugStamp = "";
-      this._frame = this._plug = null; // markup on screen
+      this._frame = null; // markup on screen
+      this._parts = {}; // markup of the parts that change on their own
+      this._tray = null; // cup tray target chosen here, until the machine reports it
+      this._trayTimer = null;
     }
 
     connectedCallback() {
@@ -2700,7 +2741,8 @@
       this._cloudError = false;
       this._localBusy = false;
       this._localError = this._plugError = "";
-      this._morning = this._frame = null;
+      clearTimeout(this._trayTimer);
+      this._morning = this._frame = this._tray = this._trayTimer = null;
     }
 
     getCardSize() {
@@ -2738,13 +2780,86 @@
       }
     }
 
+    // The heater entities exist from firmware 2.2.2 on.
+    _heaterStates() {
+      const { entities, states } = this._hass || {};
+      const entry = this._state?.entry_id;
+      if (!this._heaterIds || this._heaterIds.entities !== entities || this._heaterIds.entry !== entry) {
+        const found = findEntities(this._hass, DOMAIN, (device) => !device || device.config_entries.includes(entry));
+        this._heaterIds = {
+          entities, entry,
+          progress: found["sensor.preheat_progress"]?.[0],
+          tray: found["number.cup_tray_temperature"]?.[0],
+        };
+      }
+      return { progress: states?.[this._heaterIds.progress], tray: states?.[this._heaterIds.tray] };
+    }
+
+    _progressHtml(local) {
+      const value = Number.parseFloat(this._heaterStates().progress?.state);
+      if (local?.status !== "preheating" || !Number.isFinite(value)) return "";
+      const h = this._labels;
+      const percent = Math.round(Math.min(100, Math.max(0, value)));
+      return `<div class="heat-row"><span class="kpi-label">${esc(t(h, "preheat_progress"))}</span><strong>${percent} %</strong></div>
+        <div class="heat-bar" role="progressbar" aria-label="${esc(t(h, "preheat_progress"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+          <div style="width:${percent}%"></div></div>`;
+    }
+
+    // The machine treats 30 °C and below as off and then reports 0.
+    _trayText(value) {
+      return value == null ? "–" : value <= CUP_TRAY_OFF ? t(this._labels, "off") : `${value} °C`;
+    }
+
+    _trayHtml(local, disabled) {
+      const state = this._heaterStates().tray;
+      if (!state || state.state === "unavailable") return "";
+      const reported = Number.parseFloat(state.state);
+      const value = this._tray ?? (Number.isFinite(reported) ? Math.round(reported) : null);
+      const h = this._labels;
+      const hint = Number.isFinite(reported) ? "" : t(h, local?.status === "sleeping" ? "tray_asleep" : "tray_unknown");
+      return `<div class="heat-row"><label class="kpi-label" for="rng-tray">${esc(t(h, "cup_tray"))}</label><output id="out-tray" for="rng-tray">${esc(this._trayText(value))}</output></div>
+        <input type="range" id="rng-tray" min="${CUP_TRAY_OFF}" max="${esc(state.attributes?.max ?? 55)}" step="1" value="${Math.max(CUP_TRAY_OFF, value ?? 0)}" aria-valuetext="${esc(this._trayText(value))}" ${disabled}/>
+        ${hint ? `<div class="connection-hint">${esc(hint)}</div>` : ""}`;
+    }
+
+    // Arrow keys report every step. Send the value once it stays the same for a moment.
+    _setTray(value) {
+      clearTimeout(this._trayTimer);
+      this._tray = value;
+      this._trayTimer = setTimeout(() => this._sendTray(this._heaterIds.tray, value), 600);
+    }
+
+    async _sendTray(entity, value) {
+      const current = this._beginRequest("tray");
+      this._trayTimer = null;
+      this._localError = "";
+      let sent = false;
+      try {
+        await this._hass.callService("number", "set_value", { entity_id: entity, value: value <= CUP_TRAY_OFF ? 0 : value });
+        sent = true;
+      } catch (err) {
+        if (current()) this._localError = err?.message || String(err);
+      }
+      if (!current()) return;
+      this._requests.delete("tray");
+      if (!this._trayTimer) this._releaseTray(!sent);
+      this._render();
+    }
+
+    // Go back to the reported value. In standby the machine keeps a new target but reports none, so go on showing it.
+    _releaseTray(failed = false) {
+      if (this._trayTimer || this._requests.has("tray")) return;
+      if (failed || Number.isFinite(Number.parseFloat(this._heaterStates().tray?.state))) this._tray = null;
+    }
+
     _computePlugStamp() {
       const h = this._hass;
       const swEntity = this._config.power_switch || this._state?.smart_plug?.switch_entity;
       const pwEntity = this._config.power_sensor || this._state?.smart_plug?.power_entity;
       const sw = swEntity ? h?.states?.[swEntity]?.state ?? "" : "";
       const pw = pwEntity ? h?.states?.[pwEntity]?.state ?? "" : "";
-      return `${swEntity || ""}:${sw}|${pwEntity || ""}:${pw}`;
+      const { progress, tray } = this._heaterStates();
+      return `${swEntity || ""}:${sw}|${pwEntity || ""}:${pw}|${progress?.state}|${tray?.state}`;
     }
 
     _onHassUpdate() {
@@ -2752,6 +2867,7 @@
       const plugStamp = this._computePlugStamp();
       if (plugStamp !== this._lastPlugStamp) {
         this._lastPlugStamp = plugStamp;
+        this._releaseTray();
         this._render();
       }
     }
@@ -2896,10 +3012,10 @@
         : "";
       const statusBadgeClass = hasLocal ? this._statusBadgeClass(local) : "";
       // A running request must not take focus away, so it only marks the controls.
-      const localDisabled = !local?.available || local.status === "unknown" || local.update_state === "installing"
-        ? "disabled" : this._localBusy ? 'aria-disabled="true"' : "";
+      const unreachable = !local?.available || local.status === "unknown" || local.update_state === "installing";
+      const localDisabled = unreachable ? "disabled" : this._localBusy ? 'aria-disabled="true"' : "";
 
-      const localControlHtml = hasLocal
+      const localControl = (parts) => hasLocal
         ? `<div class="local-panel">
             ${this._connectionHtml(local)}
             <div class="local-top">
@@ -2932,7 +3048,9 @@
                   </div>`
                 : ""
             }
-            ${this._localError ? `<div class="local-err">${esc(this._localError)}</div>` : ""}
+            <div id="progress">${parts.progress || ""}</div>
+            <div id="tray">${parts.tray || ""}</div>
+            ${this._localError ? `<div class="local-err" role="alert">${esc(this._localError)}</div>` : ""}
           </div>`
         : "";
 
@@ -3001,7 +3119,15 @@
             display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
           }
           .profile-row { display: grid; gap: 5px; }
-          .local-err { font-size: 0.78rem; color: #f87171; }
+          #progress:empty, #tray:empty { display: none; }
+          .heat-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .88rem; font-variant-numeric: tabular-nums; }
+          .heat-row output { font-weight: 700; }
+          .heat-bar { height: 8px; margin-top: 6px; border-radius: 999px; overflow: hidden; background: rgba(127, 127, 127, 0.22); }
+          .heat-bar div { height: 100%; border-radius: inherit; background: var(--maro-warn); transition: width .4s ease; }
+          #rng-tray { display: block; width: 100%; height: 28px; margin: 2px 0 0; accent-color: var(--maro-accent-bright); cursor: pointer; }
+          #rng-tray:disabled { cursor: default; }
+          #rng-tray:focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; border-radius: 6px; }
+          .local-err { font-size: 0.78rem; color: var(--maro-danger-text); }
           .cloud-panel { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
             gap: 10px; font-size: .9rem; border: 1px solid var(--maro-border); border-radius: 12px;
             padding: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
@@ -3012,7 +3138,7 @@
           .cloud-panel .btn:focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; }
           ${MORNING_STYLE}
         </style>`;
-      const machine = (plug) => `
+      const machine = (parts = {}) => `
           <div class="header-row">
             <div>
               <div class="kicker">MARO MODEL 1${kickerDetail ? ` · ${esc(kickerDetail)}` : ""}</div>
@@ -3031,35 +3157,54 @@
             </div>
           </div>
 
-          ${localControlHtml}
-          <div id="plug">${plug}</div>
+          ${localControl(parts)}
+          <div id="plug">${parts.plug || ""}</div>
           ${cloudHtml}
           ${maintenanceHtml}`;
 
       const plan = hasLocal && this._hass?.user?.is_admin && this._state.morning;
       if (!plan || this._morning?.entry !== this._state.entry_id || this._morning?.lang !== lang) this._morning = null;
       // Repaint only what changed. A new power reading must not close an open profile list.
-      const frame = (plan ? "morning" : "") + machine("");
+      const parts = {
+        plug: smartPlugHtml,
+        progress: hasLocal ? this._progressHtml(local) : "",
+        tray: hasLocal ? this._trayHtml(local, unreachable ? "disabled" : "") : "",
+      };
+      const frame = (plan ? "morning" : "") + machine();
       const frameChanged = frame !== this._frame || (plan && !this._morning);
-      const plugChanged = frameChanged || smartPlugHtml !== this._plug;
+      const changed = Object.keys(parts).filter((id) => frameChanged || parts[id] !== this._parts[id]);
       this._frame = frame;
-      this._plug = smartPlugHtml;
+      this._parts = parts;
       if (this._morning) {
-        if (frameChanged) this._paint(machine(smartPlugHtml), this.shadowRoot.getElementById("machine"));
+        if (frameChanged) this._paint(machine(parts), this.shadowRoot.getElementById("machine"));
       } else if (plan) {
-        this._paint(`${styles}<ha-card><div id="machine">${machine(smartPlugHtml)}</div><div id="morning"></div></ha-card>`);
+        this._paint(`${styles}<ha-card><div id="machine">${machine(parts)}</div><div id="morning"></div></ha-card>`);
         this._morning = new MorningPanel(this, this.shadowRoot.getElementById("morning"), lang);
       } else if (frameChanged) {
-        this._paint(`${styles}<ha-card>${machine(smartPlugHtml)}</ha-card>`);
+        this._paint(`${styles}<ha-card>${machine(parts)}</ha-card>`);
       }
-      if (plugChanged && !frameChanged) this._paint(smartPlugHtml, this.shadowRoot.getElementById("plug"));
+      if (!frameChanged) {
+        for (const id of changed) {
+          const target = this.shadowRoot.getElementById(id);
+          if (target) this._paint(parts[id], target);
+        }
+      }
       if (plan && this._morning.bootstrap !== plan) {
         this._morning.bootstrap = plan;
         this._morning.update(plan);
       }
 
-      if (plugChanged) {
+      if (changed.includes("plug")) {
         this.shadowRoot.getElementById("btn-plug")?.addEventListener("click", () => this._togglePlug());
+      }
+      if (changed.includes("tray")) {
+        const tray = this.shadowRoot.getElementById("rng-tray");
+        tray?.addEventListener("input", () => {
+          const label = this._trayText(Number(tray.value));
+          this.shadowRoot.getElementById("out-tray").textContent = label;
+          tray.setAttribute("aria-valuetext", label);
+        });
+        tray?.addEventListener("change", () => this._setTray(Number(tray.value)));
       }
       if (!frameChanged) return;
       this.shadowRoot.getElementById("btn-cloud")?.addEventListener("click", () => this._setCloud(!enabled));
@@ -3290,7 +3435,7 @@
                           <span class="subtitle">${esc(nestedName(s.profile))} · ${esc(s.date || "")}</span>
                         </span>
                         <span style="text-align:right;font-variant-numeric:tabular-nums;">
-                          <span style="font-weight:700;">${fmtNum(s.dose, 1)}g → ${fmtNum(s.yield, 1)}g <b style="color:var(--maro-accent-bright)">${ratio ? `1:${fmtNum(ratio, 1)}` : ""}</b></span>
+                          <span style="font-weight:700;">${fmtNum(s.dose, 1)}g → ${fmtNum(s.yield, 1)}g <b style="color:var(--maro-accent-text)">${ratio ? `1:${fmtNum(ratio, 1)}` : ""}</b></span>
                           <span class="subtitle">${fmtNum(s.duration, 1)}s · ${fmtNum(s.brew_temp, 0)}°C ${s.shared ? "· 🔗" : ""} ${s.markedAsRecipe ? "· ★" : ""}</span>
                         </span>
                       </button>`;
@@ -4732,15 +4877,24 @@
       this._render();
     }
 
+    // Live value of the Mahlkönig E64 WS first, then the last known setting.
+    _grindSensors(hass) {
+      if (!this._grinderIds || this._grinderIds.entities !== hass.entities) {
+        const found = findEntities(hass, GRINDER_DOMAIN);
+        this._grinderIds = {
+          entities: hass.entities,
+          ids: [...(found["sensor.grind_setting_live"] || []), ...(found["sensor.grind_setting"] || [])],
+        };
+      }
+      return this._grinderIds.ids;
+    }
+
     _computeExternalSensorStamp(hass) {
       if (!hass?.states) return "";
       const ids = [];
       if (this._config?.dose_entity) ids.push(this._config.dose_entity);
       if (this._config?.grinder_entity) ids.push(this._config.grinder_entity);
-      ids.push(
-        "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
-        "sensor.mahlkonig_e64_ws_grind_setting"
-      );
+      ids.push(...this._grindSensors(hass));
       return ids
         .map((id) => {
           const st = hass.states[id];
@@ -4952,10 +5106,8 @@
       const wsDose = Number(this._state?.latest_shot?.dose);
       if (Number.isFinite(wsDose) && wsDose >= 7 && wsDose <= 28) return pgRound1(wsDose);
       if (this._hass?.states) {
-        const key = Object.keys(this._hass.states).find((id) =>
-          /^sensor\.(?:[a-z0-9_]+_)?maro_model_1_.*last_shot_dose$/.test(id)
-        );
-        if (key) {
+        const key = findEntities(this._hass, DOMAIN)["sensor.last_shot_dose"]?.[0];
+        if (this._hass.states[key]) {
           const val = Number(this._hass.states[key].state);
           if (Number.isFinite(val) && val >= 7 && val <= 28) return pgRound1(val);
         }
@@ -4976,11 +5128,7 @@
         }
       }
       if (this._hass?.states) {
-        const candidates = [
-          "sensor.mahlkonig_e64_ws_grind_setting_live_wss",
-          "sensor.mahlkonig_e64_ws_grind_setting",
-        ];
-        for (const id of candidates) {
+        for (const id of this._grindSensors(this._hass)) {
           const st = this._hass.states[id];
           if (st) {
             const val = Number(st.state);
@@ -5148,8 +5296,8 @@
         const pv = pMax - (i / 4) * pMax;
         const fv = fMax - (i / 4) * fMax;
         grid += `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="var(--maro-border)" stroke-width="1"/>`;
-        grid += `<text x="${pad.l - 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-accent-bright)" font-size="10" font-weight="600" text-anchor="end">${pv.toFixed(0)}</text>`;
-        grid += `<text x="${W - pad.r + 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-flow)" font-size="10" font-weight="600" text-anchor="start">${fv.toFixed(1)}</text>`;
+        grid += `<text x="${pad.l - 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-accent-text)" font-size="10" font-weight="600" text-anchor="end">${pv.toFixed(0)}</text>`;
+        grid += `<text x="${W - pad.r + 7}" y="${(y + 3.5).toFixed(1)}" fill="var(--maro-flow-text)" font-size="10" font-weight="600" text-anchor="start">${fv.toFixed(1)}</text>`;
       }
       const xTicks = 6;
       for (let i = 0; i <= xTicks; i++) {
@@ -5282,14 +5430,14 @@
       if (readout) {
         const parts = [`<span><strong>${hoverT.toFixed(1)} s</strong></span>`];
         if (simPt) {
-          parts.push(`<span style="color:var(--maro-accent-bright)">${simPt.p.toFixed(1)} bar</span>`);
-          parts.push(`<span style="color:var(--maro-flow)">${simPt.f.toFixed(1)} ml/s</span>`);
-          parts.push(`<span style="color:var(--maro-gold)">${simPt.w.toFixed(1)} g</span>`);
+          parts.push(`<span style="color:var(--maro-accent-text)">${simPt.p.toFixed(1)} bar</span>`);
+          parts.push(`<span style="color:var(--maro-flow-text)">${simPt.f.toFixed(1)} ml/s</span>`);
+          parts.push(`<span style="color:var(--maro-gold-text)">${simPt.w.toFixed(1)} g</span>`);
           parts.push(`<span style="color:var(--maro-muted)">${esc(simPt.stage)}</span>`);
         }
         if (actP !== null) {
           parts.push(
-            `<span style="color:#ffffff;opacity:0.85;">${esc(L.hover_actual)}: ${actP.toFixed(1)} bar${actF !== null ? ` · ${actF.toFixed(1)} ml/s` : ""}</span>`
+            `<span style="color:var(--maro-text)">${esc(L.hover_actual)}: ${actP.toFixed(1)} bar${actF !== null ? ` · ${actF.toFixed(1)} ml/s` : ""}</span>`
           );
         }
         readout.innerHTML = parts.join("");
@@ -5515,8 +5663,8 @@
         .map((st, i) => {
           const isPress = st.mode === "pressure";
           const modeLabel = isPress ? L.mode_pressure : L.mode_flow;
-          const targetCol = isPress ? "var(--maro-accent-bright)" : "var(--maro-flow)";
-          const limitCol = isPress ? "var(--maro-flow)" : "var(--maro-accent-bright)";
+          const targetCol = isPress ? "var(--maro-accent-text)" : "var(--maro-flow-text)";
+          const limitCol = isPress ? "var(--maro-flow-text)" : "var(--maro-accent-text)";
           const targetHtml = `<strong style="color:${targetCol}">${st.target.value} ${esc(st.target.unit)}</strong>`;
           const limitHtml = `<strong style="color:${limitCol}">${st.limit.value} ${esc(st.limit.unit)}</strong>`;
           const transHtml = `<strong>${st.transitionTime}s</strong>`;
@@ -5554,7 +5702,7 @@
                 <div class="pg-stage-sentence">${sentence}</div>
                 <div class="pg-stage-stop">
                   <span class="pg-stop-lbl">${esc(stopLbl)}:</span>
-                  <strong style="color:var(--maro-gold)">${st.stop.value} ${esc(st.stop.unit)}</strong>
+                  <strong style="color:var(--maro-gold-text)">${st.stop.value} ${esc(st.stop.unit)}</strong>
                 </div>
                 ${ftHtml}
                 <div class="pg-stage-note">${esc(st.notes)}</div>
@@ -5572,7 +5720,7 @@
           </div>
           <div class="pg-expert-item">
             <div class="kpi-label">${esc(L.expert_pressure)}</div>
-            <div class="kpi-val" style="color:var(--maro-accent-bright)">${profile.peakPressure} bar</div>
+            <div class="kpi-val" style="color:var(--maro-accent-text)">${profile.peakPressure} bar</div>
           </div>
           <div class="pg-expert-item">
             <div class="kpi-label">${esc(L.expert_temp)}</div>
@@ -5580,7 +5728,7 @@
           </div>
           <div class="pg-expert-item">
             <div class="kpi-label">${esc(L.expert_target)}</div>
-            <div class="kpi-val" style="color:var(--maro-gold)">${profile.stopWeight} g · ~${sim.totalTime} s</div>
+            <div class="kpi-val" style="color:var(--maro-gold-text)">${profile.stopWeight} g · ~${sim.totalTime} s</div>
           </div>
         </div>
       `;
@@ -5650,7 +5798,7 @@
             font-weight: 700;
             letter-spacing: 0.1em;
             text-transform: uppercase;
-            color: var(--maro-accent-bright);
+            color: var(--maro-accent-text);
             margin: 0 0 10px;
           }
           .pg-sec-title.spaced {
@@ -5714,7 +5862,7 @@
             text-align: right;
             font-weight: 700;
             font-size: 0.88rem;
-            color: var(--maro-gold);
+            color: var(--maro-gold-text);
             font-variant-numeric: tabular-nums;
           }
           .pg-results { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -5733,13 +5881,13 @@
           .pg-coach-grinder {
             margin-top: 6px;
             font-size: 0.78rem;
-            color: var(--maro-gold);
+            color: var(--maro-gold-text);
             font-weight: 600;
           }
           .pg-coach-toast {
             margin-top: 6px;
             font-size: 0.76rem;
-            color: #4ade80;
+            color: var(--maro-ok-text);
             font-weight: 600;
           }
           .pg-box-head {
@@ -5801,7 +5949,7 @@
             border-radius: 50%;
             background: rgba(144, 33, 138, 0.24);
             border: 1px solid rgba(197, 91, 197, 0.45);
-            color: var(--maro-accent-bright);
+            color: var(--maro-accent-text);
             font: inherit;
             font-size: 0.76rem;
             font-weight: 700;
@@ -5815,7 +5963,7 @@
           .pg-stage-num.checked {
             background: rgba(34, 197, 94, 0.22);
             border-color: rgba(74, 222, 128, 0.6);
-            color: #4ade80;
+            color: var(--maro-ok-text);
           }
           .pg-stage-body { min-width: 0; flex: 1; }
           .pg-stage-head {
@@ -5836,12 +5984,12 @@
           }
           .pg-mode-badge.pressure {
             background: rgba(144, 33, 138, 0.2);
-            color: var(--maro-accent-bright);
+            color: var(--maro-accent-text);
             border: 1px solid rgba(197, 91, 197, 0.35);
           }
           .pg-mode-badge.flow {
             background: rgba(94, 163, 247, 0.18);
-            color: var(--maro-flow);
+            color: var(--maro-flow-text);
             border: 1px solid rgba(94, 163, 247, 0.35);
           }
           .pg-stage-sentence { font-size: 0.79rem; line-height: 1.4; margin-bottom: 5px; }
@@ -5910,7 +6058,7 @@
             margin-bottom: 12px;
             font-size: 0.75rem;
           }
-          .pg-favs-lbl { color: var(--maro-gold); font-weight: 700; }
+          .pg-favs-lbl { color: var(--maro-gold-text); font-weight: 700; }
           .pg-fav-chip {
             display: inline-flex;
             align-items: center;
@@ -5930,7 +6078,7 @@
           }
           .pg-fav-load:hover { background: rgba(144, 33, 138, 0.2); }
           .pg-fav-del { color: var(--maro-muted); padding: 4px 7px 4px 2px; }
-          .pg-fav-del:hover { color: #f87171; }
+          .pg-fav-del:hover { color: var(--maro-danger-text); }
           .pg-fav-load:focus-visible, .pg-fav-del:focus-visible { outline-offset: -2px; border-radius: 999px; }
           .pg-save-bar {
             display: flex;
@@ -5956,7 +6104,7 @@
             border-radius: 10px;
             background: rgba(245, 158, 11, 0.12);
             border: 1px solid rgba(245, 158, 11, 0.35);
-            color: var(--maro-gold);
+            color: var(--maro-gold-text);
             font-size: 0.79rem;
             line-height: 1.45;
           }
@@ -5980,7 +6128,7 @@
           }
           button.btn.ok-pill {
             border-color: rgba(74, 222, 128, 0.4);
-            color: #4ade80;
+            color: var(--maro-ok-text);
             background: rgba(34, 197, 94, 0.12);
           }
           .pg-temp-kpi {
@@ -6101,12 +6249,12 @@
                 </div>
                 <div class="kpi">
                   <div class="kpi-label">${esc(L.kpi_weight)}</div>
-                  <div class="kpi-val" style="color:var(--maro-gold)">${profile.stopWeight} g</div>
+                  <div class="kpi-val" style="color:var(--maro-gold-text)">${profile.stopWeight} g</div>
                 </div>
                 <div class="kpi">
                   <div class="kpi-label">${esc(L.kpi_temp)}</div>
                   <div class="pg-temp-kpi">
-                    <span class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</span>
+                    <span class="kpi-val" style="color:var(--maro-accent-text)">${profile.temp} °C</span>
                     ${
                       this._showFineTune
                         ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5" aria-label="${esc(L.ft_less(L.kpi_temp))}"${profile.temp <= 84 ? ' aria-disabled="true"' : ""}>−</button><button type="button" class="pg-step" data-temp-d="0.5" aria-label="${esc(L.ft_more(L.kpi_temp))}"${profile.temp >= 98 ? ' aria-disabled="true"' : ""}>+</button></span>`
@@ -6413,12 +6561,370 @@
   }
 
   // ===========================================================================
+  // Automatic dashboard
+  // ===========================================================================
+  const DASHBOARD_I18N = {
+    de: {
+      cockpit: "Cockpit",
+      statistics: "Statistik",
+      library: "Bibliothek",
+      generator: "Profil-Generator",
+      grinder: "Mühle",
+      status: "Status",
+      today: "Heute",
+      coffee_today: "Kaffee heute",
+      tank_empty: "Wassertank leer",
+      fault: "Störung",
+      backflush_due: "Rückspülen fällig",
+      descale_due: "Entkalken fällig",
+      analysis: "Extraktionsanalyse",
+      machine: "Maschine",
+      choose_profile: "Brühprofil wählen",
+      roaster: "Röster",
+      coffee: "Kaffee",
+      profile: "Profil",
+      details: "Details",
+      brew_time: "Letzte Bezugszeit",
+      brew_count: "Bezüge lokal gezählt",
+      brew_event: "Letzter Bezug",
+      auto_sleep: "Auto-Standby (0 = aus)",
+      refresh: "Aktualisieren",
+      firmware: "Firmware",
+      last_shot: "Letzter Bezug",
+      shared: "Geteilt",
+      recipe: "Rezept",
+      shot_stats: "Bezüge & Kaffee",
+      favorites: "Favoriten (30 Tage)",
+      usage: "Strom & Wasser",
+      energy: "Energie (kWh)",
+      water: "Wasser (L)",
+      shot_library: "Bezüge, Profile & Röster",
+      maintenance: "Wartung & Konto",
+      backflush_every: "Rückspülen nach",
+      descale_every: "Entkalken nach",
+      reload_catalog: "Katalog neu laden",
+      refresh_account: "Konto aktualisieren",
+      news: "Neues von MARO",
+      video: "Video",
+      changelog: "Changelog",
+      library_count: "Gespeicherte Bezüge",
+      cloud_off: "**Die MARO Cloud ist nicht verfügbar.** Prüfe die Verbindung im [Cockpit]({path}).",
+      not_found: "**Kein MARO Model 1 gefunden.** Richte die [Integration]({path}) ein oder prüfe, ob sie geladen ist.",
+      gbs: "Grind-by-Sync",
+      auto_sync: "Autom. senden",
+      predicted: "Prognose",
+      local_recipe: "Mühlenrezept",
+      signals: "Manuelle Signale an die Mühle",
+      signal_ready: "Bezugsbereit",
+      signal_tank: "Wassertank voll",
+      grind_history: "Mahlverlauf",
+      grind_trend: "Mahlgrad (7 Tage)",
+      grind_setting: "Mahlgrad",
+      target: "Sollwert",
+      live: "Livewerte",
+      scale: "Waage",
+      grinder_state: "Status",
+      motor_temperature: "Motor",
+      targets: "Rezeptvorgaben",
+      dose: "Dosis",
+      dose_deviation: "Abweichung",
+      brew_time_target: "Bezugszeit",
+      recipe_mode: "Modus",
+      recipe_slot: "Slot",
+      recipes: "Rezepte",
+      grinder_care: "Mühlenwartung",
+      burr_health: "Mahlscheiben",
+      connection: "Verbindung",
+    },
+    en: {
+      cockpit: "Cockpit",
+      statistics: "Statistics",
+      library: "Library",
+      generator: "Profile generator",
+      grinder: "Grinder",
+      status: "Status",
+      today: "Today",
+      coffee_today: "Coffee today",
+      tank_empty: "Water tank empty",
+      fault: "Machine fault",
+      backflush_due: "Backflush due",
+      descale_due: "Descaling due",
+      analysis: "Extraction analysis",
+      machine: "Machine",
+      choose_profile: "Choose a brew profile",
+      roaster: "Roaster",
+      coffee: "Coffee",
+      profile: "Profile",
+      details: "Details",
+      brew_time: "Last brew time",
+      brew_count: "Shots counted locally",
+      brew_event: "Last brew",
+      auto_sleep: "Auto-standby (0 = off)",
+      refresh: "Refresh",
+      firmware: "Firmware",
+      last_shot: "Last shot",
+      shared: "Shared",
+      recipe: "Recipe",
+      shot_stats: "Shots and coffee",
+      favorites: "Favorites (30 days)",
+      usage: "Energy and water",
+      energy: "Energy (kWh)",
+      water: "Water (L)",
+      shot_library: "Shots, profiles and roasters",
+      maintenance: "Maintenance and account",
+      backflush_every: "Backflush after",
+      descale_every: "Descale after",
+      reload_catalog: "Reload catalog",
+      refresh_account: "Refresh account",
+      news: "News from MARO",
+      video: "Video",
+      changelog: "Changelog",
+      library_count: "Saved shots",
+      cloud_off: "**The MARO Cloud is not available.** Check the connection in the [cockpit]({path}).",
+      not_found: "**No MARO Model 1 found.** Set up the [integration]({path}) or check whether it is loaded.",
+      gbs: "Grind-by-Sync",
+      auto_sync: "Send automatically",
+      predicted: "Prediction",
+      local_recipe: "Grinder recipe",
+      signals: "Manual signals to the grinder",
+      signal_ready: "Ready to brew",
+      signal_tank: "Tank full",
+      grind_history: "Grind history",
+      grind_trend: "Grind setting (7 days)",
+      grind_setting: "Grind setting",
+      target: "Target",
+      live: "Live values",
+      scale: "Scale",
+      grinder_state: "Status",
+      motor_temperature: "Motor",
+      targets: "Recipe targets",
+      dose: "Dose",
+      dose_deviation: "Deviation",
+      brew_time_target: "Brew time",
+      recipe_mode: "Mode",
+      recipe_slot: "Slot",
+      recipes: "Recipes",
+      grinder_care: "Grinder maintenance",
+      burr_health: "Burrs",
+      connection: "Connection",
+    },
+  };
+
+  // Views for one MARO entry. `maro` and `grinder` map translation keys to entity
+  // IDs. Everything the installation lacks stays out of the dashboard.
+  function dashboardViews({ L, maro, grinder, entry, language, title, suffix }) {
+    const m = (key) => maro[key]?.[0];
+    const g = (key) => grinder?.[key]?.[0];
+    const path = (name) => `${name}${suffix}`;
+    const when = (entity, state) => (entity ? { visibility: [{ condition: "state", entity, state }] } : {});
+    const online = when(m("binary_sensor.cloud_available"), "on");
+    const hasCloud = Boolean(m("sensor.shots_today"));
+    const hasLocal = Boolean(m("sensor.machine_status"));
+
+    const heading = (text, icon, more) => ({ type: "heading", heading: text, icon, ...more });
+    const wide = { grid_options: { columns: "full" } };
+    const maroCard = (name, more) => ({
+      type: `custom:maro-${name}-card`,
+      ...(entry && { entry_id: entry }), ...(language && { language }), ...more, ...wide,
+    });
+    const grinderCard = (name, more) => ({ type: `custom:mahlkoenig-e64-ws-${name}-card`, ...more, ...wide });
+    const badge = (entity, name, more) => entity && { type: "entity", entity, name, show_name: true, ...more };
+    const alert = (entity, name) => badge(entity, name, { color: "red", ...when(entity, "on") });
+    const tile = (entity, name, color, more) => entity && { type: "tile", entity, name, color, ...more };
+    const press = (entity, name) => tile(entity, name, "teal", {
+      hide_state: true,
+      tap_action: { action: "perform-action", perform_action: "button.press", target: { entity_id: entity } },
+    });
+    const rows = (more, ...list) => {
+      const entities = list.filter(([entity]) => entity).map(([entity, name]) => ({ entity, name }));
+      return entities.length && { type: "entities", entities, ...wide, ...more };
+    };
+    const graph = (entities, name) => entities?.length && {
+      type: "statistics-graph", title: name, entities, stat_types: ["change"],
+      period: "day", days_to_show: 14, chart_type: "bar", ...wide,
+    };
+    // A heading needs at least one card below it.
+    const group = (head, ...cards) => {
+      const list = cards.filter(Boolean);
+      return list.length ? [head, ...list] : [];
+    };
+    const section = (span, groups, more) => {
+      const cards = groups.flat();
+      return cards.length && { type: "grid", column_span: span, cards, ...more };
+    };
+    const view = (name, icon, columns, sections, more) => ({
+      // A tab shows its icon instead of the title. With several machines only the title tells them apart.
+      ...(title ? { title: `${L[name]} · ${title}` } : { title: L[name], icon }), path: path(name), type: "sections",
+      max_columns: columns, sections: sections.filter(Boolean), ...more,
+    });
+    const offline = m("binary_sensor.cloud_available") && section(2, [[{
+      type: "markdown", content: L.cloud_off.replace("{path}", `./${path("cockpit")}`), ...wide,
+    }]], when(m("binary_sensor.cloud_available"), "off"));
+
+    // Beside the shot card these two share a row, on a phone they stack.
+    const half = { grid_options: { columns: 12 } };
+    const profile = rows({ title: L.choose_profile, ...half },
+      [m("select.profile_roaster"), L.roaster], [m("select.profile_coffee"), L.coffee], [m("select.profile_name"), L.profile]);
+    const details = rows({ title: L.details, ...half },
+      [m("event.brew"), L.brew_event], [m("sensor.last_brew_duration"), L.brew_time],
+      [m("sensor.local_shots_total"), L.brew_count], [m("number.auto_sleep_minutes"), L.auto_sleep]);
+
+    // The machine comes first, so that its buttons are at the top on a phone.
+    const views = [view("cockpit", "mdi:coffee-maker", hasCloud ? 3 : 2, [
+      section(1, [
+        [heading(L.machine, "mdi:coffee-maker-check"), maroCard("maintenance", title && { title })],
+        [press(m("button.force_refresh"), L.refresh), tile(m("update.firmware"), L.firmware, "blue", online)].filter(Boolean),
+        group(heading(L.last_shot, "mdi:coffee", online),
+          tile(m("binary_sensor.last_shot_shared"), L.shared, "indigo", online),
+          tile(m("binary_sensor.last_shot_recipe"), L.recipe, "amber", online)),
+      ]),
+      hasCloud ? section(2, [
+        [heading(L.analysis, "mdi:chart-bell-curve-cumulative", online), maroCard("shot", online)],
+        [profile, details].filter(Boolean),
+      ], hasLocal ? {} : online) : section(1, [[profile, details].filter(Boolean)]),
+    ], {
+      badges: [
+        badge(m("sensor.machine_status"), L.status),
+        badge(m("sensor.shots_today"), L.today, online),
+        badge(m("sensor.coffee_dose_today"), L.coffee_today, online),
+        alert(m("binary_sensor.water_tank_empty"), L.tank_empty),
+        alert(m("binary_sensor.machine_fault"), L.fault),
+        alert(m("binary_sensor.backflush_due"), L.backflush_due),
+        alert(m("binary_sensor.descale_due"), L.descale_due),
+      ].filter(Boolean),
+    })];
+
+    if (grinder) {
+      views.push(view("grinder", "mdi:grain", 3, [
+        section(2, [
+          hasCloud ? [heading(L.gbs, "mdi:sync-circle", online), grinderCard("gbs", online)] : [],
+          [
+            tile(g("switch.maro_auto_sync"), L.auto_sync, "purple", hasCloud ? online : {}),
+            tile(g("sensor.gbs_predicted_grind_size"), L.predicted, "teal", hasCloud ? online : {}),
+            tile(g("select.local_recipe"), L.local_recipe, "amber", { features: [{ type: "select-options" }], ...wide }),
+          ].filter(Boolean),
+          group(heading(L.signals, "mdi:transit-connection-variant"),
+            tile(g("switch.gbs_machine_ready"), L.signal_ready, "indigo"),
+            tile(g("switch.gbs_tank_full"), L.signal_tank, "indigo")),
+          [heading(L.grind_history, "mdi:chart-line"), grinderCard("history", { title: L.grind_history, limit: 15 })],
+          group(heading(L.grind_trend, "mdi:history"), g("sensor.grind_setting") && {
+            type: "history-graph", hours_to_show: 168, ...wide,
+            entities: [[g("sensor.grind_setting"), L.grind_setting], [g("sensor.grind_setting_target"), L.target]]
+              .filter(([entity]) => entity).map(([entity, name]) => ({ entity, name })),
+          }),
+        ]),
+        section(1, [
+          [grinderCard("overview")],
+          group(heading(L.live, "mdi:dialpad"),
+            tile(g("sensor.grind_setting_live"), L.grind_setting, "amber"),
+            tile(g("sensor.live_scale_weight"), L.scale, "teal"),
+            tile(g("sensor.live_grinder_state"), L.grinder_state, "blue"),
+            tile(g("sensor.motor_temperature"), L.motor_temperature, "orange")),
+          group(heading(L.targets, "mdi:bullseye-arrow"),
+            tile(g("sensor.dose_target"), L.dose, "amber"),
+            tile(g("sensor.dose_deviation"), L.dose_deviation, "orange"),
+            tile(g("sensor.grind_setting_target"), L.grind_setting, "purple"),
+            tile(g("sensor.brew_time_target"), L.brew_time_target, "teal"),
+            tile(g("sensor.recipe_mode"), L.recipe_mode, "blue"),
+            tile(g("sensor.recipe_index"), L.recipe_slot, "indigo")),
+          [heading(L.recipes, "mdi:book-open-variant"), grinderCard("recipes", { title: L.recipes })],
+          group(heading(L.grinder_care, "mdi:wrench"),
+            press(g("button.force_refresh"), L.refresh),
+            tile(g("update.firmware"), L.firmware, "blue"),
+            tile(g("sensor.disc_health"), L.burr_health, "green"),
+            tile(g("binary_sensor.gbs_grinder_connected"), L.connection, "green")),
+        ]),
+      ]));
+    }
+
+    if (hasCloud) {
+      views.push(view("statistics", "mdi:chart-bar", 3, [
+        offline,
+        section(2, [[heading(L.shot_stats, "mdi:chart-areaspline"), maroCard("stats")]], online),
+        section(1, [
+          group(heading(L.favorites, "mdi:trophy-outline"),
+            tile(m("sensor.favorite_roaster_30d"), L.roaster, "purple"),
+            tile(m("sensor.favorite_coffee_30d"), L.coffee, "amber"),
+            tile(m("sensor.favorite_profile_30d"), L.profile, "teal")),
+          group(heading(L.usage, "mdi:lightning-bolt"),
+            graph(maro["sensor.energy_used_total"], L.energy), graph(maro["sensor.water_used_total"], L.water)),
+        ], online),
+      ]), view("library", "mdi:book-open-variant", 3, [
+        offline,
+        section(2, [[heading(L.shot_library, "mdi:database-search"), maroCard("explore")]], online),
+        section(1, [
+          group(heading(L.maintenance, "mdi:account-cog"), rows({},
+            [m("number.backflush_interval"), L.backflush_every], [m("number.descale_interval"), L.descale_every],
+            [m("button.full_sync"), L.reload_catalog], [m("button.refresh_claims"), L.refresh_account])),
+          group(heading(L.news, "mdi:bullhorn-outline"), rows({},
+            [m("sensor.latest_video"), L.video], [m("sensor.latest_changelog"), L.changelog],
+            [m("sensor.shots_library_total"), L.library_count])),
+        ], online),
+      ]));
+    }
+
+    const dose = g("sensor.dose_target") || m("sensor.last_shot_dose");
+    const grind = g("sensor.grind_setting_live") || g("sensor.grind_setting");
+    views.push(view("generator", "mdi:tune-variant", 2, [
+      section(2, [[maroCard("profile-generator", { ...(dose && { dose_entity: dose }), ...(grind && { grinder_entity: grind }) })]]),
+    ]));
+    return views;
+  }
+
+  // Home Assistant calls generate() when the dashboard opens and again after
+  // shouldRegenerate(), for example once new firmware adds an entity.
+  class MaroDashboardStrategy extends HTMLElement {
+    static getConfigElement() {
+      return document.createElement("maro-dashboard-editor");
+    }
+
+    static getCreateSuggestions() {
+      return { title: "MARO Model 1", icon: "mdi:coffee-maker" };
+    }
+
+    static shouldRegenerate(_config, before, after) {
+      return before.entities !== after.entities || before.devices !== after.devices || getLang(before) !== getLang(after);
+    }
+
+    static async generate(config, hass) {
+      const language = ["de", "en"].includes(config?.language) ? config.language : null;
+      const L = DASHBOARD_I18N[getLang(language ? { language } : hass)];
+      // A device can also belong to other integrations, for example a router. Ask which entries are MARO.
+      let entries = await hass.callWS({ type: "config_entries/get", domain: DOMAIN });
+      if (config?.entry_id) entries = entries.filter((entry) => entry.entry_id === config.entry_id);
+      const machines = entries.map((entry) => ({
+        entry,
+        maro: findEntities(hass, DOMAIN, (device) => device?.config_entries.includes(entry.entry_id)),
+      })).filter(({ maro }) => Object.keys(maro).length);
+      if (!machines.length) {
+        const content = L.not_found.replace("{path}", `/config/integrations/integration/${DOMAIN}`);
+        return { views: [{ title: "MARO Model 1", cards: [{ type: "markdown", content }] }] };
+      }
+
+      // Without a choice, the first grinder goes with the first machine.
+      const grinderDevice = Object.values(hass.entities).find((meta) => meta.platform === GRINDER_DOMAIN)?.device_id;
+      const grinder = grinderDevice && findEntities(hass, GRINDER_DOMAIN, (device) => device?.id === grinderDevice);
+      const several = machines.length > 1;
+      return {
+        views: machines.flatMap(({ entry, maro }, i) => dashboardViews({
+          L, maro, language,
+          grinder: i === 0 && grinder,
+          entry: several || config?.entry_id ? entry.entry_id : null,
+          title: several ? entry.title : "",
+          suffix: i ? `-${i + 1}` : "",
+        })),
+      };
+    }
+  }
+
+  // ===========================================================================
   // Visual Card Config Editors (Home Assistant native <ha-form>, zero YAML!)
   // ===========================================================================
   const EDITOR_LABELS = {
     de: {
       title: "Kartentitel (optional)",
-      language: "Kartensprache",
+      language: "Sprache",
+      only_entry: "Nur diese Maschine anzeigen (optional)",
       entry_id: "MARO Model 1 Integration (bei mehreren Einträgen erforderlich)",
       power_switch: "Smart-Plug Schalter (optional)",
       power_sensor: "Smart-Plug Leistungssensor in Watt (optional)",
@@ -6433,7 +6939,8 @@
     },
     en: {
       title: "Card title (optional)",
-      language: "Card language",
+      language: "Language",
+      only_entry: "Show only this machine (optional)",
       entry_id: "MARO Model 1 entry (required for multiple entries)",
       power_switch: "Smart Plug switch entity (optional)",
       power_sensor: "Smart Plug power sensor in Watts (optional)",
@@ -6475,7 +6982,8 @@
         const form = document.createElement("ha-form");
         form.computeLabel = (schema) => {
           const lang = getLang(this._hass);
-          return EDITOR_LABELS[lang]?.[schema.name] || EDITOR_LABELS.en[schema.name] || schema.name;
+          const key = schema.label || schema.name;
+          return EDITOR_LABELS[lang]?.[key] || EDITOR_LABELS.en[key] || key;
         };
         form.addEventListener("value-changed", (ev) => {
           ev.stopPropagation();
@@ -6529,6 +7037,9 @@
   }
 
   const EDITOR_SCHEMAS = {
+    "maro-dashboard-editor": () => [
+      { name: "entry_id", label: "only_entry", selector: { config_entry: { integration: DOMAIN } } },
+    ],
     "maro-shot-card-editor": () => [
       { name: "entry_id", selector: { config_entry: { integration: DOMAIN } } },
     ],
@@ -6607,6 +7118,17 @@
     if (!window.customCards.some((c) => c.type === tag)) {
       window.customCards.push({ type: tag, name, description, preview: true });
     }
+  }
+
+  // "Add dashboard" lists this entry from Home Assistant 2026.5 on. Older versions
+  // need `strategy: {type: custom:maro-model-1}` in the raw configuration editor.
+  if (!customElements.get("ll-strategy-dashboard-maro-model-1")) {
+    customElements.define("ll-strategy-dashboard-maro-model-1", MaroDashboardStrategy);
+    (window.customStrategies ||= []).push({
+      type: "maro-model-1", strategyType: "dashboard", name: "MARO Model 1",
+      description: "Cockpit, statistics, library and profile generator for your espresso machine",
+      documentationURL: "https://github.com/ressl/maro-model-1#dashboards",
+    });
   }
 
   console.info(`%c MARO MODEL 1 CARDS %c v${VERSION} `, "background:#90218A;color:#fff;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;", "background:#221c27;color:#ffc452;font-weight:700;padding:2px 6px;border-radius:0 4px 4px 0;");

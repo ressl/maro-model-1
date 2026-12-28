@@ -1,6 +1,10 @@
 # =============================================================================
 # Espresso Bar Dashboard — MARO Model 1 (Hybridbetrieb) + Mahlkönig E64 WS
 # =============================================================================
+# Einfacher geht es mit dem automatischen Dashboard: Es findet die Entitäten
+# unabhängig von Systemsprache und Bereich und folgt der Sprache des Benutzers.
+# Diese Datei ist eine Vorlage für eigene Anpassungen. Siehe README, "Dashboards".
+#
 # Voraussetzung: Beide HACS-Integrationen installiert:
 #   - https://github.com/ressl/maro-model-1 (v2.7.0+ mit lokaler API und optionaler Cloud)
 #   - https://github.com/ressl/mahlkoenig-e64-ws
@@ -11,12 +15,11 @@
 #   2. Dashboard öffnen -> Stift (Bearbeiten) -> ⋮ -> "Raw-Konfigurationseditor"
 #   3. Kompletten Inhalt dieser Datei einfügen -> Speichern!
 #
-# Hinweis zu Bereichen (HA 2026+): Falls MARO Model 1 oder Mahlkönig E64 WS
-# einem Bereich (z. B. "Kitchen") zugewiesen sind, stellt Home Assistant den
-# Bereichsnamen den Entity-IDs voran (z. B. sensor.kitchen_maro_model_1_*).
-# Ersetze dann vor dem Einfügen ".maro_model_1_" bzw. ".mahlkonig_e64_ws_"
-# entsprechend. Die Custom Cards (custom:maro-* und custom:mahlkoenig-e64-ws-*)
-# erkennen ihre Entities automatisch unabhängig vom Bereich.
+# Entity-IDs: Diese Datei nutzt die IDs eines englischen Systems ohne Bereich.
+# Home Assistant bildet neue IDs in der Systemsprache (deutsch zum Beispiel
+# sensor.maro_model_1_maschinenstatus) und stellt einen zugewiesenen Bereich
+# voran (zum Beispiel sensor.kitchen_maro_model_1_machine_status). Passe die IDs
+# vor dem Einfügen an. Die Karten custom:maro-* finden ihre Entitäten selbst.
 # =============================================================================
 
 # Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
@@ -120,7 +123,7 @@ views:
                 entity: binary_sensor.maro_model_1_cloud_available
                 state: "on"
             entity: switch.mahlkonig_e64_ws_maro_model_1_auto_sync
-            name: Automatisch an E64 senden
+            name: Autom. senden
             color: purple
           - type: tile
             visibility:
@@ -128,7 +131,7 @@ views:
                 entity: binary_sensor.maro_model_1_cloud_available
                 state: "on"
             entity: sensor.mahlkonig_e64_ws_gbs_predicted_grind_setting
-            name: Mahlgradprognose
+            name: Prognose
             color: teal
           - type: heading
             visibility:
@@ -159,11 +162,11 @@ views:
             icon: mdi:transit-connection-variant
           - type: tile
             entity: switch.mahlkonig_e64_ws_gbs_machine_ready
-            name: Brühbereitschaft melden
+            name: Bezugsbereit
             color: indigo
           - type: tile
             entity: switch.mahlkonig_e64_ws_gbs_water_tank_full
-            name: Vollen Tank melden
+            name: Tank voll
             color: indigo
 
       - type: grid
@@ -185,7 +188,7 @@ views:
             grid_options:
               columns: full
           - type: entities
-            title: Brühprofil nach Kaffee wählen
+            title: Brühprofil wählen
             show_header_toggle: false
             entities:
               - entity: select.maro_model_1_brew_profile_roaster
@@ -201,7 +204,7 @@ views:
             icon: mdi:refresh
           - type: tile
             entity: button.maro_model_1_force_refresh
-            name: MARO aktualisieren
+            name: MARO
             hide_state: true
             tap_action:
               action: perform-action
@@ -210,7 +213,7 @@ views:
                 entity_id: button.maro_model_1_force_refresh
           - type: tile
             entity: button.mahlkonig_e64_ws_force_refresh
-            name: E64 aktualisieren
+            name: E64 WS
             hide_state: true
             tap_action:
               action: perform-action
@@ -432,7 +435,7 @@ views:
               - entity: sensor.maro_model_1_machine_status
                 name: Maschinenstatus
               - entity: switch.maro_model_1_power
-                name: Betrieb / Vorheizen
+                name: Betrieb
               - entity: select.maro_model_1_active_brew_profile
                 name: Aktives Brühprofil
               - entity: sensor.maro_model_1_active_roaster
@@ -452,11 +455,11 @@ views:
               - entity: binary_sensor.maro_model_1_machine_fault
                 name: Maschinenstörung
               - entity: button.maro_model_1_preheat
-                name: Aufwecken & Vorheizen
+                name: Vorheizen
               - entity: button.maro_model_1_sleep
                 name: Standby (Schlafen)
               - entity: button.maro_model_1_force_refresh
-                name: Status & Profile aktualisieren
+                name: Aktualisieren
 
           - type: heading
             visibility:
@@ -475,9 +478,9 @@ views:
               # - entity: text.maro_model_1_account_display_name
               #   name: MARO Anzeigename
               - entity: number.maro_model_1_backflush_reminder_interval
-                name: Rückspül-Intervall
+                name: Rückspülen nach
               - entity: number.maro_model_1_descale_reminder_interval
-                name: Entkalkungs-Intervall
+                name: Entkalken nach
               - entity: update.maro_model_1_firmware
                 name: MARO Firmware
 
@@ -487,15 +490,15 @@ views:
           - type: entities
             entities:
               - entity: binary_sensor.mahlkonig_e64_ws_gbs_grinder_connected
-                name: GbS Mühle verbunden
+                name: GbS verbunden
               - entity: binary_sensor.mahlkonig_e64_ws_local_wss_connected
-                name: Lokales WSS verbunden
+                name: WSS verbunden
               - entity: sensor.mahlkonig_e64_ws_burr_health
-                name: Mahlscheiben-Zustand
+                name: Mahlscheiben
               - entity: number.mahlkonig_e64_ws_gbs_finishing_hold
-                name: GbS Finishing-Haltezeit (s)
+                name: Finishing-Haltezeit (s)
               - entity: number.mahlkonig_e64_ws_gbs_shot_window
-                name: GbS Shot-Fenster (s)
+                name: Shot-Fenster (s)
               - entity: update.mahlkonig_e64_ws_firmware
                 name: E64 WS Firmware
 

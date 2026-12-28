@@ -1,6 +1,10 @@
 # =============================================================================
 # MARO Model 1 — Lokales Cockpit-Dashboard (Firmware 2.2+ Local REST API)
 # =============================================================================
+# Einfacher geht es mit dem automatischen Dashboard: Es findet die Entitäten
+# unabhängig von Systemsprache und Bereich und folgt der Sprache des Benutzers.
+# Diese Datei ist eine Vorlage für eigene Anpassungen. Siehe README, "Dashboards".
+#
 # Funktioniert 100 % lokal ohne MARO Home Cloud!
 #
 # Installation in Home Assistant:
@@ -9,8 +13,11 @@
 #   2. Dashboard öffnen -> Stift (Bearbeiten) -> ⋮ -> "Raw-Konfigurationseditor"
 #   3. Kompletten Inhalt dieser Datei einfügen -> Speichern!
 #
-# Hinweis zu Bereichen (HA 2026+): Falls MARO Model 1 einem Bereich (z. B.
-# "Kitchen") zugewiesen ist, ersetze ".maro_model_1_" durch ".<bereich>_maro_model_1_".
+# Entity-IDs: Diese Datei nutzt die IDs eines englischen Systems ohne Bereich.
+# Home Assistant bildet neue IDs in der Systemsprache (deutsch zum Beispiel
+# sensor.maro_model_1_maschinenstatus) und stellt einen zugewiesenen Bereich
+# voran (zum Beispiel sensor.kitchen_maro_model_1_machine_status). Passe die IDs
+# vor dem Einfügen an. Die Karten custom:maro-* finden ihre Entitäten selbst.
 # =============================================================================
 
 # Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
@@ -59,14 +66,14 @@ views:
             heading: Brühprofil nach Kaffee wählen
             icon: mdi:tune-variant
           - type: entities
-            title: Profil-Browser (Röster → Kaffee → Profil)
+            title: Profil-Browser
             entities:
               - entity: select.maro_model_1_brew_profile_roaster
                 name: 1. Röster
               - entity: select.maro_model_1_brew_profile_coffee
                 name: 2. Kaffee
               - entity: select.maro_model_1_brew_profile
-                name: 3. Brühprofil aktivieren
+                name: 3. Brühprofil
           - type: entities
             title: Maschinenstatus
             entities:
@@ -81,15 +88,15 @@ views:
               - entity: binary_sensor.maro_model_1_brewing
                 name: Bezug aktiv
               - entity: sensor.maro_model_1_last_brew_duration
-                name: Letzte Bezugsdauer (Lokal)
+                name: Letzte Bezugszeit
               - entity: sensor.maro_model_1_local_shots_total
                 name: Lokaler Bezugszähler
               - entity: event.maro_model_1_brew
                 name: Letztes Brüh-Event
               - entity: number.maro_model_1_auto_sleep_minutes
-                name: Auto-Standby (Minuten, 0 = aus)
+                name: Auto-Standby (0 = aus)
               - entity: button.maro_model_1_force_refresh
-                name: Status & Profile aktualisieren
+                name: Aktualisieren
 
       - type: grid
         column_span: 2
