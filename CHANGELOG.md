@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [v2.10.0](https://github.com/ressl/maro-model-1/releases/tag/v2.10.0) · 2026-12-28
+
 - Add an automatic dashboard. It finds the entities on every installation, whatever the system language, area or entity ID, and follows the user's language. With Home Assistant 2026.5 or later, choose **MARO Model 1** when adding a dashboard. It includes a grinder view if the Mahlkönig E64 WS integration is set up.
 - Show the preheat progress and a cup tray temperature control in the machine cockpit card on firmware 2.2.2 and later.
 - Improve the contrast of badges, headings, colored values and chart axes in light and dark themes.

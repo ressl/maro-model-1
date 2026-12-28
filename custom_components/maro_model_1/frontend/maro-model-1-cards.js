@@ -13,7 +13,7 @@
   "use strict";
 
   const DOMAIN = "maro_model_1";
-  const VERSION = "2.9.0";
+  const VERSION = "2.10.0";
   const SHARE_BASE = "https://share.maro.coffee";
   const GRINDER_DOMAIN = "mahlkoenig_e64_ws";
   const CUP_TRAY_OFF = 30; // °C, the machine treats 30 and below as off

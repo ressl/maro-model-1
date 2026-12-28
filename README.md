@@ -51,6 +51,8 @@ Use the [local cockpit](docs/images/local-cockpit.png) to identify the selected 
 
 Update through HACS or replace the integration folder, restart Home Assistant and reload any open dashboard tabs.
 
+**New in 2.10.0** — The [automatic dashboard](#automatic-dashboard) finds your entities whatever the system language, area or entity ID, and appears in English or German. On firmware 2.2.2 and later, the machine cockpit card shows the preheat progress and a cup tray temperature control. Your existing dashboards keep working. If tiles in a pasted template report missing entities, add the automatic dashboard instead.
+
 **New in 2.9.0** — Firmware 2.2.2 is supported, with a cup tray temperature control and a preheat progress sensor once the machine reports its heaters. Cloud sync, the morning plan and unsaved card input survive short interruptions. All [automation blueprints](#automation-blueprints) are available in English and German. Import the Barista Coach and maintenance reminder blueprints again to show a placeholder for missing values. No dashboard changes are required.
 
 **New in 2.8.2** — Home Assistant remembers the duration of the last completed local brew across restarts and integration reloads. On upgrade, the integration can recover the duration from the last saved brew event if it records a completed brew. Otherwise, the sensor stays unknown until the next completed brew. No dashboard or automation changes are required.
