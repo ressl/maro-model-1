@@ -41,6 +41,8 @@
       latest_sensors: "Die Sensoren für den letzten Bezug zeigen weiterhin den Bezug vom",
       to_latest: "Zum letzten Bezug",
       load_error: "Bezug konnte nicht geladen werden.",
+      shots_error: "Bezüge konnten nicht geladen werden.",
+      coffee_error: "Kaffee konnte nicht gespeichert werden.",
       firmware_unknown: "Update-Status unbekannt",
       local_live: "Live verbunden",
       local_poll: "Regelmäßige Abfragen",
@@ -98,6 +100,7 @@
       firmware_update: "Update",
       power_on: "Eingeschaltet",
       power_off: "Ausgeschaltet",
+      power_unavailable: "Steckdose nicht verfügbar",
       preheat: "Vorheizen",
       sleep: "Standby",
       active_profile: "Aktives Brühprofil",
@@ -183,6 +186,8 @@
       latest_sensors: "Last-shot sensors still show the brew from",
       to_latest: "Back to latest",
       load_error: "Could not load shot.",
+      shots_error: "Could not load shots.",
+      coffee_error: "Could not save coffee.",
       firmware_unknown: "Update status unknown",
       local_live: "Live connection",
       local_poll: "Periodic checks",
@@ -240,6 +245,7 @@
       firmware_update: "Update",
       power_on: "Powered On",
       power_off: "Powered Off",
+      power_unavailable: "Plug unavailable",
       preheat: "Preheat",
       sleep: "Sleep",
       active_profile: "Active Brew Profile",
@@ -339,7 +345,29 @@
   }
 
   function fmtNum(v, digits = 1) {
+    if (v == null || v === "") return "–";
     return Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : "–";
+  }
+
+  // Null when dose or yield is unknown, instead of a ratio of 1:0.
+  function brewRatio(shot) {
+    const dose = Number(shot?.dose);
+    const out = Number(shot?.yield);
+    return dose > 0 && out > 0 ? out / dose : null;
+  }
+
+  // Identify a control across renders by the attributes that name it.
+  function controlKey(el) {
+    const names = el.type === "checkbox" ? /^(id|name|value|data-.+)$/ : /^(id|name|href|data-.+)$/;
+    return [el.localName, ...Array.from(el.attributes)
+      .filter(({ name }) => names.test(name))
+      .map(({ name, value }) => `${name}=${value}`)].join("\n");
+  }
+
+  // Typed or ticked by the user, but not submitted yet.
+  function isDraft(el) {
+    if (el.localName !== "input" || el.type === "range") return false;
+    return el.type === "checkbox" ? el.checked !== el.defaultChecked : el.value !== el.defaultValue;
   }
 
   // A negative setpoint disables that channel. Preserve zero and both
@@ -714,7 +742,7 @@
       max-width: 100%;
     }
     select.sel { cursor: pointer; }
-    button.btn:hover, a.btn:hover {
+    button.btn:where(:not(:disabled, [aria-disabled="true"])):hover, a.btn:hover {
       border-color: var(--maro-accent-bright);
       background: rgba(144, 33, 138, 0.18);
     }
@@ -730,6 +758,12 @@
     button.btn.danger:hover {
       background: rgba(239, 68, 68, 0.22);
     }
+    button.btn:disabled, button.btn[aria-disabled="true"],
+    select.sel:disabled, select.sel[aria-disabled="true"] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    :focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; }
     .chart-wrap {
       position: relative;
       width: 100%;
@@ -798,10 +832,56 @@
 
     connectedCallback() {
       window.addEventListener("maro-cloud-changed", this._onCloudChange);
+      if (this._drawCanvas && window.ResizeObserver) {
+        this._resizeObserver ??= new window.ResizeObserver(() => this._fitCanvas());
+        this._resizeObserver.observe(this);
+      }
     }
 
     disconnectedCallback() {
       window.removeEventListener("maro-cloud-changed", this._onCloudChange);
+      this._resizeObserver?.disconnect();
+    }
+
+    // Drawing changes only the bitmap. Comparing it with the layout prevents redundant draws.
+    _fitCanvas() {
+      const canvas = this.shadowRoot.querySelector("canvas");
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const { width, height } = canvas.getBoundingClientRect();
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        this._drawCanvas();
+      }
+    }
+
+    // Replacing markup drops focus, the caret and unsubmitted input. Move them to
+    // the same control in the new markup. If it is gone, focus the control named
+    // by data-return, then the closest one before it, then the closest after it.
+    _paint(html, target = this.shadowRoot, keepInput = true) {
+      const controls = () => Array.from(target.querySelectorAll("a[href], button, input, select, summary"));
+      const before = controls();
+      const active = this.shadowRoot.activeElement;
+      const at = before.indexOf(active);
+      const drafts = keepInput ? before.filter(isDraft).map((el) => [controlKey(el), el]) : [];
+      const order = at < 0 ? [] : [...before.slice(0, at + 1).reverse(), ...before.slice(at + 1)].map(controlKey);
+      const caret = at < 0 ? [] : [active.selectionStart, active.selectionEnd, active.selectionDirection];
+      target.innerHTML = html;
+      if (!order.length && !drafts.length) return;
+
+      const after = new Map(controls().reverse().map((el) => [controlKey(el), el]));
+      for (const [key, old] of drafts) {
+        const el = after.get(key);
+        if (!el) continue;
+        el.value = old.value;
+        el.checked = old.checked;
+      }
+      if (!order.length) return;
+      const usable = (el) => el && !el.disabled;
+      const same = after.get(order[0]);
+      const home = active.dataset.return && this.shadowRoot.getElementById(active.dataset.return);
+      const next = [same, home, ...order.map((key) => after.get(key))].find(usable);
+      next?.focus({ preventScroll: true });
+      if (next && next === same && caret[0] != null) next.setSelectionRange(...caret);
     }
 
     _cloudUnavailable() {
@@ -851,6 +931,19 @@
     get _labels() {
       const { language } = this._config;
       return language === "de" || language === "en" ? { language } : this._hass;
+    }
+
+    // Labels are German or English. Dates follow the user's full locale, unless
+    // the card is set to the other language.
+    get _locale() {
+      const lang = getLang(this._labels);
+      const user = String(this._hass?.locale?.language || this._hass?.language || lang);
+      const own = this._labels === this._hass || user.toLowerCase().startsWith(lang);
+      try {
+        return Intl.getCanonicalLocales(own ? user : lang)[0];
+      } catch {
+        return lang;
+      }
     }
 
     _computeEntityStamp(hass) {
@@ -1214,7 +1307,7 @@
             : this._loading
             ? t(h, "loading")
             : t(h, "no_shots");
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(emptyMsg)}</div></ha-card>`;
+        this._paint(`<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(emptyMsg)}</div></ha-card>`);
         return;
       }
 
@@ -1224,7 +1317,7 @@
       const title = `${roaster}${roaster && coffee ? " · " : ""}${coffee}` || shot.shotId;
       const uiMode = I18N[lang].mode[Number(shot.ui_mode) || 0] || "Explorer";
       const grindUnit = this._config.grind_unit || shot.grind_unit || "";
-      const ratio = ana?.brew_ratio ?? (shot.dose > 0 ? shot.yield / shot.dose : null);
+      const ratio = ana?.brew_ratio ?? brewRatio(shot);
       const shareUrl = `${SHARE_BASE}/${shot.shotId}`;
       const gfLabel = ana?.grind_feedback_label;
       const gfScore = ana?.grind_feedback_score;
@@ -1303,7 +1396,7 @@
             </div>`
           : "";
 
-      this.shadowRoot.innerHTML = `
+      this._paint(`
         <style>
           ${BASE_STYLES}
           .header-row > div { min-width: 0; overflow-wrap: anywhere; }
@@ -1403,14 +1496,14 @@
           </div>
 
           <div class="controls" style="margin-bottom:8px;">
-            <button class="btn ${this._series.pressure ? "active" : ""}" data-series="pressure">${esc(t(h, "pressure"))}</button>
-            <button class="btn ${this._series.flow ? "active" : ""}" data-series="flow">${esc(t(h, "flow"))}</button>
-            <button class="btn ${this._series.weight ? "active" : ""}" data-series="weight">${esc(
+            <button class="btn ${this._series.pressure ? "active" : ""}" data-series="pressure" aria-pressed="${this._series.pressure}">${esc(t(h, "pressure"))}</button>
+            <button class="btn ${this._series.flow ? "active" : ""}" data-series="flow" aria-pressed="${this._series.flow}">${esc(t(h, "flow"))}</button>
+            <button class="btn ${this._series.weight ? "active" : ""}" data-series="weight" aria-pressed="${this._series.weight}">${esc(
               (shot.weight || []).some((w) => w > 0.3) ? t(h, "scale") : t(h, "virtual_scale")
             )}</button>
-            <button class="btn ${this._series.targets ? "active" : ""}" data-series="targets">${esc(t(h, "pressure_target"))}</button>
-            <button class="btn ${this._series.resistance ? "active" : ""}" data-series="resistance">${esc(t(h, "puck_resistance"))}</button>
-            <button class="btn ${this._series.stages ? "active" : ""}" data-series="stages">${esc(t(h, "stages"))}</button>
+            <button class="btn ${this._series.targets ? "active" : ""}" data-series="targets" aria-pressed="${this._series.targets}">${esc(t(h, "pressure_target"))}</button>
+            <button class="btn ${this._series.resistance ? "active" : ""}" data-series="resistance" aria-pressed="${this._series.resistance}">${esc(t(h, "puck_resistance"))}</button>
+            <button class="btn ${this._series.stages ? "active" : ""}" data-series="stages" aria-pressed="${this._series.stages}">${esc(t(h, "stages"))}</button>
             <button class="btn" id="btn-play">${this._playing ? `⏸ ${esc(t(h, "pause"))}` : `▶ ${esc(t(h, "play"))}`}</button>
           </div>
 
@@ -1457,18 +1550,18 @@
               ${
                 this._canWrite()
                   ? `<button class="btn ${shot.shared ? "active" : ""}" id="btn-share">${esc(shot.shared ? t(h, "unshare") : t(h, "share"))}</button>
-                     <button class="btn ${shot.markedAsRecipe ? "active" : ""}" id="btn-recipe">★ ${esc(t(h, "recipe"))}</button>`
+                     <button class="btn ${shot.markedAsRecipe ? "active" : ""}" id="btn-recipe" aria-pressed="${Boolean(shot.markedAsRecipe)}">★ ${esc(t(h, "recipe"))}</button>`
                   : ""
               }
-              <button class="btn ${this._showStages ? "active" : ""}" id="btn-stages">${esc(t(h, "stages_btn"))}</button>
-              ${shot.shared ? `<button class="btn" id="btn-qr">QR</button>` : ""}
+              <button class="btn ${this._showStages ? "active" : ""}" id="btn-stages" aria-pressed="${this._showStages}">${esc(t(h, "stages_btn"))}</button>
+              ${shot.shared ? `<button class="btn" id="btn-qr" aria-expanded="${this._showShare}">QR</button>` : ""}
             </div>
             <div class="controls">
               <button class="btn" id="btn-refresh">↻ ${esc(t(h, "refresh"))}</button>
             </div>
           </div>
         </ha-card>
-      `;
+      `);
 
       // Bind DOM events
       this.shadowRoot.getElementById("btn-latest")?.addEventListener("click", () => this._loadShotById(latestId));
@@ -1524,6 +1617,10 @@
       }
 
       requestAnimationFrame(() => this._drawChart());
+    }
+
+    _drawCanvas() {
+      this._drawChart();
     }
 
     _chartDuration() {
@@ -1760,21 +1857,22 @@
 
     constructor() {
       super();
-      this._days = 30;
+      this._range = 30; // requested
+      this._days = 30; // shown, differs from the request until its data has arrived
       this._stats = null;
       this._expanded = { roasters: false, coffees: false, profiles: false };
     }
 
     setConfig(config) {
-      const prevDays = this._days;
+      const prevRange = this._range;
       this._setConfig(config);
       const d = Number(this._config.default_days);
       if (d === 7 || d === 30 || d === 90) {
-        this._days = d;
+        this._range = d;
       }
       if (this._hass && this._state) {
-        if (!this._cloudUnavailable() && this._days !== prevDays) {
-          this._loadRange(this._days);
+        if (!this._cloudUnavailable() && this._range !== prevRange) {
+          this._loadRange(this._range);
         } else {
           this._render();
         }
@@ -1790,40 +1888,54 @@
     }
 
     _onEntryChanged() {
+      this._requests.delete("range");
       this._stats = this._endDate = null;
-      this._statsDays = null;
+      this._loadedKey = this._pendingKey = null;
+      this._days = 30;
+    }
+
+    // Statistics change with a new shot or a new day, not with the machine status.
+    _rangeKey() {
+      const { entry_id: entry, latest_shot: latest, today_date: today } = this._state || {};
+      return JSON.stringify([entry, latest?.shotId, today, this._range]);
     }
 
     async _onStateLoaded() {
-      this._requests.delete("range");
       if (this._cloudUnavailable()) {
-        this._stats = null;
+        this._onEntryChanged();
         return;
       }
-      if (this._days === 30 && this._state?.shot_stats) {
+      const key = this._rangeKey();
+      if (this._range === 30 && this._state?.shot_stats) {
+        this._requests.delete("range");
         this._stats = this._state.shot_stats;
         this._endDate = this._state.today_date;
-        this._statsDays = 30;
-      } else {
-        await this._loadRange(this._days);
+        this._days = 30;
+        this._loadedKey = key;
+        this._pendingKey = null;
+      } else if (key !== this._loadedKey && key !== this._pendingKey) {
+        await this._loadRange(this._range);
       }
     }
 
+    // A failed request keeps the shown range. The next state update tries again.
     async _loadRange(days) {
       const current = this._beginRequest("range");
-      this._days = days;
+      this._range = days;
+      const key = this._pendingKey = this._rangeKey();
       try {
         const res = await this._ws("shot_stats", { days });
         if (!current()) return;
         if (!res?.stats) throw new Error("Missing shot statistics");
         this._stats = res.stats;
-        this._statsDays = days;
+        this._days = days;
         this._endDate = res.end_date;
+        this._loadedKey = key;
       } catch (err) {
         if (!current()) return;
-        this._days = this._statsDays || 30;
         console.warn("[MARO StatsCard] Failed loading range:", err);
       }
+      this._pendingKey = null;
       this._render();
     }
 
@@ -1838,8 +1950,8 @@
         out.push({
           date: iso,
           recordCount: Number(row?.recordCount || 0),
-          totalDose: Number(row?.totalDose || 0),
-          totalOutput: Number(row?.totalOutput || 0),
+          totalDose: row?.totalDose ?? null,
+          totalOutput: row?.totalOutput ?? null,
         });
       }
       return out;
@@ -1869,7 +1981,7 @@
             .join("")}
           ${
             sorted.length > 5
-              ? `<button class="btn" style="margin-top:6px;padding:3px 10px;font-size:0.74rem;" data-expand="${key}">${
+              ? `<button class="btn" style="margin-top:6px;padding:3px 10px;font-size:0.74rem;" data-expand="${key}" aria-expanded="${this._expanded[key]}">${
                   this._expanded[key] ? "▲" : `▼ +${sorted.length - 5}`
                 }</button>`
               : ""
@@ -1882,22 +1994,28 @@
       const h = this._labels;
       const stats = this._stats || (this._days === 30 ? this._state?.shot_stats : null);
       if (this._cloudUnavailable()) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`;
+        this._paint(`<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`);
         return;
       }
       if (!stats || !stats.daily) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`;
+        this._paint(`<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`);
         return;
       }
 
-      const daily = this._fillDaily(stats.daily);
+      const daily = this._bars = this._fillDaily(stats.daily);
       const totalShots = daily.reduce((a, b) => a + b.recordCount, 0);
-      const totalDose = daily.reduce((a, b) => a + b.totalDose, 0);
-      const totalOut = daily.reduce((a, b) => a + b.totalOutput, 0);
+      // Add up what is known. With shots but no value at all, the total is unknown.
+      const total = (key) => {
+        const known = daily.filter((d) => d[key] != null);
+        return totalShots && !known.length ? null : known.reduce((a, b) => a + Number(b[key]), 0);
+      };
+      const totalDose = total("totalDose");
+      const totalOut = total("totalOutput");
+      const inDays = new Intl.NumberFormat(getLang(h), { style: "unit", unit: "day", unitDisplay: "long" });
       const avgDay = totalShots / Math.max(1, this._days);
       const bucket = Array.isArray(stats.coffee) && stats.coffee[0] ? stats.coffee[0] : {};
 
-      this.shadowRoot.innerHTML = `
+      this._paint(`
         <style>
           ${BASE_STYLES}
           .rank-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
@@ -1913,13 +2031,13 @@
           <div class="header-row">
             <div>
               <div class="kicker">MARO ANALYTICS</div>
-              <h2 class="title">${esc(this._config.title || `${t(h, "shots")} & ${t(h, "coffee_used")} (${this._days}d)`)}</h2>
+              <h2 class="title">${esc(this._config.title || `${t(h, "shots")} & ${t(h, "coffee_used")} (${inDays.format(this._days)})`)}</h2>
             </div>
             <div class="controls">
               ${[7, 30, 90]
                 .map(
                   (d) =>
-                    `<button class="btn ${this._days === d ? "active" : ""}" data-days="${d}">${d}d</button>`
+                    `<button class="btn ${this._days === d ? "active" : ""}" data-days="${d}" aria-pressed="${this._days === d}">${esc(inDays.format(d))}</button>`
                 )
                 .join("")}
             </div>
@@ -1942,7 +2060,7 @@
             ${this._renderRanking(t(h, "top_profiles"), bucket.profileCounts, "profiles", false)}
           </div>
         </ha-card>
-      `;
+      `);
 
       this.shadowRoot.querySelectorAll("[data-days]").forEach((btn) => {
         btn.addEventListener("click", () => this._loadRange(Number(btn.getAttribute("data-days"))));
@@ -1956,6 +2074,10 @@
       });
 
       requestAnimationFrame(() => this._drawBars(daily));
+    }
+
+    _drawCanvas() {
+      this._drawBars(this._bars);
     }
 
     _drawBars(daily) {
@@ -1995,6 +2117,7 @@
       const barW = Math.max(3, Math.min(20, step * 0.68));
       const labelEvery = Math.max(1, Math.ceil(daily.length / 8));
       let lastLabelX = -Infinity;
+      const label = new Intl.DateTimeFormat(this._locale, { day: "2-digit", month: "2-digit", timeZone: "UTC" });
 
       daily.forEach((d, i) => {
         const cx = padL + i * step + step / 2;
@@ -2015,7 +2138,8 @@
         if (wantLabel && (cx - lastLabelX >= 42 || i === 0)) {
           ctx.fillStyle = "rgba(168,158,176,0.85)";
           ctx.textAlign = "center";
-          ctx.fillText(`${d.date.slice(8, 10)}.${d.date.slice(5, 7)}`, cx, H - 6);
+          const date = label.format(new Date(`${d.date}T00:00:00Z`));
+          ctx.fillText(date, Math.min(cx, W - ctx.measureText(date).width / 2), H - 6);
           lastLabelX = cx;
         }
       });
@@ -2225,7 +2349,9 @@
       this.lang = lang;
       this.l = morningStrings(lang);
       this.weekday = null;
-      this.date = new Intl.DateTimeFormat(lang, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+      // Weekday and month names must match the language of the labels.
+      this.locale = card._locale.toLowerCase().startsWith(lang) ? card._locale : lang;
+      this.date = new Intl.DateTimeFormat(this.locale, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
       this.root.innerHTML = `<details class="morning"><summary><span>${this.l.title}</span>
         <span id="armed" class="signal"></span><span class="headline" id="headline"></span></summary>
         <div class="body"><div id="controls" class="bar"></div>
@@ -2255,10 +2381,8 @@
 
     update(plan) {
       if (this.busy || !plan) return;
-      if (this.uncertain) {
-        this.uncertain = false;
-        this.buttons(plan.enabled);
-      }
+      const recovered = this.uncertain;
+      this.uncertain = false;
       if (this.dirty && this.plan?.revision !== plan.revision) {
         this.el("armed").textContent = plan.enabled ? this.l.on : this.l.off;
         this.el("armed").classList.toggle("on", plan.enabled);
@@ -2275,8 +2399,10 @@
         this.confirm = "";
         if (this.root.querySelector("details").open) this.form();
         else this.el("settings").replaceChildren();
-        this.buttons(plan.enabled);
       }
+      if (rebuild || recovered) this.buttons(plan.enabled);
+      // A failed action stays blocked until the user reloads the plan. A missed poll does not.
+      if (recovered && !this.stale) this.notice("");
       const l = this.l;
       const today = plan.days[0];
       const current = this.weekdayOf(today.day);
@@ -2306,7 +2432,7 @@
         const day = this.week[i];
         const date = new Date(day.day + "T12:00:00Z");
         const progress = plan.settings.learn ? l.progress(day.count,plan.minimum_samples ?? 3) :
-          date.toLocaleDateString(this.lang, { month:"numeric", day:"numeric", timeZone:"UTC" });
+          date.toLocaleDateString(this.locale, { month:"numeric", day:"numeric", timeZone:"UTC" });
         const slot = !day.block ? day.time : day.block === "day_off" ? l.offDay :
           day.block === "few" ? l.learning : l.paused;
         const title = this.fmt(day.day) + " · " + (plan.settings.learn ? progress + " · " : "") +
@@ -2341,7 +2467,7 @@
         ${day.guard ? `<div class="guard">${l.blockedNow} · ${esc(l.reasons[day.guard])}<br>${l.retryCheck}</div>` : ""}
         ${learned && samples.length ? `<details><summary>${l.source} (${samples.length})</summary>
           <div class="history">${samples.map(s => `<span>${this.fmt(s.day)} · ${esc(s.time)}${p.seeded.includes(s.day)?"*":""}</span>`).join("")}</div>
-          ${day.count >= (p.minimum_samples ?? 3) ? `<p>${l.first} <strong>${esc(day.median)}</strong> · ${l.spread} ${esc(day.spread?.toLocaleString(this.lang))} min</p>` : ""}
+          ${day.count >= (p.minimum_samples ?? 3) ? `<p>${l.first} <strong>${esc(day.median)}</strong> · ${l.spread} ${esc(day.spread?.toLocaleString(this.locale))} min</p>` : ""}
           <p class="sub">${l.history} ${hasCloud ? l.seed : ""}</p></details>` : ""}
         ${last ? `<div class="sub">${l.last} · ${this.fmt(last.day)} ${esc(last.time)} · ${esc(l.reasons[last.result])}</div>` : ""}`;
       if (html === this.lastAnalysis && details.childElementCount) return;
@@ -2376,7 +2502,7 @@
           ${options.join("")}</select></label>${key === "holiday" ? `<div class="sub">${l.holidayHelp}</div>` : ""}</div>`;
       };
       const hasExceptions = cfg.away || cfg.presence || cfg.holiday || cfg.vacation || cfg.from_date;
-      this.el("settings").innerHTML = `<form class="section">
+      this.card._paint(`<form class="section">
         <div>${check("learn", l.learn)}
         <div class="sub">${l.how} <span id="seedHelp" ${this.plan.can_seed ? "" : "hidden"}>${l.importHint}</span></div></div>
         <div id="fixedTime">${input("time",l.fixed,"time",'required min="04:00" max="13:59"')}</div>
@@ -2396,7 +2522,7 @@
         <div class="bar"><button type="submit" class="btn active">${l.save}</button>
         <button type="button" class="btn" data-action="reset">${l.reset} (${esc(this.plan.sample_count ?? 0)})</button></div>
         <div role="status" class="notice" id="formMsg"></div>
-      </form>`;
+      </form>`, this.el("settings"), false);
       const form = this.root.querySelector("form");
       const mode = () => {
         const learn = form.elements.learn.checked;
@@ -2436,10 +2562,11 @@
       const schedule = (cfg.learn ? l.learn + " · −" + cfg.lead + " min" : l.fixed + " · " + cfg.time) +
         " · " + cfg.days.map(d => l.weekdays[d]).join(", ") + " · " + this.plan.zone;
       const btn = (action, text, active=false, disabled=false) =>
-        `<button type="button" class="btn ${active?"active":""}" data-action="${action}" ${disabled?"disabled":""}>${text}</button>`;
-      this.el("controls").innerHTML = this.confirm ?
+        `<button type="button" class="btn ${active?"active":""}" id="morning-${action}" data-action="${action}" data-return="morning-read" ${disabled?"disabled":""}>${text}</button>`;
+      this.card._paint(this.confirm ?
         `<div>${this.confirm === "enable" ? `<strong>${esc(schedule)}</strong><br>${l.warning}` : l.resetConfirm}</div>${btn("cancel",l.cancel)}${btn("confirm",this.confirm === "enable" ? l.confirm : l.reset,true)}` :
-        (enabled || this.uncertain ? btn("disable",l.stop,true) : btn("enable",l.start,false,this.dirty || this.stale)) + btn("read",l.refresh);
+        (enabled || this.uncertain ? btn("disable",l.stop,true) : btn("enable",l.start,false,this.dirty || this.stale)) + btn("read",l.refresh),
+        this.el("controls"));
     }
 
     cancelConfirm() {
@@ -2477,8 +2604,8 @@
           action, revision: this.plan.revision, ...(settings ? {settings} : {})});
         if (this.token !== token || this.card._morning !== this || this.card._state?.entry_id !== this.entry) return;
         this.busy = false;
-        this.uncertain = false;
         if (!background) {
+          this.uncertain = false;
           this.dirty = this.stale = false;
           this.confirm = "";
           this.plan = null;
@@ -2495,8 +2622,10 @@
         const message = err?.message?.includes("not persisted") ? this.l.storage :
           err?.message?.includes("Plan changed") ? this.l.changed : this.l.error;
         this.notice(message, true);
-        if (this.el("formMsg")) this.el("formMsg").textContent = message;
-        this.stale = true;
+        if (!background) {
+          if (this.el("formMsg")) this.el("formMsg").textContent = message;
+          this.stale = true;
+        }
         this.uncertain = true;
         this.el("armed").textContent = this.l.unconfirmed;
         this.el("armed").classList.remove("on");
@@ -2506,6 +2635,7 @@
         if (this.token === token) {
           this.busy = false;
           this.root.querySelector(".body").inert = false;
+          if (!background && this.uncertain) this.el("morning-read").focus();
         }
       }
     }
@@ -2528,7 +2658,9 @@
       super();
       this._localError = "";
       this._localBusy = false;
+      this._plugError = "";
       this._lastPlugStamp = "";
+      this._frame = this._plug = null; // markup on screen
     }
 
     connectedCallback() {
@@ -2545,7 +2677,9 @@
     _onEntryChanged() {
       this._cloudBusy = false;
       this._cloudError = false;
-      this._morning = null;
+      this._localBusy = false;
+      this._localError = this._plugError = "";
+      this._morning = this._frame = null;
     }
 
     getCardSize() {
@@ -2640,18 +2774,34 @@
 
     async _runLocalService(service, data = {}) {
       if (this._localBusy) return;
+      const current = this._beginRequest("local");
       this._localBusy = true;
       this._localError = "";
       this._render();
       try {
         await this._callService(service, data);
-        await this._fetchBootstrap();
+        if (current()) await this._fetchBootstrap();
       } catch (err) {
-        this._localError = err?.message || String(err);
+        if (current()) this._localError = err?.message || String(err);
       } finally {
-        this._localBusy = false;
-        this._render();
+        if (current()) {
+          this._localBusy = false;
+          this._render();
+        }
       }
+    }
+
+    async _togglePlug() {
+      const entity = this._config.power_switch || this._state?.smart_plug?.switch_entity;
+      if (!["on", "off"].includes(this._hass?.states?.[entity]?.state)) return;
+      const current = this._beginRequest("plug");
+      this._plugError = "";
+      try {
+        await this._hass.callService(entity.split(".")[0], "toggle", { entity_id: entity });
+      } catch (err) {
+        if (current()) this._plugError = err?.message || String(err);
+      }
+      if (current()) this._render();
     }
 
     _ringSvg(value, max, label) {
@@ -2688,8 +2838,8 @@
       const available = enabled && this._state?.cloud_available !== false;
 
       if (!m && !hasLocal && !linked) {
-        this._morning = null;
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`;
+        this._morning = this._frame = null;
+        this._paint(`<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(t(h, "loading"))}</div></ha-card>`);
         return;
       }
 
@@ -2698,6 +2848,7 @@
       const swState = swEntity && this._hass?.states?.[swEntity];
       const pwState = pwEntity && this._hass?.states?.[pwEntity];
       const isOn = swState?.state === "on";
+      const plugKnown = isOn || swState?.state === "off";
       const watts = pwState && Number.isFinite(Number(pwState.state))
         ? `${fmtNum(pwState.state, 0)} ${pwState.attributes?.unit_of_measurement || "W"}`
         : null;
@@ -2707,12 +2858,13 @@
           ? `<div class="plug-bar">
               ${
                 swState
-                  ? `<button class="btn ${isOn ? "active" : ""}" id="btn-plug">⏻ ${esc(
-                      isOn ? t(h, "power_on") : t(h, "power_off")
+                  ? `<button class="btn ${isOn ? "active" : ""}" id="btn-plug" ${plugKnown ? "" : 'aria-disabled="true"'}>⏻ ${esc(
+                      t(h, !plugKnown ? "power_unavailable" : isOn ? "power_on" : "power_off")
                     )}</button>`
                   : ""
               }
               ${watts ? `<span class="badge gold">⚡ ${esc(watts)}</span>` : ""}
+              ${this._plugError ? `<div role="alert" class="local-err">${esc(this._plugError)}</div>` : ""}
             </div>`
           : "";
 
@@ -2722,19 +2874,17 @@
           : t(h, "local_offline")
         : "";
       const statusBadgeClass = hasLocal ? this._statusBadgeClass(local) : "";
-      const localDisabled = this._localBusy || !local?.available || local.status === "unknown" || local.update_state === "installing";
+      // A running request must not take focus away, so it only marks the controls.
+      const localDisabled = !local?.available || local.status === "unknown" || local.update_state === "installing"
+        ? "disabled" : this._localBusy ? 'aria-disabled="true"' : "";
 
       const localControlHtml = hasLocal
         ? `<div class="local-panel">
             ${this._connectionHtml(local)}
             <div class="local-top">
               <div class="controls">
-                <button class="btn ${local.is_awake ? "active" : ""}" id="btn-preheat" ${
-                  localDisabled ? "disabled" : ""
-                }>🔥 ${esc(t(h, "preheat"))}</button>
-                <button class="btn ${local.available && local.is_awake === false ? "active" : ""}" id="btn-sleep" ${
-                  localDisabled ? "disabled" : ""
-                }>🌙 ${esc(t(h, "sleep"))}</button>
+                <button class="btn ${local.is_awake ? "active" : ""}" id="btn-preheat" ${localDisabled}>🔥 ${esc(t(h, "preheat"))}</button>
+                <button class="btn ${local.available && local.is_awake === false ? "active" : ""}" id="btn-sleep" ${localDisabled}>🌙 ${esc(t(h, "sleep"))}</button>
               </div>
               ${
                 local.active_profile
@@ -2748,9 +2898,7 @@
                 : local.profiles && local.profiles.length
                 ? `<div class="profile-row">
                     <label class="kpi-label" for="sel-local-profile">${esc(t(h, "active_profile"))}</label>
-                    <select class="sel" id="sel-local-profile" style="width:100%;" ${
-                      localDisabled ? "disabled" : ""
-                    }>
+                    <select class="sel" id="sel-local-profile" style="width:100%;" ${localDisabled}>
                       ${local.profiles
                         .map(
                           (p) =>
@@ -2776,7 +2924,7 @@
       const cloudStatus = !linked ? "cloud_missing" : !enabled ? "cloud_off" : available ? "cloud_on" : "cloud_offline";
       const cloudInfo = !linked ? "cloud_not_connected" : !enabled ? "cloud_idle" : available ? "cloud_sync" : "cloud_unreachable";
       const cloudControl = !this._hass?.user?.is_admin ? "" : linked
-        ? `<button type="button" class="btn" id="btn-cloud" ${this._cloudBusy ? "disabled" : ""}>
+        ? `<button type="button" class="btn" id="btn-cloud" ${this._cloudBusy ? 'aria-disabled="true"' : ""}>
             ${this._cloudBusy ? "…" : esc(t(h, enabled ? "cloud_pause" : "cloud_resume"))}
           </button>`
         : `<a class="btn" href="/config/integrations/integration/${DOMAIN}">${esc(t(h,"cloud_setup"))}</a>`;
@@ -2814,7 +2962,7 @@
           .kpi .kpi-label, .kpi .kpi-val, .ring-card .kpi-label { white-space: normal; overflow-wrap: anywhere; }
           .ring-limit { font-size: 0.84rem; color: var(--maro-muted); }
           .plug-bar {
-            display: flex; justify-content: space-between; align-items: center; gap: 10px;
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
             padding: 10px 12px; margin-bottom: 14px; border-radius: 12px;
             background: rgba(144, 33, 138, 0.1); border: 1px solid rgba(197, 91, 197, 0.28);
           }
@@ -2843,7 +2991,7 @@
           .cloud-panel .btn:focus-visible { outline: 2px solid var(--primary-color, #509ce9); outline-offset: 2px; }
           ${MORNING_STYLE}
         </style>`;
-      const machine = `
+      const machine = (plug) => `
           <div class="header-row">
             <div>
               <div class="kicker">MARO MODEL 1${kickerDetail ? ` · ${esc(kickerDetail)}` : ""}</div>
@@ -2863,26 +3011,36 @@
           </div>
 
           ${localControlHtml}
-          ${smartPlugHtml}
+          <div id="plug">${plug}</div>
           ${cloudHtml}
           ${maintenanceHtml}`;
 
       const plan = hasLocal && this._hass?.user?.is_admin && this._state.morning;
-      if (plan) {
-        if (!this._morning || this._morning.entry !== this._state.entry_id || this._morning.lang !== lang) {
-          this.shadowRoot.innerHTML = `${styles}<ha-card><div id="machine"></div><div id="morning"></div></ha-card>`;
-          this._morning = new MorningPanel(this, this.shadowRoot.getElementById("morning"), lang);
-        }
-        this.shadowRoot.getElementById("machine").innerHTML = machine;
-        if (this._morning.bootstrap !== plan) {
-          this._morning.bootstrap = plan;
-          this._morning.update(plan);
-        }
-      } else {
-        this._morning = null;
-        this.shadowRoot.innerHTML = `${styles}<ha-card>${machine}</ha-card>`;
+      if (!plan || this._morning?.entry !== this._state.entry_id || this._morning?.lang !== lang) this._morning = null;
+      // Repaint only what changed. A new power reading must not close an open profile list.
+      const frame = (plan ? "morning" : "") + machine("");
+      const frameChanged = frame !== this._frame || (plan && !this._morning);
+      const plugChanged = frameChanged || smartPlugHtml !== this._plug;
+      this._frame = frame;
+      this._plug = smartPlugHtml;
+      if (this._morning) {
+        if (frameChanged) this._paint(machine(smartPlugHtml), this.shadowRoot.getElementById("machine"));
+      } else if (plan) {
+        this._paint(`${styles}<ha-card><div id="machine">${machine(smartPlugHtml)}</div><div id="morning"></div></ha-card>`);
+        this._morning = new MorningPanel(this, this.shadowRoot.getElementById("morning"), lang);
+      } else if (frameChanged) {
+        this._paint(`${styles}<ha-card>${machine(smartPlugHtml)}</ha-card>`);
+      }
+      if (plugChanged && !frameChanged) this._paint(smartPlugHtml, this.shadowRoot.getElementById("plug"));
+      if (plan && this._morning.bootstrap !== plan) {
+        this._morning.bootstrap = plan;
+        this._morning.update(plan);
       }
 
+      if (plugChanged) {
+        this.shadowRoot.getElementById("btn-plug")?.addEventListener("click", () => this._togglePlug());
+      }
+      if (!frameChanged) return;
       this.shadowRoot.getElementById("btn-cloud")?.addEventListener("click", () => this._setCloud(!enabled));
       this.shadowRoot.getElementById("btn-preheat")?.addEventListener("click", () => {
         this._runLocalService("preheat");
@@ -2893,11 +3051,6 @@
       this.shadowRoot.getElementById("sel-local-profile")?.addEventListener("change", (e) => {
         const pid = e.target.value;
         if (pid) this._runLocalService("select_profile", { profile_id: pid });
-      });
-      this.shadowRoot.getElementById("btn-plug")?.addEventListener("click", () => {
-        if (!swEntity) return;
-        const dom = swEntity.split(".")[0];
-        this._hass.callService(dom, "toggle", { entity_id: swEntity });
       });
       this.shadowRoot.getElementById("btn-sync")?.addEventListener("click", () => this._fetchBootstrap());
     }
@@ -2927,8 +3080,11 @@
       this._profResults = null;
       this._coffees = [];
       this._qrCodeFor = null;
+      this._shotsError = false;
       this._showAddCoffee = false;
       this._coffeeSavedMsg = false;
+      this._coffeeBusy = false;
+      this._coffeeError = "";
     }
 
     setConfig(config) {
@@ -2963,7 +3119,8 @@
 
     _onEntryChanged() {
       for (const key of ["library", "profiles", "coffees", "createCoffee"]) this._requests.delete(key);
-      this._showAddCoffee = false;
+      this._showAddCoffee = this._coffeeBusy = this._shotsError = false;
+      this._coffeeError = "";
       this._shotsData = this._profResults = this._qrCodeFor = null;
       this._coffees = [];
       this._shotPage = 1;
@@ -2981,9 +3138,11 @@
         this._shotsData = {
           shots: this._state.recent_shots.slice(0, 10),
           page: 1,
+          search: "",
           totalCount: total,
           totalPages: Math.max(1, Math.ceil(total / 10)),
         };
+        this._shotsError = false;
       }
       if (this._tab === "roasters" && !this._coffees.length) {
         await this._loadCoffees();
@@ -2992,20 +3151,20 @@
       }
     }
 
-    async _loadShots(page = 1) {
+    async _loadShots(page = 1, search = this._shotSearch) {
       const current = this._beginRequest("library");
       this._shotPage = page;
+      this._shotSearch = search;
+      this._shotsError = false;
       try {
-        const result = await this._ws("shots_list", {
-          page,
-          page_size: 10,
-          search: this._shotSearch,
-        });
+        const result = await this._ws("shots_list", { page, page_size: 10, search });
         if (!current()) return;
-        this._shotsData = result;
+        this._shotsData = { ...result, page, search };
       } catch {
         if (!current()) return;
-        this._shotsData = null;
+        // The previous page stays on screen.
+        this._shotPage = this._shotsData?.page || 1;
+        this._shotsError = true;
       }
       this._render();
     }
@@ -3055,9 +3214,22 @@
         const v = String(fd.get(f) || "").trim();
         if (v) payload[f] = v;
       }
+      if (this._coffeeBusy) return;
       const current = this._beginRequest("createCoffee");
-      await this._callService("create_coffee", payload);
+      this._coffeeBusy = true;
+      this._coffeeError = "";
+      this._render();
+      try {
+        await this._callService("create_coffee", payload);
+      } catch (err) {
+        if (!current()) return;
+        this._coffeeBusy = false;
+        this._coffeeError = err?.message || String(err);
+        this._render();
+        return;
+      }
       if (!current()) return;
+      this._coffeeBusy = false;
       this._coffeeSavedMsg = true;
       this._showAddCoffee = false;
       await this._loadCoffees();
@@ -3071,46 +3243,47 @@
       const h = this._labels;
 
       if (this._cloudUnavailable()) {
-        this.shadowRoot.innerHTML = `<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`;
+        this._paint(`<style>${BASE_STYLES}</style><ha-card><div class="empty">${esc(this._cloudHint())}</div></ha-card>`);
         return;
       }
 
       let body = "";
+      const totalPages = this._shotsData?.totalPages || 1;
       if (this._tab === "library") {
         const shots = this._shotsData?.shots || [];
-        const totalPages = this._shotsData?.totalPages || 1;
         body = `
           <div class="controls" style="margin-bottom:10px;">
             <input class="inp" id="inp-shot-search" value="${esc(this._shotSearch)}" placeholder="${esc(t(h, "search_shots_ph"))}" style="flex:1;min-width:160px;"/>
             <button class="btn active" id="btn-shot-search">${esc(t(h, "search_btn"))}</button>
           </div>
+          ${this._shotsError ? `<div role="alert" style="margin-bottom:10px;">${esc(t(h, "shots_error"))}</div>` : ""}
           <div class="list">
             ${
               shots.length
                 ? shots
                     .map((s) => {
-                      const ratio = s.dose > 0 ? `1:${fmtNum(s.yield / s.dose, 1)}` : "";
-                      return `<div class="list-row" data-open-shot="${esc(s.shotId)}">
-                        <div>
-                          <div style="font-weight:700;">${esc(nestedName(s.roaster))} · ${esc(nestedName(s.coffee))}</div>
-                          <div class="subtitle">${esc(nestedName(s.profile))} · ${esc(s.date || "")}</div>
-                        </div>
-                        <div style="text-align:right;font-variant-numeric:tabular-nums;">
-                          <div style="font-weight:700;">${fmtNum(s.dose, 1)}g → ${fmtNum(s.yield, 1)}g <span style="color:var(--maro-accent-bright)">${esc(ratio)}</span></div>
-                          <div class="subtitle">${fmtNum(s.duration, 1)}s · ${fmtNum(s.brew_temp, 0)}°C ${s.shared ? "· 🔗" : ""} ${s.markedAsRecipe ? "· ★" : ""}</div>
-                        </div>
-                      </div>`;
+                      const ratio = brewRatio(s);
+                      return `<button type="button" class="list-row" data-open-shot="${esc(s.shotId)}">
+                        <span>
+                          <span style="font-weight:700;">${esc(nestedName(s.roaster))} · ${esc(nestedName(s.coffee))}</span>
+                          <span class="subtitle">${esc(nestedName(s.profile))} · ${esc(s.date || "")}</span>
+                        </span>
+                        <span style="text-align:right;font-variant-numeric:tabular-nums;">
+                          <span style="font-weight:700;">${fmtNum(s.dose, 1)}g → ${fmtNum(s.yield, 1)}g <b style="color:var(--maro-accent-bright)">${ratio ? `1:${fmtNum(ratio, 1)}` : ""}</b></span>
+                          <span class="subtitle">${fmtNum(s.duration, 1)}s · ${fmtNum(s.brew_temp, 0)}°C ${s.shared ? "· 🔗" : ""} ${s.markedAsRecipe ? "· ★" : ""}</span>
+                        </span>
+                      </button>`;
                     })
                     .join("")
-                : `<div class="empty">${esc(t(h, "no_shots"))}</div>`
+                : this._shotsError ? "" : `<div class="empty">${esc(t(h, "no_shots"))}</div>`
             }
           </div>
           ${
             totalPages > 1
               ? `<div class="controls" style="justify-content:center;margin-top:10px;">
-                  <button class="btn" id="btn-prev" ${this._shotPage <= 1 ? "disabled" : ""}>←</button>
+                  <button class="btn" id="btn-prev" ${this._shotPage <= 1 ? 'aria-disabled="true"' : ""}>←</button>
                   <span class="subtitle">${this._shotPage} / ${totalPages}</span>
-                  <button class="btn" id="btn-next" ${this._shotPage >= totalPages ? "disabled" : ""}>→</button>
+                  <button class="btn" id="btn-next" ${this._shotPage >= totalPages ? 'aria-disabled="true"' : ""}>→</button>
                 </div>`
               : ""
           }
@@ -3137,7 +3310,7 @@
                     </div>
                     <div class="controls">
                       <span class="badge gold">${esc(String(p.shotId).toUpperCase())}</span>
-                      <button class="btn" data-qr="${esc(p.shotId)}">QR</button>
+                      <button class="btn" data-qr="${esc(p.shotId)}" aria-expanded="${showQr}">QR</button>
                       <a class="btn" href="${esc(url)}" target="_blank" rel="noopener" style="text-decoration:none;">↗</a>
                     </div>
                   </div>
@@ -3154,7 +3327,7 @@
             <span class="subtitle">${this._coffees.length} ${esc(t(h, "coffees_label"))}</span>
             <div class="controls">
               ${this._coffeeSavedMsg ? `<span class="badge ok">${esc(t(h, "saved"))}</span>` : ""}
-              ${canWrite ? `<button class="btn active" id="btn-add-coffee">${esc(t(h, "add_coffee"))}</button>` : ""}
+              ${canWrite ? `<button class="btn active" id="btn-add-coffee" aria-expanded="${this._showAddCoffee}">${esc(t(h, "add_coffee"))}</button>` : ""}
             </div>
           </div>
           ${
@@ -3165,10 +3338,11 @@
                   <input class="inp" name="origin" placeholder="${esc(t(h, "origin"))}"/>
                   <input class="inp" name="description" placeholder="${esc(t(h, "description"))}"/>
                   <input class="inp" name="url" type="url" placeholder="${esc(t(h, "coffee_url"))}"/>
-                  <button class="btn active" type="submit">${esc(t(h, "save_coffee"))}</button>
+                  <button class="btn active" type="submit" ${this._coffeeBusy ? 'aria-disabled="true"' : ""}>${esc(t(h, "save_coffee"))}</button>
                 </form>`
               : ""
           }
+          ${this._coffeeError ? `<div role="alert" style="margin-bottom:12px;">${esc(t(h, "coffee_error"))} ${esc(this._coffeeError)}</div>` : ""}
           <div class="list">
             ${this._coffees
               .map((c) => {
@@ -3176,7 +3350,7 @@
                 const codes = (c.shotcodes || [])
                   .map(
                     (sc) =>
-                      `<button class="btn" style="padding:3px 9px;font-size:0.75rem;" data-qr="${esc(sc.code)}">${esc(sc.name)} (${esc(String(sc.code).toUpperCase())})</button>`
+                      `<button class="btn" style="padding:3px 9px;font-size:0.75rem;" data-qr="${esc(sc.code)}" aria-expanded="${sc.code === this._qrCodeFor}">${esc(sc.name)} (${esc(String(sc.code).toUpperCase())})</button>`
                   )
                   .join("");
                 const qrMatch = (c.shotcodes || []).find((sc) => sc.code === this._qrCodeFor);
@@ -3198,7 +3372,7 @@
         `;
       }
 
-      this.shadowRoot.innerHTML = `
+      this._paint(`
         <style>
           ${BASE_STYLES}
           .list { display: grid; gap: 8px; }
@@ -3209,6 +3383,9 @@
             cursor: pointer; transition: border-color 0.15s ease;
           }
           .list-row:hover { border-color: var(--maro-accent-bright); }
+          button.list-row { font: inherit; color: inherit; text-align: left; width: 100%; min-width: 0; }
+          button.list-row > span { min-width: 0; overflow-wrap: anywhere; }
+          button.list-row > span > span { display: block; }
         </style>
         <ha-card>
           <div class="header-row">
@@ -3217,14 +3394,14 @@
               <h2 class="title">${esc(this._config.title || t(h, `tab_${this._tab}`))}</h2>
             </div>
             <div class="controls">
-              <button class="btn ${this._tab === "library" ? "active" : ""}" data-tab="library">${esc(t(h, "tab_library"))}</button>
-              <button class="btn ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles">${esc(t(h, "tab_profiles"))}</button>
-              <button class="btn ${this._tab === "roasters" ? "active" : ""}" data-tab="roasters">${esc(t(h, "tab_roasters"))}</button>
+              <button class="btn ${this._tab === "library" ? "active" : ""}" data-tab="library" aria-pressed="${this._tab === "library"}">${esc(t(h, "tab_library"))}</button>
+              <button class="btn ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles" aria-pressed="${this._tab === "profiles"}">${esc(t(h, "tab_profiles"))}</button>
+              <button class="btn ${this._tab === "roasters" ? "active" : ""}" data-tab="roasters" aria-pressed="${this._tab === "roasters"}">${esc(t(h, "tab_roasters"))}</button>
             </div>
           </div>
           ${body}
         </ha-card>
-      `;
+      `);
 
       this.shadowRoot.querySelectorAll("[data-tab]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -3237,11 +3414,15 @@
       });
 
       this.shadowRoot.getElementById("btn-shot-search")?.addEventListener("click", () => {
-        this._shotSearch = this.shadowRoot.getElementById("inp-shot-search")?.value || "";
-        this._loadShots(1);
+        this._loadShots(1, this.shadowRoot.getElementById("inp-shot-search")?.value || "");
       });
-      this.shadowRoot.getElementById("btn-prev")?.addEventListener("click", () => this._loadShots(this._shotPage - 1));
-      this.shadowRoot.getElementById("btn-next")?.addEventListener("click", () => this._loadShots(this._shotPage + 1));
+      const turnPage = (step) => {
+        const page = this._shotPage + step;
+        // Page through the list on screen, even if a newer search has failed.
+        if (page >= 1 && page <= totalPages) this._loadShots(page, this._shotsData.search);
+      };
+      this.shadowRoot.getElementById("btn-prev")?.addEventListener("click", () => turnPage(-1));
+      this.shadowRoot.getElementById("btn-next")?.addEventListener("click", () => turnPage(1));
 
       this.shadowRoot.querySelectorAll("[data-open-shot]").forEach((el) => {
         el.addEventListener("click", () => {
@@ -3269,6 +3450,7 @@
 
       this.shadowRoot.getElementById("btn-add-coffee")?.addEventListener("click", () => {
         this._showAddCoffee = !this._showAddCoffee;
+        this._coffeeError = "";
         this._render();
       });
       this.shadowRoot.getElementById("form-coffee")?.addEventListener("submit", (e) => this._submitCoffee(e));
@@ -3508,6 +3690,8 @@
       ft_trans: "Rampe",
       ft_limit: "Limit",
       ft_stop: "Stop",
+      ft_less: (what) => `${what} verringern`,
+      ft_more: (what) => `${what} erhöhen`,
       export_title: "MARO Model 1 Profil",
       export_cols: ["#", "Stage", "Modus", "Verlauf & Limit", "Stop"],
       export_meta: (p, s) => `Dosis: ${p.dose} g · Ratio: 1:${p.ratio} · Stop-Gewicht: ${p.stopWeight} g · Temperatur: ${p.temp} °C · Shot-Zeit: ~${s.totalTime} s`,
@@ -3733,6 +3917,8 @@
       ft_trans: "Ramp",
       ft_limit: "Limit",
       ft_stop: "Stop",
+      ft_less: (what) => `Decrease ${what}`,
+      ft_more: (what) => `Increase ${what}`,
       export_title: "MARO Model 1 Profile",
       export_cols: ["#", "Stage", "Mode", "Transition & Limit", "Stop"],
       export_meta: (p, s) => `Dose: ${p.dose} g · Ratio: 1:${p.ratio} · Stop Weight: ${p.stopWeight} g · Temp: ${p.temp} °C · Shot Time: ~${s.totalTime} s`,
@@ -4832,7 +5018,7 @@
       if (Number.isFinite(d) && d >= 7 && d <= 28) {
         this._pg.dose = pgRound1(d);
       }
-      const ratio = Number(ana?.brew_ratio ?? (shot.dose > 0 ? shot.yield / shot.dose : 0));
+      const ratio = Number(ana?.brew_ratio ?? brewRatio(shot));
       if (Number.isFinite(ratio) && ratio > 0) {
         if (ratio <= 1.65) this._pg.intensity = "ristretto";
         else if (ratio <= 2.0) this._pg.intensity = "high";
@@ -4957,8 +5143,8 @@
           const tv = Number(actTimes[i]);
           if (!Number.isFinite(tv)) continue;
           const x = xs(tv).toFixed(1);
-          if (actPress[i] !== undefined) apPts.push(`${x},${ysP(Number(actPress[i]) || 0).toFixed(1)}`);
-          if (actFlow[i] !== undefined) afPts.push(`${x},${ysF(Number(actFlow[i]) || 0).toFixed(1)}`);
+          if (actPress[i] != null) apPts.push(`${x},${ysP(Number(actPress[i]) || 0).toFixed(1)}`);
+          if (actFlow[i] != null) afPts.push(`${x},${ysF(Number(actFlow[i]) || 0).toFixed(1)}`);
         }
         if (apPts.length > 1) {
           actualPaths += `<path d="M ${apPts.join(" L ")}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-dasharray="5,3" opacity="0.65"/>`;
@@ -5046,8 +5232,8 @@
               bestIdx = i;
             }
           }
-          if (ap[bestIdx] !== undefined) actP = Number(ap[bestIdx]);
-          if (af[bestIdx] !== undefined) actF = Number(af[bestIdx]);
+          if (ap[bestIdx] != null) actP = Number(ap[bestIdx]);
+          if (af[bestIdx] != null) actF = Number(af[bestIdx]);
         }
       }
 
@@ -5186,14 +5372,14 @@
       }, 2000);
     }
 
-    _renderPills(field, options, activeVal) {
+    _renderPills(field, options, activeVal, label) {
       return `
-        <div class="pg-pills" data-field="${field}">
+        <div class="pg-pills" data-field="${field}" role="group" aria-label="${esc(label)}">
           ${options
             .map(([val, lbl, hint]) => {
-              const sel = val === activeVal ? " active" : "";
+              const on = val === activeVal;
               const hintHtml = hint ? `<span class="pg-pill-hint">${esc(hint)}</span>` : "";
-              return `<button type="button" class="pg-pill${sel}" data-field="${field}" data-val="${esc(val)}">${esc(lbl)}${hintHtml}</button>`;
+              return `<button type="button" class="pg-pill${on ? " active" : ""}" data-field="${field}" data-val="${esc(val)}" aria-pressed="${on}">${esc(lbl)}${hintHtml}</button>`;
             })
             .join("")}
         </div>
@@ -5318,18 +5504,24 @@
           const checked = this._checkedStages.has(i);
           const b = pgStageBounds(st, i, profile.stages);
 
+          // At a limit the button stays focusable, _applyTweak keeps the value in range.
+          const step = (key, delta, name, atLimit) =>
+            `<button type="button" class="pg-step" data-st="${i}" data-k="${key}" data-d="${delta}" aria-label="${esc(`${name}, ${i + 1}. ${st.name}`)}"${atLimit ? ' aria-disabled="true"' : ""}>${delta < 0 ? "−" : "+"}</button>`;
+          const steps = (label, key, delta, value, min, max) =>
+            `<div class="pg-ft-ctrl"><span>${esc(label)}</span>${step(key, -delta, L.ft_less(label), value <= min)}${step(key, delta, L.ft_more(label), value >= max)}</div>`;
+
           const ftHtml = this._showFineTune
             ? `<div class="pg-ft-row">
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_target)}</span><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="-0.2"${st.target.value <= b.targetMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="targetDelta" data-d="0.2"${st.target.value >= b.targetMax ? " disabled" : ""}>+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_trans)}</span><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="-0.5"${st.transitionTime <= b.transMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="transDelta" data-d="0.5"${st.transitionTime >= b.transMax ? " disabled" : ""}>+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_limit)}</span><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="-0.5"${st.limit.value <= b.limitMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="limitDelta" data-d="0.5"${st.limit.value >= b.limitMax ? " disabled" : ""}>+</button></div>
-                 <div class="pg-ft-ctrl"><span>${esc(L.ft_stop)}</span><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="-1"${st.stop.value <= b.stopMin ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-st="${i}" data-k="stopDelta" data-d="1"${st.stop.value >= b.stopMax ? " disabled" : ""}>+</button></div>
+                 ${steps(L.ft_target, "targetDelta", 0.2, st.target.value, b.targetMin, b.targetMax)}
+                 ${steps(L.ft_trans, "transDelta", 0.5, st.transitionTime, b.transMin, b.transMax)}
+                 ${steps(L.ft_limit, "limitDelta", 0.5, st.limit.value, b.limitMin, b.limitMax)}
+                 ${steps(L.ft_stop, "stopDelta", 1, st.stop.value, b.stopMin, b.stopMax)}
                </div>`
             : "";
 
           return `
             <div class="pg-stage${checked ? " done" : ""}">
-              <button type="button" class="pg-stage-num${checked ? " checked" : ""}" data-check-stage="${i}" title="${esc(L.checklist_hint)}">${checked ? "✓" : i + 1}</button>
+              <button type="button" class="pg-stage-num${checked ? " checked" : ""}" data-check-stage="${i}" aria-pressed="${checked}" aria-label="${esc(`${i + 1}. ${st.name}`)}" title="${esc(L.checklist_hint)}">${checked ? "✓" : i + 1}</button>
               <div class="pg-stage-body">
                 <div class="pg-stage-head">
                   <span class="pg-stage-name">${esc(st.name)}</span>
@@ -5379,8 +5571,8 @@
                  .map(
                    (pr, idx) => `
                      <span class="pg-fav-chip">
-                       <button type="button" class="pg-fav-load" data-load-preset="${idx}">${esc(pr.name)}</button>
-                       <button type="button" class="pg-fav-del" data-del-preset="${idx}" aria-label="${esc(L.delete_preset)}">×</button>
+                       <button type="button" class="pg-fav-load" data-load-preset="${idx}" data-name="${esc(pr.name)}">${esc(pr.name)}</button>
+                       <button type="button" class="pg-fav-del" data-del-preset="${idx}" data-name="${esc(pr.name)}" data-return="btn-toggle-save" aria-label="${esc(`${L.delete_preset}: ${pr.name}`)}">×</button>
                      </span>`
                  )
                  .join("")}
@@ -5392,9 +5584,9 @@
         : `${L.default_preset_prefix} 1:${profile.ratio}`;
       const saveBarHtml = this._showSaveBar
         ? `<div class="pg-save-bar">
-             <input id="inp-preset-name" class="inp" style="flex:1;min-width:180px;" type="text" maxlength="48" placeholder="${esc(L.save_placeholder)}" value="${esc(this._presetDraftName || defaultPresetName)}">
-             <button type="button" id="btn-save-confirm" class="btn active">${esc(L.save_confirm)}</button>
-             <button type="button" id="btn-save-cancel" class="btn">${esc(L.save_cancel)}</button>
+             <input id="inp-preset-name" data-return="btn-toggle-save" class="inp" style="flex:1;min-width:180px;" type="text" maxlength="48" placeholder="${esc(L.save_placeholder)}" value="${esc(this._presetDraftName || defaultPresetName)}">
+             <button type="button" id="btn-save-confirm" data-return="btn-toggle-save" class="btn active">${esc(L.save_confirm)}</button>
+             <button type="button" id="btn-save-cancel" data-return="btn-toggle-save" class="btn">${esc(L.save_cancel)}</button>
            </div>`
         : "";
 
@@ -5405,7 +5597,7 @@
            </div>`
         : "";
 
-      this.shadowRoot.innerHTML = `
+      this._paint(`
         <style>
           ${BASE_STYLES}
           ha-card {
@@ -5667,11 +5859,11 @@
             line-height: 1;
             padding: 0;
           }
-          .pg-step:hover:not(:disabled) {
+          .pg-step:hover:not([aria-disabled="true"]) {
             border-color: var(--maro-accent-bright);
             background: rgba(144, 33, 138, 0.2);
           }
-          .pg-step:disabled {
+          .pg-step[aria-disabled="true"] {
             opacity: 0.35;
             cursor: not-allowed;
           }
@@ -5715,6 +5907,7 @@
           .pg-fav-load:hover { background: rgba(144, 33, 138, 0.2); }
           .pg-fav-del { color: var(--maro-muted); padding: 4px 7px 4px 2px; }
           .pg-fav-del:hover { color: #f87171; }
+          .pg-fav-load:focus-visible, .pg-fav-del:focus-visible { outline-offset: -2px; border-radius: 999px; }
           .pg-save-bar {
             display: flex;
             flex-wrap: wrap;
@@ -5791,7 +5984,7 @@
                     }</button>`
                   : ""
               }
-              <button type="button" id="btn-toggle-save" class="btn">★ ${esc(L.save_fav)}</button>
+              <button type="button" id="btn-toggle-save" class="btn" aria-expanded="${this._showSaveBar}">★ ${esc(L.save_fav)}</button>
               <button type="button" id="btn-copy-profile" class="btn active">${this._copiedMode === "text" ? `✓ ${esc(L.copied)}` : esc(L.copy_profile)}</button>
               <button type="button" id="btn-copy-forum" class="btn">${this._copiedMode === "markdown" ? `✓ ${esc(L.copied)}` : esc(L.copy_forum)}</button>
               <button type="button" id="btn-reset-profile" class="btn">${esc(L.reset)}</button>
@@ -5808,26 +6001,26 @@
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.archetype)}</span></div>
-                ${this._renderPills("archetype", L.archetype_opts, this._pg.archetype)}
+                ${this._renderPills("archetype", L.archetype_opts, this._pg.archetype, L.archetype)}
               </div>
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.roast)}</span></div>
-                ${this._renderPills("roast", L.roast_opts, this._pg.roast)}
+                ${this._renderPills("roast", L.roast_opts, this._pg.roast, L.roast)}
               </div>
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.process)}</span></div>
-                ${this._renderPills("process", L.process_opts, this._pg.process)}
+                ${this._renderPills("process", L.process_opts, this._pg.process, L.process)}
               </div>
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.quality)}</span></div>
-                ${this._renderPills("quality", L.quality_opts, this._pg.quality)}
+                ${this._renderPills("quality", L.quality_opts, this._pg.quality, L.quality)}
               </div>
 
               <div class="pg-field">
-                <div class="pg-label"><span>${esc(L.blend)}</span></div>
+                <label class="pg-label" for="sel-blend">${esc(L.blend)}</label>
                 <select id="sel-blend" class="pg-select">
                   ${L.blend_opts
                     .map(([v, lbl]) => `<option value="${esc(v)}"${v === this._pg.blend ? " selected" : ""}>${esc(lbl)}</option>`)
@@ -5837,18 +6030,18 @@
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.highlight)}</span></div>
-                ${this._renderPills("highlight", L.highlight_opts, this._pg.highlight)}
+                ${this._renderPills("highlight", L.highlight_opts, this._pg.highlight, L.highlight)}
               </div>
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.avoid)}</span></div>
-                ${this._renderPills("avoid", L.avoid_opts, this._pg.avoid)}
+                ${this._renderPills("avoid", L.avoid_opts, this._pg.avoid, L.avoid)}
               </div>
 
               <div class="pg-sec-title spaced">${esc(L.sec_shot)}</div>
 
               <div class="pg-field">
-                <div class="pg-label"><span>${esc(L.intensity)}</span></div>
+                <label class="pg-label" for="sel-intensity">${esc(L.intensity)}</label>
                 <select id="sel-intensity" class="pg-select">
                   ${L.intensity_opts
                     .map(([v, lbl]) => `<option value="${esc(v)}"${v === this._pg.intensity ? " selected" : ""}>${esc(lbl)}</option>`)
@@ -5857,7 +6050,7 @@
               </div>
 
               <div class="pg-field">
-                <div class="pg-label"><span>${esc(L.dose)}</span></div>
+                <label class="pg-label" for="rng-dose">${esc(L.dose)}</label>
                 <div class="pg-dose-row">
                   <input id="rng-dose" class="pg-range" type="range" min="7" max="28" step="0.5" value="${esc(this._pg.dose)}">
                   <span id="val-dose" class="pg-dose-val">${Number(this._pg.dose).toFixed(1)} g</span>
@@ -5866,12 +6059,12 @@
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.puck)}</span></div>
-                ${this._renderPills("puck", L.puck_opts, this._pg.puck)}
+                ${this._renderPills("puck", L.puck_opts, this._pg.puck, L.puck)}
               </div>
 
               <div class="pg-field">
                 <div class="pg-label"><span>${esc(L.freshness)}</span></div>
-                ${this._renderPills("freshness", L.freshness_opts, this._pg.freshness)}
+                ${this._renderPills("freshness", L.freshness_opts, this._pg.freshness, L.freshness)}
               </div>
             </div>
 
@@ -5891,7 +6084,7 @@
                     <span class="kpi-val" style="color:var(--maro-accent-bright)">${profile.temp} °C</span>
                     ${
                       this._showFineTune
-                        ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5"${profile.temp <= 84 ? " disabled" : ""}>−</button><button type="button" class="pg-step" data-temp-d="0.5"${profile.temp >= 98 ? " disabled" : ""}>+</button></span>`
+                        ? `<span style="display:inline-flex;gap:3px;"><button type="button" class="pg-step" data-temp-d="-0.5" aria-label="${esc(L.ft_less(L.kpi_temp))}"${profile.temp <= 84 ? ' aria-disabled="true"' : ""}>−</button><button type="button" class="pg-step" data-temp-d="0.5" aria-label="${esc(L.ft_more(L.kpi_temp))}"${profile.temp >= 98 ? ' aria-disabled="true"' : ""}>+</button></span>`
                         : ""
                     }
                   </div>
@@ -5914,7 +6107,7 @@
                   <div class="controls">
                     ${
                       hasActualShot
-                        ? `<button type="button" id="btn-toggle-overlay" class="btn${this._showOverlay ? " active" : ""}">${esc(L.overlay_btn)}</button>`
+                        ? `<button type="button" id="btn-toggle-overlay" class="btn${this._showOverlay ? " active" : ""}" aria-pressed="${this._showOverlay}">${esc(L.overlay_btn)}</button>`
                         : ""
                     }
                   </div>
@@ -5941,9 +6134,9 @@
                     <div style="font-size:0.71rem;color:var(--maro-muted);margin-top:2px;">${esc(this._viewMode === "extreme" ? L.checklist_hint : L.expert_hint)}</div>
                   </div>
                   <div class="controls">
-                    <button type="button" id="btn-mode-extreme" class="btn${this._viewMode === "extreme" ? " active" : ""}">${esc(L.mode_extreme)}</button>
-                    <button type="button" id="btn-mode-expert" class="btn${this._viewMode === "expert" ? " active" : ""}">${esc(L.mode_expert)}</button>
-                    <button type="button" id="btn-toggle-ft" class="btn${this._showFineTune ? " active" : ""}">✎ ${esc(L.finetune_btn)}</button>
+                    <button type="button" id="btn-mode-extreme" class="btn${this._viewMode === "extreme" ? " active" : ""}" aria-pressed="${this._viewMode === "extreme"}">${esc(L.mode_extreme)}</button>
+                    <button type="button" id="btn-mode-expert" class="btn${this._viewMode === "expert" ? " active" : ""}" aria-pressed="${this._viewMode === "expert"}">${esc(L.mode_expert)}</button>
+                    <button type="button" id="btn-toggle-ft" class="btn${this._showFineTune ? " active" : ""}" aria-pressed="${this._showFineTune}">✎ ${esc(L.finetune_btn)}</button>
                     ${hasTweaks ? `<button type="button" id="btn-clear-ft" class="btn danger">${esc(L.finetune_reset)}</button>` : ""}
                   </div>
                 </div>
@@ -5970,7 +6163,7 @@
             </span>
           </div>
         </ha-card>
-      `;
+      `);
 
       // Bind interactive listeners
       this.shadowRoot.querySelectorAll(".pg-pill").forEach((btn) => {
