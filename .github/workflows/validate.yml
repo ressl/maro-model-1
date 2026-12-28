@@ -35,6 +35,26 @@ jobs:
         if: matrix.python == '3.13'
         run: node --check custom_components/maro_model_1/frontend/maro-model-1-cards.js
 
+  original-packages:
+    name: Original packages (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      # uv.lock replaces vulnerable packages. --no-config skips these overrides,
+      # so this job uses the exact versions that older Home Assistant releases ship.
+      - name: Pytest suite with the packages pinned by Home Assistant
+        run: |
+          uv venv --clear --python ${{ matrix.python }}
+          uv pip install --no-config --exclude-newer 2026-12-28T00:00:00Z --group dev
+          .venv/bin/python -m pytest tests/ -v
+
   current-core:
     name: Latest stable Home Assistant
     runs-on: ubuntu-latest
@@ -47,7 +67,7 @@ jobs:
       - name: Exercise all platform imports and the local coordinator on current Core
         run: |
           uv venv --python 3.14
-          uv pip install --refresh-package homeassistant homeassistant maro-api==1.1.0
+          uv pip install --no-config --refresh-package homeassistant homeassistant maro-api==1.1.0
           .venv/bin/python -m tests.smoke_stable
 
   hacs:
@@ -68,7 +88,7 @@ jobs:
 
   required:
     name: Required tests
-    needs: [tests-and-lint, current-core, hacs, hassfest]
+    needs: [tests-and-lint, original-packages, current-core, hacs, hassfest]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
