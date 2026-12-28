@@ -15,14 +15,12 @@ from .analytics import analyze_shot
 from .api import MaroApiClient, MaroApiError, validate_stats_range
 from .const import DOMAIN, MAX_DATE_RANGE_DAYS
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator
-from .entity import async_require_write_access
-from .local_api import (
-    PROFILE_ID_RE,
-    MaroLocalApiError,
-    MaroLocalBusyError,
-    MaroLocalConnectionError,
-    MaroLocalNotFoundError,
+from .entity import (
+    async_apply_local_profile,
+    async_require_write_access,
+    translate_local_errors,
 )
+from .local_api import PROFILE_ID_RE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -247,53 +245,15 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def handle_preheat(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
         local = _require_local(coord)
-        try:
+        with translate_local_errors(local):
             status = await local.async_preheat()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": local.data.status if local.data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": local.local_api.host},
-            ) from err
         return {"status": status}
 
     async def handle_sleep(call: ServiceCall) -> ServiceResponse:
         coord = get_coordinator(hass, call.data.get("entry_id"))
         local = _require_local(coord)
-        try:
+        with translate_local_errors(local):
             status = await local.async_sleep()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": local.data.status if local.data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": local.local_api.host},
-            ) from err
         return {"status": status}
 
     async def handle_select_profile(call: ServiceCall) -> ServiceResponse:
@@ -317,36 +277,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 )
             profile_id = matched.id
 
-        try:
-            resp = await local.async_select_profile(profile_id)
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": local.data.status if local.data else "busy"
-                },
-            ) from err
-        except MaroLocalNotFoundError as err:
-            await local.async_refresh_all()
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="profile_not_found",
-                translation_placeholders={"profile_id": profile_id},
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": local.local_api.host},
-            ) from err
+        resp = await async_apply_local_profile(local, profile_id)
         return resp.to_dict()
 
     async def handle_get_local_profiles(call: ServiceCall) -> ServiceResponse:

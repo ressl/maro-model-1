@@ -21,6 +21,9 @@
 - Show errors when saving a coffee or loading a library page fails, and mark unavailable controls and smart plugs clearly.
 - Load the 7 and 90 day statistics only for new shots, a new day or a manual refresh.
 - Redraw the charts after a size change and format chart dates for the Home Assistant language.
+- Offer every automation blueprint in English and German. Existing imports keep their language.
+- Load the machine state once per update for all cards that need the same data.
+- Show the full temperature while fine-tuning a recipe on narrow screens, and keep QR codes at full size next to long names.
 
 ## [v2.8.2](https://github.com/ressl/maro-model-1/releases/tag/v2.8.2) · 2026-12-14
 

@@ -14,15 +14,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import MaroConfigEntry
 from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
-from .entity import MaroBaseEntity, MaroLocalEntity
-from .local_api import (
-    LocalProfile,
-    MaroLocalApiError,
-    MaroLocalBusyError,
-    MaroLocalConnectionError,
-    MaroLocalNotFoundError,
-    choice_labels,
-)
+from .entity import MaroBaseEntity, MaroLocalEntity, async_apply_local_profile
+from .local_api import LocalProfile, choice_labels
 
 PARALLEL_UPDATES = 1
 
@@ -166,47 +159,6 @@ class LocalProfileBrowser:
         self._notify()
 
 
-async def _async_apply_local_profile(
-    entity: MaroLocalEntity,
-    profile_id: str,
-) -> None:
-    """Apply a brew profile via POST /api/profiles with translated HA errors & 404 refresh."""
-    try:
-        await entity.coordinator.async_select_profile(profile_id)
-    except ValueError as err:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="unknown_profile",
-            translation_placeholders={"option": profile_id},
-        ) from err
-    except MaroLocalBusyError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="machine_busy",
-            translation_placeholders={
-                "status": entity.local_data.status if entity.local_data else "busy"
-            },
-        ) from err
-    except MaroLocalNotFoundError as err:
-        await entity.coordinator.async_refresh_all()
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="profile_not_found",
-            translation_placeholders={"profile_id": profile_id},
-        ) from err
-    except MaroLocalConnectionError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="machine_offline",
-        ) from err
-    except MaroLocalApiError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="local_communication_error",
-            translation_placeholders={"host": entity.coordinator.local_api.host},
-        ) from err
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: MaroConfigEntry,
@@ -328,7 +280,7 @@ class MaroActiveBrewProfileSelect(_MaroLocalProfileSelectBase):
                 translation_placeholders={"option": option},
             )
 
-        await _async_apply_local_profile(self, profile.id)
+        await async_apply_local_profile(self.coordinator, profile.id)
         self._browser.clear_browse(profile.id)
 
 
@@ -421,7 +373,7 @@ class MaroProfileNameSelect(_MaroLocalProfileSelectBase):
                 translation_placeholders={"option": option},
             )
 
-        await _async_apply_local_profile(self, profile.id)
+        await async_apply_local_profile(self.coordinator, profile.id)
         self._browser.clear_browse(profile.id)
 
 

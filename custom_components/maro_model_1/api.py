@@ -17,7 +17,6 @@ from .const import (
     API_BASE_URL,
     DEFAULT_RATE_LIMIT_BACKOFF_SECONDS,
     ETAG_CACHE_SIZE,
-    FORUM_BASE_URL,
     INTEGRATION_VERSION,
     MAX_DATE_RANGE_DAYS,
     MAX_RATE_LIMIT_BACKOFF_SECONDS,
@@ -121,14 +120,12 @@ class MaroApiClient:
         auth: MaroAuthClient,
         *,
         api_base_url: str = API_BASE_URL,
-        forum_base_url: str = FORUM_BASE_URL,
     ) -> None:
         """Initialize the MARO API client."""
         self._session = session
         self._auth = auth
         self.paused = False
         self._api_base_url = api_base_url.rstrip("/")
-        self._forum_base_url = forum_base_url.rstrip("/")
         self._etag_cache: OrderedDict[str, tuple[str, Any]] = OrderedDict()
         self._rate_limited_until: float = 0.0
 
@@ -159,7 +156,6 @@ class MaroApiClient:
         params: dict[str, str] | None = None,
         json_data: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
-        auth: bool = True,
         retry_on_401: bool = True,
     ) -> Any:
         """Perform an HTTP request with automatic token refresh & error translation."""
@@ -179,9 +175,8 @@ class MaroApiClient:
             cached_etag, _ = self._etag_cache[cache_key]
             req_headers["If-None-Match"] = cached_etag
 
-        if auth:
-            access_token = await self._async_access_token()
-            req_headers["Authorization"] = f"Bearer {access_token}"
+        access_token = await self._async_access_token()
+        req_headers["Authorization"] = f"Bearer {access_token}"
 
         if self.paused:
             raise MaroApiError("MARO Home Cloud paused")
@@ -197,7 +192,7 @@ class MaroApiClient:
             ) as resp:
                 if self.paused:
                     raise MaroApiError("MARO Home Cloud paused")
-                if resp.status == 401 and auth and retry_on_401:
+                if resp.status == 401 and retry_on_401:
                     _LOGGER.debug("MARO API returned 401 for %s, refreshing token and retrying", url)
                     await self._async_access_token(force_refresh=True)
                     return await self._request(
@@ -206,7 +201,6 @@ class MaroApiClient:
                         params=params,
                         json_data=json_data,
                         headers=headers,
-                        auth=auth,
                         retry_on_401=False,
                     )
 
@@ -430,12 +424,6 @@ class MaroApiClient:
         data = await self._request("GET", f"{self._api_base_url}/api/v1/coffees")
         return _extract_list(data, "coffees")
 
-    async def async_get_coffee(self, coffee_id: str) -> dict[str, Any]:
-        """GET /api/v1/coffees/{id} — Single coffee detail."""
-        encoded = quote(coffee_id, safe="")
-        data = await self._request("GET", f"{self._api_base_url}/api/v1/coffees/{encoded}")
-        return data if isinstance(data, dict) else {}
-
     async def async_search_coffees(self, query: str) -> list[dict[str, Any]]:
         """GET /api/v1/coffee-search?q=... — Search coffees."""
         data = await self._request(
@@ -450,28 +438,10 @@ class MaroApiClient:
         data = await self._request("GET", f"{self._api_base_url}/api/v1/roasters")
         return _extract_list(data, "roasters")
 
-    async def async_get_roaster_coffees(self, roaster_id: str) -> list[dict[str, Any]]:
-        """GET /api/v1/roasters/{id}/coffees — Coffees by roaster."""
-        encoded = quote(roaster_id, safe="")
-        data = await self._request(
-            "GET", f"{self._api_base_url}/api/v1/roasters/{encoded}/coffees"
-        )
-        return _extract_list(data, "coffees")
-
     async def async_get_changelog(self) -> list[Any]:
         """GET /api/v1/forum/changelog — MARO Model 1 firmware changelog."""
         data = await self._request("GET", f"{self._api_base_url}/api/v1/forum/changelog")
         return data if isinstance(data, list) else []
-
-    async def async_get_home_changelog(self) -> list[Any]:
-        """GET /api/v1/forum/changelogHome — MARO Home platform changelog."""
-        data = await self._request("GET", f"{self._api_base_url}/api/v1/forum/changelogHome")
-        return data if isinstance(data, list) else []
-
-    async def async_get_events(self) -> list[dict[str, Any]]:
-        """GET /api/v1/events — Upcoming MARO events."""
-        data = await self._request("GET", f"{self._api_base_url}/api/v1/events")
-        return _extract_list(data, "events")
 
     async def async_get_latest_video(self) -> dict[str, Any] | None:
         """GET /api/v1/video/latest — Latest MARO YouTube video."""
@@ -480,17 +450,6 @@ class MaroApiClient:
         except MaroApiNotFoundError:
             return None
         return data if isinstance(data, dict) else None
-
-    async def async_get_forum_posts(self, limit: int = 7) -> list[dict[str, Any]]:
-        """GET https://community.maro.coffee/posts.json — Latest community forum posts."""
-        data = await self._request(
-            "GET",
-            f"{self._forum_base_url}/posts.json",
-            auth=False,
-        )
-        if isinstance(data, dict) and isinstance(data.get("latest_posts"), list):
-            return data["latest_posts"][:limit]
-        return []
 
     # =========================================================================
     # WRITE ENDPOINTS

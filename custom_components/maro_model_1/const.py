@@ -22,7 +22,6 @@ ENTRA_SCOPES = f"{ENTRA_API_SCOPE} openid profile offline_access"
 
 API_BASE_URL = "https://community-api.maro.coffee"
 SHARE_BASE_URL = "https://share.maro.coffee"
-FORUM_BASE_URL = "https://community.maro.coffee"
 HOME_BASE_URL = "https://home.maro.coffee"
 
 # Config entry keys — Local REST API (Firmware 2.2+)

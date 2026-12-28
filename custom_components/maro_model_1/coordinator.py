@@ -1199,16 +1199,12 @@ class MaroCoordinatorData:
     recent_shots: list[dict[str, Any]] = field(default_factory=list)
     total_shots_library: int = 0
     shot_stats: dict[str, Any] = field(default_factory=dict)
-    maro_year: dict[str, Any] | None = None
     coffees: list[dict[str, Any]] = field(default_factory=list)
     roasters: list[dict[str, Any]] = field(default_factory=list)
     changelog: list[str] = field(default_factory=list)
-    home_changelog: list[str] = field(default_factory=list)
     latest_changelog_version: str | None = None
     latest_changelog_notes: str = ""
-    events: list[dict[str, Any]] = field(default_factory=list)
     latest_video: dict[str, Any] | None = None
-    forum_posts: list[dict[str, Any]] = field(default_factory=list)
     typical_first_shot: dict[str, Any] | None = None
 
 
@@ -1859,7 +1855,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             raise UpdateFailed(f"Error communicating with MARO Home API: {err}") from err
 
         # Slow tier (24h): only actively used endpoints (firmware changelog & latest video)
-        # Coffees/roasters and maro_year are loaded lazily on demand when opened in UI.
+        # Coffees/roasters are loaded lazily on demand when opened in UI.
         changelog = prev.changelog
         latest_cl_ver = prev.latest_changelog_version
         latest_cl_notes = prev.latest_changelog_notes
@@ -1917,16 +1913,12 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             recent_shots=recent_shots,
             total_shots_library=total_shots_library,
             shot_stats=shot_stats,
-            maro_year=prev.maro_year,
             coffees=self._cached_coffees or prev.coffees,
             roasters=self._cached_roasters or prev.roasters,
             changelog=changelog,
-            home_changelog=prev.home_changelog,
             latest_changelog_version=latest_cl_ver,
             latest_changelog_notes=latest_cl_notes,
-            events=prev.events,
             latest_video=latest_video,
-            forum_posts=prev.forum_posts,
             typical_first_shot=compute_typical_first_shot_time(
                 recent_shots,
                 local_tz=dt_util.get_default_time_zone(),

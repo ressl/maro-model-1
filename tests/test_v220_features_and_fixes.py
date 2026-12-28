@@ -654,7 +654,7 @@ async def test_local_auto_sleep_number_triggers_sleep_after_idle_timeout(
 
 
 def test_compute_typical_first_shot_time_and_blueprints_valid() -> None:
-    """Unit test median morning first-shot calculation and validate all 4 HA blueprints."""
+    """Unit test median morning first-shot calculation and validate all HA blueprints."""
     # < 2 days -> None
     assert compute_typical_first_shot_time([]) is None
     tz = dt_util.get_default_time_zone()
@@ -680,10 +680,10 @@ def test_compute_typical_first_shot_time_and_blueprints_valid() -> None:
     assert res["earliest"] == "07:10"
     assert res["latest"] == "07:50"
 
-    # Validate all 4 automation blueprints against Home Assistant's Blueprint schema
+    # Validate all automation blueprints against Home Assistant's Blueprint schema
     bp_dir = Path("blueprints/automation/maro_model_1")
     yamls = sorted(bp_dir.glob("*.yaml"))
-    assert len(yamls) == 4
+    assert len(yamls) == 8
     for bp_path in yamls:
         raw = load_yaml(str(bp_path))
         bp = Blueprint(

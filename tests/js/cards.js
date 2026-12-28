@@ -716,6 +716,78 @@ check("cockpit_returns_after_failed_entry_change", async () => {
   assert.ok($(card, "#btn-preheat"));
 });
 
+// --- one state request per update -----------------------------------------------
+
+const mountAll = (env, hass, ...tags) => Promise.all(tags.map((tag) => env.mount(tag, hass)));
+
+check("cards_share_the_state_request_of_an_update", async () => {
+  const backend = connect();
+  const cards = await mountAll(load(), backend.hass,
+    "maro-shot-card", "maro-stats-card", "maro-explore-card", "maro-profile-generator-card");
+  assert.equal(backend.count("get_state"), 1);
+  assert.ok(cards.every((card) => card._state?.entry_id === "one"));
+  // The next update needs current data, again only once.
+  backend.state = state({ total_shots_library: 46 });
+  const status = { state: "idle", last_updated: "later" };
+  const hass = { ...backend.hass, states: { ...backend.hass.states, "sensor.status": status } };
+  for (const card of cards) card.hass = hass;
+  await settle();
+  assert.equal(backend.count("get_state"), 2);
+  assert.ok(cards.every((card) => card._state.total_shots_library === 46));
+});
+
+check("cards_share_only_matching_state_requests", async () => {
+  const backend = connect();
+  const env = load();
+  // Only the cockpit asks for the morning plan. Cards for other machines ask on their own.
+  await Promise.all([
+    env.mount("maro-shot-card", backend.hass), env.mount("maro-maintenance-card", backend.hass),
+    env.mount("maro-stats-card", backend.hass, { entry_id: "two" }),
+  ]);
+  const asked = backend.calls.filter((call) => call.type === "get_state");
+  assert.deepEqual(asked.map((call) => [call.entry_id, call.include_morning]),
+    [[undefined, undefined], [undefined, true], ["two", undefined]]);
+});
+
+check("cards_do_not_change_shared_state", async () => {
+  const backend = connect();
+  const shared = state({ morning: plan() });
+  const before = JSON.stringify(shared);
+  backend.hass.callWS = async (msg) => (msg.type.endsWith("/get_state") ? shared : plan());
+  const [first, second] = await mountAll(load(), backend.hass,
+    "maro-maintenance-card", "maro-maintenance-card", "maro-shot-card", "maro-explore-card");
+  assert.notEqual(first._state, second._state);
+  first._state.morning = plan({ revision: "r2" });
+  assert.equal(second._state.morning.revision, "r1");
+  assert.equal(JSON.stringify(shared), before);
+});
+
+check("explicit_refresh_does_not_reuse_an_older_request", async () => {
+  const waiting = [];
+  const backend = connect({ get_state: () => new Promise((resolve) => waiting.push(resolve)) });
+  const card = await load().mount("maro-shot-card", backend.hass);
+  const refresh = card._fetchBootstrap();
+  await settle();
+  assert.equal(waiting.length, 2);
+  waiting[1](state({ total_shots_library: 46 }));
+  await refresh;
+  waiting[0](state());
+  await settle();
+  assert.equal(card._state.total_shots_library, 46);
+});
+
+check("failed_shared_request_is_reported_and_not_kept", async () => {
+  let reply = lost;
+  const backend = connect({ get_state: () => reply() });
+  const cards = await mountAll(load(), backend.hass, "maro-shot-card", "maro-stats-card");
+  assert.equal(backend.count("get_state"), 1);
+  for (const card of cards) assert.match(card.shadowRoot.innerHTML, /Connection lost/);
+  reply = async () => state();
+  await cards[0]._fetchBootstrap(true);
+  assert.equal(backend.count("get_state"), 2);
+  assert.equal(cards[0]._state.entry_id, "one");
+});
+
 // --- 13. dates and ranges ------------------------------------------------------
 
 check("stats_dates_follow_locale", async () => {

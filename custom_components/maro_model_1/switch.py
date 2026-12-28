@@ -14,8 +14,12 @@ from . import MaroConfigEntry
 from .api import MaroApiError
 from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroLocalEntity, async_require_write_access
-from .local_api import MaroLocalApiError, MaroLocalBusyError, MaroLocalConnectionError
+from .entity import (
+    MaroBaseEntity,
+    MaroLocalEntity,
+    async_require_write_access,
+    translate_local_errors,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -83,50 +87,12 @@ class MaroMachinePowerSwitch(MaroLocalEntity, SwitchEntity):
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        try:
+        with translate_local_errors(self.coordinator):
             await self.coordinator.async_preheat()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": self.local_data.status if self.local_data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": self.coordinator.local_api.host},
-            ) from err
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        try:
+        with translate_local_errors(self.coordinator):
             await self.coordinator.async_sleep()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": self.local_data.status if self.local_data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": self.coordinator.local_api.host},
-            ) from err
 
 
 class MaroShareLatestShotSwitch(MaroBaseEntity, SwitchEntity):

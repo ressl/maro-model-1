@@ -10,14 +10,17 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MaroConfigEntry
-from .const import DOMAIN, LOCAL_CUP_TRAY_MAX_TEMPERATURE
+from .const import LOCAL_CUP_TRAY_MAX_TEMPERATURE
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroLocalEntity, async_when_heaters_reported
-from .local_api import MaroLocalApiError, MaroLocalBusyError, MaroLocalConnectionError
+from .entity import (
+    MaroBaseEntity,
+    MaroLocalEntity,
+    async_when_heaters_reported,
+    translate_local_errors,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -124,27 +127,8 @@ class MaroCupTrayNumber(MaroLocalEntity, NumberEntity):
         return machine.cup_tray_target if machine else None
 
     async def async_set_native_value(self, value: float) -> None:
-        try:
+        with translate_local_errors(self.coordinator):
             await self.coordinator.async_set_cup_tray(value)
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": self.local_data.status if self.local_data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": self.coordinator.local_api.host},
-            ) from err
 
 
 class MaroMaintenanceThresholdNumber(MaroBaseEntity, RestoreNumber):

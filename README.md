@@ -163,10 +163,12 @@ The Espresso Bar cockpit shows the MARO's actual readiness in the header. The tw
 
 ## Automation blueprints
 
-- [Machine alerts](blueprints/automation/maro_model_1/local_machine_alerts.yaml) sends notifications for preheating completion, water and fault events.
-- [Smart morning preheat](blueprints/automation/maro_model_1/smart_morning_preheat.yaml) is a separate optional automation with its own settings and fixed-time fallback. If you switch to the [cockpit plan](#morning-preheat), disable any existing morning automation to avoid two schedules.
-- [Barista Coach](blueprints/automation/maro_model_1/barista_coach_notification.yaml) reports dose, yield, ratio, grind advice and channeling after a cloud shot.
-- [Maintenance reminder](blueprints/automation/maro_model_1/maintenance_reminder.yaml) checks backflush and descale thresholds daily.
+Every blueprint is available in English and German. Both versions work the same.
+
+- Machine alerts ([English](blueprints/automation/maro_model_1/local_machine_alerts_en.yaml), [German](blueprints/automation/maro_model_1/local_machine_alerts.yaml)) sends notifications for preheating completion, water and fault events.
+- Smart morning preheat ([English](blueprints/automation/maro_model_1/smart_morning_preheat.yaml), [German](blueprints/automation/maro_model_1/smart_morning_preheat_de.yaml)) is a separate optional automation with its own settings and fixed-time fallback. If you switch to the [cockpit plan](#morning-preheat), disable any existing morning automation to avoid two schedules.
+- Barista Coach ([English](blueprints/automation/maro_model_1/barista_coach_notification_en.yaml), [German](blueprints/automation/maro_model_1/barista_coach_notification.yaml)) reports dose, yield, ratio, grind advice and channeling after a cloud shot.
+- Maintenance reminder ([English](blueprints/automation/maro_model_1/maintenance_reminder_en.yaml), [German](blueprints/automation/maro_model_1/maintenance_reminder.yaml)) checks backflush and descale thresholds daily.
 
 ## Services and events
 
