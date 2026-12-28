@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.maro_model_1.auth import (
@@ -55,6 +56,7 @@ from .conftest import (
     SAMPLE_STATS,
     make_config_entry_data,
     make_hybrid_config_entry_data,
+    make_jwt,
     make_local_config_entry_data,
 )
 
@@ -1013,3 +1015,58 @@ async def test_diagnostics_redacts_session_cookies_and_auth_failure_account(
     assert "172.23.10.157" not in raw
     assert diag["last_auth_failure"]["code"] == "email_verification_required"
     assert set(diag["last_auth_failure"]) == {"source", "code", "timestamp"}
+
+
+@pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
+async def test_signing_in_with_another_account_keeps_the_entry(hass: HomeAssistant, source) -> None:
+    """Shots and statistics of one account must never continue under another."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="user-sub-001", data=make_config_entry_data())
+    entry.add_to_hass(hass)
+    before = dict(entry.data)
+    other = make_jwt({"sub": "user-sub-002", "preferred_username": "other@example.com"})
+
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source, "entry_id": entry.entry_id}, data=entry.data
+    )
+    if source == SOURCE_RECONFIGURE:
+        step = await hass.config_entries.flow.async_configure(
+            step["flow_id"], {"next_step_id": "cloud_menu"}
+        )
+    form = await hass.config_entries.flow.async_configure(
+        step["flow_id"], {"next_step_id": "credentials"}
+    )
+    with (
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroAuthClient.async_login_with_credentials",
+            new=AsyncMock(return_value=TokenData(other, "rt-other", other, 9999999999.0)),
+        ),
+        patch(
+            "custom_components.maro_model_1.config_flow.MaroApiClient.async_get_stats",
+            new=AsyncMock(return_value=SAMPLE_STATS),
+        ) as probe,
+        patch.object(hass.config_entries, "async_reload", new=AsyncMock(return_value=True)),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {CONF_EMAIL: "other@example.com", CONF_PASSWORD: "password"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert dict(entry.data) == before
+    probe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("host", ["maro..local", ".local", f"{'m' * 64}.local"])
+async def test_mistyped_hostname_is_a_form_error(hass: HomeAssistant, host) -> None:
+    """A name the resolver cannot encode is a typo, not an unexpected failure."""
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    form = await hass.config_entries.flow.async_configure(menu["flow_id"], {"next_step_id": "local"})
+    with patch(
+        "custom_components.maro_model_1.config_flow.async_fetch_server_certificate",
+        new=AsyncMock(side_effect=UnicodeError("label empty or too long")),
+    ) as connect:
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {CONF_LOCAL_HOST: host, CONF_LOCAL_API_TOKEN: SAMPLE_LOCAL_TOKEN}
+        )
+    assert result["errors"] == {"base": "invalid_host"}
+    connect.assert_not_awaited()

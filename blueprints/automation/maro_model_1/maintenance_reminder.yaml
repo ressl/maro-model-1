@@ -60,8 +60,8 @@ action:
       ds_entity: !input descale_sensor
       bf_due: "{{ is_state(bf_entity, 'on') }}"
       ds_due: "{{ is_state(ds_entity, 'on') }}"
-      bf_shots: "{{ state_attr(bf_entity, 'shots_since_backflush') | default('?') }}"
-      ds_shots: "{{ state_attr(ds_entity, 'shots_since_descale') | default('?') }}"
+      bf_shots: "{{ state_attr(bf_entity, 'shots_since_backflush') | default('?', true) }}"
+      ds_shots: "{{ state_attr(ds_entity, 'shots_since_descale') | default('?', true) }}"
   - service: !input notify_service
     data:
       title: "🧼 MARO Model 1 Wartung fällig"

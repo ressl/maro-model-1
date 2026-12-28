@@ -406,3 +406,43 @@ async def test_local_coordinator_degrades_gracefully_when_initial_profiles_fail(
     assert second.status == "idle"
     assert len(second.profiles) == 1
     assert second.active_profile_id == "0/0/0"
+
+
+@pytest.mark.parametrize(
+    ("failure", "attempts"),
+    [
+        (aiohttp.ClientPayloadError("cut off"), 2),
+        (aiohttp.ServerDisconnectedError("closed"), 2),
+        (TimeoutError(), 1),
+    ],
+    ids=["payload", "disconnect", "timeout"],
+)
+async def test_connection_lost_while_reading_the_answer(failure, attempts) -> None:
+    """A dropped connection is an outage, not invalid JSON. Actions are never repeated."""
+    from unittest.mock import AsyncMock, patch
+
+    async with aiohttp.ClientSession() as session:
+        client = MaroLocalApiClient(session, "192.168.1.90", "tok-123", verify_ssl=True)
+        with (
+            aioresponses() as mocked,
+            patch("custom_components.maro_model_1.local_api.asyncio.sleep", new=AsyncMock()),
+            patch.object(aiohttp.ClientResponse, "json", new=AsyncMock(side_effect=failure)),
+        ):
+            mocked.get("https://192.168.1.90/api/status", payload={"status": "idle"}, repeat=True)
+            mocked.post("https://192.168.1.90/api/action", payload={"status": "idle"}, repeat=True)
+            with pytest.raises(MaroLocalConnectionError):
+                await client.async_get_status()
+            with pytest.raises(MaroLocalConnectionError):
+                await client.async_preheat()
+            gets, posts = mocked.requests.values()
+            assert (len(gets), len(posts)) == (attempts, 1)
+
+
+async def test_invalid_json_is_not_an_outage() -> None:
+    async with aiohttp.ClientSession() as session:
+        client = MaroLocalApiClient(session, "192.168.1.90", "tok-123", verify_ssl=True)
+        with aioresponses() as mocked:
+            mocked.get("https://192.168.1.90/api/status", body="<html>")
+            with pytest.raises(MaroLocalApiError, match="Invalid JSON") as err:
+                await client.async_get_status()
+    assert not isinstance(err.value, MaroLocalConnectionError)

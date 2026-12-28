@@ -983,6 +983,12 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         session = async_get_clientsession(self.hass)
         claims = extract_account_claims(token_data.id_token, token_data.access_token)
 
+        target = self._reauth_entry or self._reconfigure_entry
+        known_account = str(target.data.get(CONF_ACCOUNT_SUB) or "") if target else ""
+        if known_account and claims.sub and claims.sub != known_account:
+            # The entry's shots, statistics and entities belong to the linked account.
+            return self.async_abort(reason="wrong_account")
+
         api = MaroApiClient(session, auth_client)
         machine_ids = list(claims.machine_ids)
         try:
@@ -1009,7 +1015,6 @@ class MaroModel1ConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._pending_local_data:
             entry_data.update(self._pending_local_data)
 
-        target = self._reauth_entry or self._reconfigure_entry
         if target is not None:
             merged = {**target.data, **entry_data}
             if clear_password:

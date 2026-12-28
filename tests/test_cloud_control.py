@@ -173,7 +173,7 @@ async def test_pause_during_token_refresh_stops_outgoing_request():
     auth = MagicMock()
     api = MaroApiClient(session, auth)
 
-    async def pause():
+    async def pause(**_kwargs):
         api.paused = True
         return "fixture"
 

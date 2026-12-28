@@ -12,6 +12,7 @@ import pytest
 from custom_components.maro_model_1.api import (
     MaroApiAuthError,
     MaroApiClient,
+    MaroApiConnectionError,
     MaroApiError,
     MaroApiRateLimitError,
 )
@@ -232,3 +233,36 @@ async def test_api_403_and_500_error_types() -> None:
                 await client.async_get_stats()
             with pytest.raises(MaroApiError):
                 await client.async_get_coffees()
+
+
+@pytest.mark.parametrize(
+    "outage",
+    [
+        pytest.param({"exception": aiohttp.ClientConnectionError("down")}, id="network"),
+        pytest.param({"exception": TimeoutError()}, id="timeout"),
+        pytest.param({"status": 502, "body": "<html>bad gateway</html>"}, id="html-502"),
+        pytest.param({"status": 200, "body": "<html>captive portal</html>"}, id="html-200"),
+    ],
+)
+@pytest.mark.parametrize("rejected_token", [False, True], ids=["expired", "after-401"])
+async def test_token_refresh_outage_is_a_connection_error(outage, rejected_token) -> None:
+    """Every caller handles MaroApiError. Nothing else may escape from a request."""
+    async with aiohttp.ClientSession() as session:
+        auth = _make_auth(session)
+        if not rejected_token:
+            auth.token_data.expires_at = 0.0
+        with aioresponses() as mocked:
+            if rejected_token:
+                mocked.get(f"{API_BASE_URL}/api/v1/stats", status=401)
+            mocked.post(ENTRA_TOKEN_URL, **outage)
+            with pytest.raises(MaroApiConnectionError):
+                await MaroApiClient(session, auth).async_get_stats()
+
+
+async def test_malformed_json_is_an_api_error() -> None:
+    """A truncated answer must not surface as a JSON parser exception."""
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.get(f"{API_BASE_URL}/api/v1/stats", body='[{"machineId":', content_type="application/json")
+            with pytest.raises(MaroApiError, match="Invalid JSON"):
+                await MaroApiClient(session, _make_auth(session)).async_get_stats()

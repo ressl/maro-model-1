@@ -58,6 +58,10 @@ class MaroAuthError(Exception):
     """Base authentication error for MARO Home."""
 
 
+class MaroAuthConnectionError(MaroAuthError):
+    """Raised when sign-in could not be completed for now (network, timeout, outage)."""
+
+
 class MaroAuthExpiredError(MaroAuthError):
     """Raised when tokens cannot be refreshed and re-authentication is required."""
 
@@ -344,6 +348,12 @@ def _is_otp_challenge_page(
     )
 
 
+def _raise_if_unavailable(status: int) -> None:
+    """An overloaded or failing sign-in service says nothing about the credentials."""
+    if status == 429 or status >= 500:
+        raise MaroAuthConnectionError(f"MARO sign-in service unavailable (HTTP {status})")
+
+
 def classify_auth_error(err: BaseException) -> tuple[str, str]:
     """Classify an auth exception into `(code, user_friendly_reason)`."""
     text = str(err).strip()
@@ -604,7 +614,8 @@ class MaroAuthClient:
         Mirrors how `home.maro.coffee` (MSAL.js) silently renews past Entra's 24-hour SPA
         refresh-token ceiling without re-submitting the password or triggering a new-device
         email verification challenge. Returns fresh `TokenData` on success, or `None` when
-        Entra requires interactive sign-in again.
+        Entra requires interactive sign-in again. Raises `MaroAuthConnectionError` when the
+        sign-in service cannot be reached, because the saved session may still be valid.
         """
         if not self._session_cookies:
             return None
@@ -647,6 +658,7 @@ class MaroAuthClient:
                                 break
                             current_url = urljoin(current_url, location)
                             continue
+                        _raise_if_unavailable(resp.status)
                         _LOGGER.debug(
                             "Entra silent SSO returned HTTP %s without redirect; falling back",
                             resp.status,
@@ -654,8 +666,9 @@ class MaroAuthClient:
                         return None
                 updated_cookies = serialize_ciam_cookies(jar)
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.debug("Network error during Entra silent SSO probe: %s", err)
-            return None
+            raise MaroAuthConnectionError(
+                f"Network error renewing the MARO Home session: {str(err) or type(err).__name__}"
+            ) from err
 
         if not code:
             return None
@@ -667,13 +680,19 @@ class MaroAuthClient:
             if self._token_data and self._token_data.auth_method
             else (AUTH_METHOD_CREDENTIALS if self.has_credentials else AUTH_METHOD_PKCE_SPA)
         )
-        return await self.async_exchange_code(
-            code=code,
-            code_verifier=pkce.code_verifier,
-            redirect_uri=pkce.redirect_uri,
-            auth_method=preferred_method,
-            session_cookies=self._session_cookies or None,
-        )
+        try:
+            return await self.async_exchange_code(
+                code=code,
+                code_verifier=pkce.code_verifier,
+                redirect_uri=pkce.redirect_uri,
+                auth_method=preferred_method,
+                session_cookies=self._session_cookies or None,
+            )
+        except MaroAuthConnectionError:
+            raise
+        except MaroAuthError as err:
+            _LOGGER.debug("Entra silent SSO code was not accepted: %s", err)
+            return None
 
     def _build_otp_challenge(
         self,
@@ -779,6 +798,7 @@ class MaroAuthClient:
                     current_form = None
                     continue
 
+                _raise_if_unavailable(step_resp.status)
                 step_html = await step_resp.text()
                 step_url = str(step_resp.url)
 
@@ -906,6 +926,7 @@ class MaroAuthClient:
                                 break
                             auth_page_url = urljoin(auth_page_url, location)
                             continue
+                        _raise_if_unavailable(resp.status)
                         auth_page_url = str(resp.url)
                         html = await resp.text()
                         break
@@ -1047,8 +1068,10 @@ class MaroAuthClient:
                 updated_cookies = serialize_ciam_cookies(jar)
         except MaroAuthError:
             raise
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise MaroAuthError(f"Network error signing into MARO Home: {err}") from err
+        except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
+            raise MaroAuthConnectionError(
+                f"Network error signing into MARO Home: {str(err) or type(err).__name__}"
+            ) from err
 
         if not code:
             raise MaroAuthError("MARO sign-in did not yield an authorization code")
@@ -1149,7 +1172,9 @@ class MaroAuthClient:
         except MaroAuthError:
             raise
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise MaroAuthError(f"Network error submitting verification code: {err}") from err
+            raise MaroAuthConnectionError(
+                f"Network error submitting verification code: {str(err) or type(err).__name__}"
+            ) from err
 
         self._email = challenge.email
         self._password = challenge.password
@@ -1193,9 +1218,13 @@ class MaroAuthClient:
                 headers=headers,
                 timeout=timeout,
             ) as resp:
+                _raise_if_unavailable(resp.status)
                 payload = await resp.json(content_type=None)
-        except aiohttp.ClientError as err:
-            raise MaroAuthError(f"Network error exchanging authorization code: {err}") from err
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            # A proxy or captive portal can answer with HTML instead of JSON.
+            raise MaroAuthConnectionError(
+                f"Network error exchanging authorization code: {str(err) or type(err).__name__}"
+            ) from err
 
         if resp.status == 200 and isinstance(payload, dict) and "access_token" in payload:
             effective_cookies = (
@@ -1226,8 +1255,8 @@ class MaroAuthClient:
             sso_token = await self.async_silent_sso_login()
             if sso_token is not None:
                 return sso_token
-            if self._email and self._password:
-                return await self.async_login_with_credentials(self._email, self._password)
+            if self.has_credentials:
+                return await self._async_relogin()
             raise MaroAuthExpiredError("No refresh token available; re-authentication required")
 
         auth_method = self._token_data.auth_method or AUTH_METHOD_PKCE_SPA
@@ -1249,9 +1278,13 @@ class MaroAuthClient:
                 headers=headers,
                 timeout=timeout,
             ) as resp:
+                _raise_if_unavailable(resp.status)
                 payload = await resp.json(content_type=None)
-        except aiohttp.ClientError as err:
-            raise MaroAuthError(f"Network error refreshing token: {err}") from err
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            # A proxy or captive portal can answer with HTML instead of JSON.
+            raise MaroAuthConnectionError(
+                f"Network error refreshing token: {str(err) or type(err).__name__}"
+            ) from err
 
         if resp.status == 200 and isinstance(payload, dict) and "access_token" in payload:
             new_token = TokenData.from_token_response(
@@ -1286,19 +1319,27 @@ class MaroAuthClient:
                 sso_token = await self.async_silent_sso_login()
                 if sso_token is not None:
                     return sso_token
-            if self._email and self._password:
+            if self.has_credentials:
                 _LOGGER.info(
                     "MARO SPA refresh token expired (%s); silently re-authenticating with stored credentials",
                     error or f"HTTP {resp.status}",
                 )
-                try:
-                    return await self.async_login_with_credentials(self._email, self._password)
-                except MaroAuthError as relogin_err:
-                    raise MaroAuthExpiredError(
-                        f"Automatic credential re-login failed after token expiry: {relogin_err}"
-                    ) from relogin_err
+                return await self._async_relogin()
             raise MaroAuthExpiredError(f"Refresh token invalid or expired: {desc}")
-        raise MaroAuthError(f"Token refresh failed: {desc}")
+        raise MaroAuthConnectionError(f"Token refresh failed: {desc}")
+
+    async def _async_relogin(self) -> TokenData:
+        """Sign in with the saved credentials. Only a real rejection asks the user to act."""
+        try:
+            return await self.async_login_with_credentials(
+                self._email or "", self._password or ""
+            )
+        except MaroAuthConnectionError:
+            raise
+        except MaroAuthError as err:
+            raise MaroAuthExpiredError(
+                f"Automatic credential re-login failed after token expiry: {err}"
+            ) from err
 
     async def async_get_valid_access_token(self, *, force_refresh: bool = False) -> str:
         """Return a valid Bearer access token, refreshing automatically when needed."""
@@ -1306,8 +1347,8 @@ class MaroAuthClient:
             if not self._token_data:
                 sso_token = await self.async_silent_sso_login()
                 if sso_token is None:
-                    if self._email and self._password:
-                        await self.async_login_with_credentials(self._email, self._password)
+                    if self.has_credentials:
+                        await self._async_relogin()
                     else:
                         raise MaroAuthExpiredError("Not authenticated")
             assert self._token_data is not None

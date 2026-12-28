@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import time
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import aiohttp
@@ -15,6 +16,7 @@ import pytest
 
 from custom_components.maro_model_1.auth import (
     MaroAuthClient,
+    MaroAuthConnectionError,
     MaroAuthError,
     MaroAuthExpiredError,
     MaroAuthInvalidCallbackError,
@@ -524,3 +526,48 @@ def test_classify_auth_error_clear_categories() -> None:
 
     code3, _ = classify_auth_error(MaroAuthExpiredError("Refresh token invalid or expired: AADSTS700084"))
     assert code3 == "token_expired"
+
+
+AUTHORIZE_URL = re.compile(r"https://maroverse\.ciamlogin\.com/.*/oauth2/v2\.0/authorize.*")
+SIGN_IN_OUTAGES = [
+    pytest.param({"exception": aiohttp.ClientConnectionError("down")}, id="network"),
+    pytest.param({"exception": TimeoutError()}, id="timeout"),
+    pytest.param({"status": 503, "body": "<html>unavailable</html>"}, id="http-503"),
+]
+
+
+@pytest.mark.parametrize("outage", SIGN_IN_OUTAGES)
+@pytest.mark.parametrize(
+    "login",
+    [
+        pytest.param({"email": "barista@example.com", "password": "saved"}, id="password"),
+        pytest.param({"session_cookies": {"ESTSAUTHPERSISTENT": "saved"}}, id="session"),
+    ],
+)
+async def test_outage_during_renewal_does_not_reject_the_saved_login(outage, login) -> None:
+    """Only MARO can reject a login. A failed connection has to be tried again later."""
+    async with aiohttp.ClientSession() as session:
+        auth = MaroAuthClient(session, TokenData("old", "expired-rt", expires_at=0.0), **login)
+        with aioresponses() as mocked:
+            mocked.post(ENTRA_TOKEN_URL, status=400, payload={"error": "invalid_grant"})
+            mocked.get(AUTHORIZE_URL, **outage)
+            with pytest.raises(MaroAuthConnectionError):
+                await auth.async_get_valid_access_token()
+
+
+async def test_rejected_password_during_renewal_still_asks_for_a_login() -> None:
+    """A wrong password cannot fix itself, so it must not be retried forever."""
+    async with aiohttp.ClientSession() as session:
+        auth = MaroAuthClient(
+            session,
+            TokenData("old", "expired-rt", expires_at=0.0),
+            email="barista@example.com",
+            password="changed",
+        )
+        auth.async_login_with_credentials = AsyncMock(
+            side_effect=MaroAuthInvalidCredentialsError("Your password is incorrect")
+        )
+        with aioresponses() as mocked:
+            mocked.post(ENTRA_TOKEN_URL, status=400, payload={"error": "invalid_grant"})
+            with pytest.raises(MaroAuthExpiredError, match="password is incorrect"):
+                await auth.async_get_valid_access_token()

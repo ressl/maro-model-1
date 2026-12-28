@@ -223,7 +223,12 @@ def normalize_local_host(raw_host: str) -> str:
     else:
         candidate = cleaned.split("/", 1)[0].strip()
     # Validate host & optional port syntax (catches invalid ports and malformed IPv6)
-    split_host_port(candidate)
+    hostname, _ = split_host_port(candidate)
+    try:
+        # The resolver encodes names the same way and fails on empty or overlong labels.
+        hostname.encode("idna")
+    except UnicodeError as err:
+        raise ValueError(f"Invalid host name: {hostname}") from err
     return candidate
 
 
@@ -427,7 +432,8 @@ class MaroLocalApiClient:
 
                     try:
                         payload = await resp.json(content_type=None)
-                    except Exception as err:  # noqa: BLE001
+                    except ValueError as err:
+                        # Transport errors while reading the body are handled below.
                         raise MaroLocalApiError(
                             f"Invalid JSON response from local API {method} {path}: {err}",
                             status=resp.status,
@@ -445,7 +451,11 @@ class MaroLocalApiClient:
                     f"TLS certificate verification failed for MARO Model 1 at {self._base_url}{path}: "
                     f"{_format_transport_error(err)}"
                 ) from err
-            except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
+            except (
+                aiohttp.ServerDisconnectedError,
+                aiohttp.ClientOSError,
+                aiohttp.ClientPayloadError,
+            ) as err:
                 if attempt < max_attempts:
                     _LOGGER.debug(
                         "Transport error on %s %s (%s); retrying once",

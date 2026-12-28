@@ -6,6 +6,21 @@
 - Add a cup tray temperature control and a preheat progress sensor. Both appear once the machine reports its heaters.
 - Show a profile change on the touchscreen with the next status check instead of waiting for the periodic profile read.
 - Read the profiles over REST if the live stream reports a new active profile without a readable profile list.
+- Keep syncing after a network failure during the daily MARO Home renewal. Home Assistant now asks for a new login only if MARO rejects the saved one.
+- Keep the morning plan, its settings and learned times when network discovery adds the MAC address of the machine.
+- Keep the morning plan panel usable after a failed background refresh, including unsaved changes.
+- Count a brew if the answer to preheat or sleep is the first sign that it ended.
+- Reject a login with a different MARO account when renewing or reconfiguring an entry.
+- Ask for a new login directly if MARO rejects the saved one in the check after a brew.
+- Treat dropped local connections as an outage instead of invalid JSON, and retry status and profile reads once.
+- Limit unknown profile modes and missing shot modes to the value they affect. Other entities keep updating.
+- Show a form message for host names with empty or overlong parts.
+- Show a placeholder for missing values in the notification blueprints and cards. Import the blueprints again to get this change.
+- Keep typed text, open menus and keyboard focus when the cards update.
+- Open shots in the library with the keyboard, and name the sliders, menus and buttons for screen readers.
+- Show errors when saving a coffee or loading a library page fails, and mark unavailable controls and smart plugs clearly.
+- Load the 7 and 90 day statistics only for new shots, a new day or a manual refresh.
+- Redraw the charts after a size change and format chart dates for the Home Assistant language.
 
 ## [v2.8.2](https://github.com/ressl/maro-model-1/releases/tag/v2.8.2) · 2026-12-14
 

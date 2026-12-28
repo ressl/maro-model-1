@@ -64,8 +64,8 @@ action:
       title_txt: >
         ☕ {{ roaster }} – {{ coffee }}{% if profile %} ({{ profile }}){% endif %}
       body_txt: >
-        {{ d.dose_g | default('?') }}g → {{ d.yield_g | default('?') }}g
-        (1:{{ d.brew_ratio | default('?') }}) · {{ d.duration_s | default('?') }}s
+        {{ d.dose_g | default('?', true) }}g → {{ d.yield_g | default('?', true) }}g
+        (1:{{ d.brew_ratio | default('?', true) }}) · {{ d.duration_s | default('?', true) }}s
         {% if summary %}
         {{ summary }}
         {% endif %}
