@@ -105,6 +105,7 @@
       "already_configured": "Diese MARO Model 1 oder dieses Konto ist bereits eingerichtet.",
       "reauth_successful": "Erneute Anmeldung bei MARO Model 1 erfolgreich.",
       "reconfigure_successful": "MARO Model 1 Konfiguration erfolgreich aktualisiert.",
+      "wrong_account": "Du hast dich mit einem anderen MARO-Konto angemeldet. Melde dich mit dem Konto an, das du für diesen Eintrag verwendet hast. Wenn du das Konto wechseln möchtest, trenne zuerst unter „Neu konfigurieren“ die Cloud-Verbindung oder füge das andere Konto als neuen Eintrag hinzu.",
       "unknown": "Ein unerwarteter Fehler hat den Konfigurationsvorgang abgebrochen."
     }
   },

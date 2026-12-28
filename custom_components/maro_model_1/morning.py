@@ -157,9 +157,16 @@ class MorningPlan:
     def _device(self) -> str:
         return self.entry.data.get(CONF_LOCAL_MAC) or self.entry.data.get(CONF_LOCAL_HOST, "")
 
+    def _same_device(self, saved: str | None) -> bool:
+        """Discovery can add the MAC later. A plan saved for this host is still its plan."""
+        return bool(saved) and saved in (
+            self.entry.data.get(CONF_LOCAL_MAC),
+            self.entry.data.get(CONF_LOCAL_HOST),
+        )
+
     async def async_setup(self) -> None:
         saved = await self.store.async_load()
-        if isinstance(saved, dict) and saved.get("device") == self._device():
+        if isinstance(saved, dict) and self._same_device(saved.get("device")):
             try:
                 saved.setdefault("allow_seed", not saved.get("samples"))
                 saved["settings"] = validate_settings(saved["settings"])
@@ -199,6 +206,9 @@ class MorningPlan:
                 _LOGGER.warning("Invalid MARO morning plan, automatic preheat disabled")
             else:
                 self.data = saved
+                if saved["device"] != self._device():
+                    # Bind to the MAC now, before a new lease can change the host.
+                    await self._save({**saved, "device": self._device()})
         elif saved:
             # Never transfer an active schedule to another machine on reconfiguration.
             await self._save(self.data)
@@ -255,7 +265,7 @@ class MorningPlan:
             not self.active
             or self.entry.state is not ConfigEntryState.LOADED
             or self.hass.is_stopping
-            or self._device() != self.data["device"]
+            or not self._same_device(self.data["device"])
         ):
             return "changed"
         if now.weekday() not in self.data["settings"]["days"]:
@@ -366,7 +376,7 @@ class MorningPlan:
 
     async def configure(self, action: str, revision: str, settings: dict | None) -> None:
         async with self.lock:
-            if not self.active or self._device() != self.data["device"]:
+            if not self.active or not self._same_device(self.data["device"]):
                 raise HomeAssistantError("Machine changed")
             if action != "disable" and revision != self.data["revision"]:
                 raise HomeAssistantError("Plan changed. Refresh before saving.")

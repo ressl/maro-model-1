@@ -8,11 +8,13 @@ import subprocess
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
+from homeassistant.config_entries import SOURCE_DHCP
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 import pytest
 import voluptuous as vol
 
+from custom_components.maro_model_1.config_flow import DhcpServiceInfo
 from custom_components.maro_model_1.const import CONF_SMART_PLUG_SWITCH, DOMAIN
 from custom_components.maro_model_1.local_api import MaroLocalConnectionError
 from custom_components.maro_model_1.morning import (
@@ -589,3 +591,41 @@ for (const old of ["device_tracker.router","person.missing"]) {
 }
 """
     subprocess.run(["node", "-e", script, str(card)], check=True, timeout=10)
+
+
+async def test_plan_survives_discovery_adding_the_mac(hass, plan, mock_maro_local_api):
+    """Discovery completes the same machine. It must not cost the user the schedule."""
+    await configure(plan, "save", learn=True, time="06:30")
+    plan.data["samples"] = {"2026-12-14": 430}
+    await configure(plan, "enable")
+    expected = {k: v for k, v in plan.data.items() if k != "device"}
+
+    async def discover(ip):
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_DHCP},
+            data=DhcpServiceInfo(ip=ip, hostname="mm1-test", macaddress="112233445566"),
+        )
+
+    with (
+        patch.object(hass.config_entries, "async_schedule_reload"),
+        patch.object(hass.config_entries, "async_reload"),
+    ):
+        await discover(plan.entry.data["local_host"])
+        assert plan.entry.data["local_mac"] == "11:22:33:44:55:66"
+        # The running plan stays usable until the reload.
+        await tick(plan, MONDAY.replace(hour=4))
+        assert plan._blocked(MONDAY) is None
+
+        restored = MorningPlan(plan.hub)
+        await restored.async_setup()
+        assert {k: v for k, v in restored.data.items() if k != "device"} == expected
+        assert (await restored.store.async_load())["device"] == "11:22:33:44:55:66"
+
+        # The plan now follows the MAC when the router assigns another address.
+        await discover("172.23.10.200")
+        assert plan.entry.data["local_host"] == "172.23.10.200"
+        moved = MorningPlan(plan.hub)
+        await moved.async_setup()
+        assert {k: v for k, v in moved.data.items() if k != "device"} == expected
+    mock_maro_local_api.async_send_action.assert_not_called()

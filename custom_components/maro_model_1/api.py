@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 
 import aiohttp
 
-from .auth import MaroAuthClient, MaroAuthExpiredError
+from .auth import MaroAuthClient, MaroAuthConnectionError, MaroAuthError
 from .const import (
     API_BASE_URL,
     DEFAULT_RATE_LIMIT_BACKOFF_SECONDS,
@@ -142,6 +142,15 @@ class MaroApiClient:
         """Build the public share.maro.coffee URL for a shot."""
         return f"{SHARE_BASE_URL}/{quote(shot_id, safe='')}"
 
+    async def _async_access_token(self, *, force_refresh: bool = False) -> str:
+        """Return a token, keeping a temporary sign-in failure apart from rejected credentials."""
+        try:
+            return await self._auth.async_get_valid_access_token(force_refresh=force_refresh)
+        except MaroAuthConnectionError as err:
+            raise MaroApiConnectionError(str(err)) from err
+        except MaroAuthError as err:
+            raise MaroApiAuthError(str(err), status=401) from err
+
     async def _request(
         self,
         method: str,
@@ -171,10 +180,7 @@ class MaroApiClient:
             req_headers["If-None-Match"] = cached_etag
 
         if auth:
-            try:
-                access_token = await self._auth.async_get_valid_access_token()
-            except MaroAuthExpiredError as err:
-                raise MaroApiAuthError(str(err), status=401) from err
+            access_token = await self._async_access_token()
             req_headers["Authorization"] = f"Bearer {access_token}"
 
         if self.paused:
@@ -193,10 +199,7 @@ class MaroApiClient:
                     raise MaroApiError("MARO Home Cloud paused")
                 if resp.status == 401 and auth and retry_on_401:
                     _LOGGER.debug("MARO API returned 401 for %s, refreshing token and retrying", url)
-                    try:
-                        await self._auth.async_get_valid_access_token(force_refresh=True)
-                    except MaroAuthExpiredError as err:
-                        raise MaroApiAuthError(str(err), status=401) from err
+                    await self._async_access_token(force_refresh=True)
                     return await self._request(
                         method,
                         url,
@@ -239,7 +242,13 @@ class MaroApiClient:
 
                 content_type = resp.headers.get("Content-Type", "")
                 if "application/json" in content_type:
-                    parsed: Any = await resp.json(content_type=None)
+                    try:
+                        parsed: Any = await resp.json(content_type=None)
+                    except ValueError as err:
+                        raise MaroApiError(
+                            f"Invalid JSON from MARO API for {method} {url}: {err}",
+                            status=resp.status,
+                        ) from err
                 else:
                     raw_text = await resp.text()
                     if not raw_text:

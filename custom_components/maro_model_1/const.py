@@ -178,6 +178,16 @@ UI_MODE_LABELS: dict[int, str] = {
     2: "extreme",
 }
 
+
+def ui_mode_label(value: object) -> str:
+    """Name a shot's mode. Missing, null and unknown values keep the machine default."""
+    try:
+        mode = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        mode = 0
+    return UI_MODE_LABELS.get(mode, UI_MODE_LABELS[0])
+
+
 # Enum option sets
 GRIND_FEEDBACK_OPTIONS = [
     "coarser",

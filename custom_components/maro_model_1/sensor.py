@@ -37,6 +37,7 @@ from .const import (
     RATIO_CATEGORIES,
     TARGET_MATCH_LEVELS,
     UI_MODE_LABELS,
+    ui_mode_label,
 )
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalData
 from .entity import (
@@ -150,7 +151,10 @@ LOCAL_SENSORS: tuple[MaroLocalSensorDescription, ...] = (
         translation_key="active_mode",
         device_class=SensorDeviceClass.ENUM,
         options=list(LOCAL_PROFILE_MODES),
-        value_fn=lambda d: d.active_profile.mode if d.active_profile else None,
+        # Newer firmware may add modes. An unlisted value would stop the whole update.
+        value_fn=lambda d: d.active_profile.mode
+        if d.active_profile and d.active_profile.mode in LOCAL_PROFILE_MODES
+        else None,
     ),
 )
 
@@ -339,7 +343,7 @@ def _last_shot_attrs(c: MaroDataUpdateCoordinator) -> dict[str, Any]:
         "coffee": _nested_name(shot.get("coffee")),
         "profile": _nested_name(shot.get("profile")),
         "version": shot.get("version"),
-        "ui_mode": UI_MODE_LABELS.get(int(shot.get("ui_mode", 0)), "explorer"),
+        "ui_mode": ui_mode_label(shot.get("ui_mode")),
         "shared": bool(shot.get("shared")),
         "marked_as_recipe": bool(shot.get("markedAsRecipe")),
         "share_url": c.api.build_share_url(shot_id)
@@ -537,7 +541,7 @@ ACCOUNT_SENSORS: tuple[MaroAccountSensorDescription, ...] = (
         icon="mdi:speedometer",
         device_class=SensorDeviceClass.ENUM,
         options=list(UI_MODE_LABELS.values()),
-        value_fn=lambda c: UI_MODE_LABELS.get(int(c.data.latest_shot.get("ui_mode", 0)), "explorer")
+        value_fn=lambda c: ui_mode_label(c.data.latest_shot.get("ui_mode"))
         if c.data and c.data.latest_shot
         else None,
     ),

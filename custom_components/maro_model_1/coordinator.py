@@ -85,7 +85,7 @@ from .const import (
     SLOW_TIER_INTERVAL,
     SMART_PLUG_OFF_GRACE_SECONDS,
     SMART_PLUG_OFF_POLL_INTERVAL,
-    UI_MODE_LABELS,
+    ui_mode_label,
 )
 from .live import LiveUpdates
 from .local_api import (
@@ -1080,42 +1080,15 @@ class MaroLocalCoordinator(DataUpdateCoordinator[MaroLocalData]):
                     transport_error_label(err.__cause__ or err),
                 )
                 raise
-            self._reset_connection_failures()
-            prev = self.data
-            prev_status = self._last_status
-            status_changed = prev_status is not None and new_status != prev_status
-            self._last_status = new_status
-            now_dt = dt_util.utcnow()
-            now_mono = time.monotonic()
-
-            # Reset idle timer on manual preheat/sleep actions
-            if new_status in LOCAL_AUTO_SLEEP_ELIGIBLE_STATUSES:
-                self._idle_since_mono = now_mono
-                self._idle_since_dt = now_dt
-            else:
-                self._idle_since_mono = None
-                self._idle_since_dt = None
-            self._update_adaptive_interval(new_status)
-
-            updated = MaroLocalData(
-                status=new_status,
-                active_profile_id=prev.active_profile_id if prev else None,
-                profiles=list(prev.profiles) if prev else [],
-                last_status_change=(
-                    now_dt
-                    if (status_changed or prev is None or prev.last_status_change is None)
-                    else prev.last_status_change
-                ),
-                last_profiles_update=prev.last_profiles_update if prev else None,
-                profiles_available=bool(prev and prev.profiles_available),
-                last_brew_duration=self._last_brew_duration,
-                session_brew_count=self._session_brew_count,
-                idle_since=self._idle_since_dt,
+            # A manual preheat or sleep restarts the auto-sleep countdown.
+            self._idle_since_mono = None
+            self._idle_since_dt = None
+            # The answer can be the first to show that a brew started or ended.
+            result = await self._async_apply_status(
+                new_status, time.monotonic(), dt_util.utcnow(), pushed=True
             )
-            self.async_set_updated_data(self._with_firmware(updated))
-            if status_changed:
-                self._handle_status_transition(prev_status, new_status, updated.active_profile_id)
-            return new_status
+            self.async_set_updated_data(self._with_firmware(result))
+            return result.status
 
     async def async_preheat(self) -> str:
         """Wake the machine and start preheating."""
@@ -1403,8 +1376,8 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             or "MARO Home account"
         )
 
-    def _raise_cloud_auth_failed(self, err: Exception) -> NoReturn:
-        """Record structured MARO Home Cloud auth failure details and trigger HA reauth."""
+    def _record_cloud_auth_failure(self, err: Exception) -> str:
+        """Record structured MARO Home Cloud auth failure details for the reauth dialog."""
         account = self._cloud_account_label()
         local_host = self.local_host or ""
         code, reason = classify_auth_error(err)
@@ -1418,9 +1391,11 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             reason=reason,
         )
         local_note = f" (Local API {local_host} is unaffected)" if local_host else ""
-        raise ConfigEntryAuthFailed(
-            f"MARO Home Cloud ({account}) authentication failed{local_note}: {reason}"
-        ) from err
+        return f"MARO Home Cloud ({account}) authentication failed{local_note}: {reason}"
+
+    def _raise_cloud_auth_failed(self, err: Exception) -> NoReturn:
+        """Record the failure and let the coordinator start reauth."""
+        raise ConfigEntryAuthFailed(self._record_cloud_auth_failure(err)) from err
 
     @property
     def selected_shot_id(self) -> str | None:
@@ -1528,7 +1503,10 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
             _LOGGER.warning("MARO rate limit reached during shot check: %s", err)
             return False
         except MaroApiAuthError as err:
-            self._raise_cloud_auth_failed(err)
+            # The post-brew timer has no coordinator refresh around it to start reauth.
+            _LOGGER.warning("%s", self._record_cloud_auth_failure(err))
+            self.config_entry.async_start_reauth(self.hass)
+            return False
         except MaroApiError as err:
             _LOGGER.debug("Lightweight MARO new-shot probe failed: %s", err)
             return False
@@ -1983,7 +1961,7 @@ class MaroDataUpdateCoordinator(DataUpdateCoordinator[MaroCoordinatorData]):
         roaster = (shot.get("roaster") or {}).get("name") if isinstance(shot.get("roaster"), dict) else ""
         coffee = (shot.get("coffee") or {}).get("name") if isinstance(shot.get("coffee"), dict) else ""
         profile = (shot.get("profile") or {}).get("name") if isinstance(shot.get("profile"), dict) else ""
-        ui_mode = UI_MODE_LABELS.get(int(shot.get("ui_mode", 0)), "explorer")
+        ui_mode = ui_mode_label(shot.get("ui_mode"))
 
         raw_dose = shot.get("dose")
         raw_yield = shot.get("yield")

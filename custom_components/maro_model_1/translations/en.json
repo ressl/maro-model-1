@@ -105,6 +105,7 @@
       "already_configured": "This MARO Model 1 machine or account is already configured.",
       "reauth_successful": "Re-authentication with MARO Model 1 succeeded.",
       "reconfigure_successful": "MARO Model 1 configuration updated successfully.",
+      "wrong_account": "You signed in with a different MARO account. Sign in with the account used for this entry. To switch accounts, disconnect the cloud under Reconfigure first, or add the other account as a new entry.",
       "unknown": "An unexpected error prevented the configuration flow from continuing."
     }
   },
