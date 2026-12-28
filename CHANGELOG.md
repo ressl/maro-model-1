@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [v2.9.0](https://github.com/ressl/maro-model-1/releases/tag/v2.9.0) · 2026-12-28
+
 - Support the API of firmware 2.2.2 and update the live update library to `maro-api` 1.1.0. Firmware 2.2 and 2.2.1 remain supported.
 - Add a cup tray temperature control and a preheat progress sensor. Both appear once the machine reports its heaters.
 - Show a profile change on the touchscreen with the next status check instead of waiting for the periodic profile read.
