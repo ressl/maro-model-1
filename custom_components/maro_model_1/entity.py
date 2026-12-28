@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from homeassistant.core import Context, HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_LOCAL_MAC, CONF_MACHINE_IDS, DOMAIN, HOME_BASE_URL, MANUFACTURER, MODEL
 from .coordinator import MaroDataUpdateCoordinator, MaroLocalCoordinator, MaroLocalData
+from .local_api import (
+    LocalProfilesResponse,
+    MaroLocalApiError,
+    MaroLocalBusyError,
+    MaroLocalConnectionError,
+    MaroLocalNotFoundError,
+)
 
 
 async def async_require_write_access(
@@ -32,6 +40,52 @@ async def async_require_write_access(
                 user_id=context.user_id,
                 permission="admin",
             )
+
+
+@contextmanager
+def translate_local_errors(local: MaroLocalCoordinator) -> Iterator[None]:
+    """Raise failed local requests as translated Home Assistant errors."""
+    try:
+        yield
+    except MaroLocalBusyError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="machine_busy",
+            translation_placeholders={"status": local.data.status if local.data else "busy"},
+        ) from err
+    except MaroLocalConnectionError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="machine_offline",
+        ) from err
+    except MaroLocalApiError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="local_communication_error",
+            translation_placeholders={"host": local.local_api.host},
+        ) from err
+
+
+async def async_apply_local_profile(
+    local: MaroLocalCoordinator, profile_id: str
+) -> LocalProfilesResponse:
+    """Activate a brew profile. Read the list again if the machine no longer has it."""
+    with translate_local_errors(local):
+        try:
+            return await local.async_select_profile(profile_id)
+        except ValueError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_profile",
+                translation_placeholders={"option": profile_id},
+            ) from err
+        except MaroLocalNotFoundError as err:
+            await local.async_refresh_all()
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="profile_not_found",
+                translation_placeholders={"profile_id": profile_id},
+            ) from err
 
 
 def effective_machine_ids(coordinator: MaroDataUpdateCoordinator) -> list[str]:

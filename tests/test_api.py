@@ -17,7 +17,7 @@ from custom_components.maro_model_1.api import (
     MaroApiRateLimitError,
 )
 from custom_components.maro_model_1.auth import MaroAuthClient, TokenData
-from custom_components.maro_model_1.const import API_BASE_URL, ENTRA_TOKEN_URL, FORUM_BASE_URL
+from custom_components.maro_model_1.const import API_BASE_URL, ENTRA_TOKEN_URL
 
 from .conftest import (
     SAMPLE_ACCESS_TOKEN,
@@ -70,9 +70,7 @@ async def test_all_read_endpoints() -> None:
         mocked.get(f"{API_BASE_URL}/api/v1/coffee-search?q=MIX", payload={"coffees": SAMPLE_COFFEES})
         mocked.get(f"{API_BASE_URL}/api/v1/roasters", payload=SAMPLE_ROASTERS)
         mocked.get(f"{API_BASE_URL}/api/v1/forum/changelog", payload=SAMPLE_CHANGELOG)
-        mocked.get(f"{API_BASE_URL}/api/v1/events", payload=[])
         mocked.get(f"{API_BASE_URL}/api/v1/video/latest", payload=SAMPLE_VIDEO)
-        mocked.get(f"{FORUM_BASE_URL}/posts.json", payload={"latest_posts": [{"id": 1, "topic_title": "Hi"}]})
 
         async with aiohttp.ClientSession() as session:
             client = MaroApiClient(session, _make_auth(session))
@@ -98,9 +96,7 @@ async def test_all_read_endpoints() -> None:
             assert len(await client.async_search_coffees("MIX")) == 1
             assert len(await client.async_get_roasters()) == 1
             assert len(await client.async_get_changelog()) == 1
-            assert await client.async_get_events() == []
             assert (await client.async_get_latest_video())["videoId"] == "tekMsfDmRbs"
-            assert len(await client.async_get_forum_posts()) == 1
 
 
 @pytest.mark.parametrize(

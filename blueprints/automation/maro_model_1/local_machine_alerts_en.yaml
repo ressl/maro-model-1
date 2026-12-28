@@ -1,0 +1,95 @@
+blueprint:
+  name: "MARO Model 1 – Local status alerts (preheated, water tank, fault)"
+  description: >
+    Runs entirely locally using the firmware 2.2 REST API. Sends push notifications when your
+    MARO Model 1 finishes preheating, the water tank is empty, or a fault occurs.
+  domain: automation
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/local_machine_alerts_en.yaml
+  input:
+    status_sensor:
+      name: MARO machine status sensor
+      selector:
+        entity:
+          domain: sensor
+          integration: maro_model_1
+    notify_service:
+      name: Notification service
+      description: e.g., notify.mobile_app_iphone
+      selector:
+        text:
+    notify_preheated:
+      name: Notify when preheating is complete
+      default: true
+      selector:
+        boolean:
+    notify_water_empty:
+      name: Notify when the water tank is empty
+      default: true
+      selector:
+        boolean:
+    notify_fault:
+      name: Notify on fault (panic)
+      default: true
+      selector:
+        boolean:
+    dashboard_url:
+      name: Dashboard path on tap
+      default: /lovelace-maro/local
+      selector:
+        text:
+
+mode: queued
+max: 5
+
+variables:
+  allow_preheated: !input notify_preheated
+  allow_water_empty: !input notify_water_empty
+  allow_fault: !input notify_fault
+
+trigger:
+  - platform: state
+    entity_id: !input status_sensor
+    to: "preheated"
+    id: preheated
+  - platform: state
+    entity_id: !input status_sensor
+    to: "water_empty"
+    id: water_empty
+  - platform: state
+    entity_id: !input status_sensor
+    to: "panic"
+    id: panic
+
+condition:
+  - condition: template
+    value_template: >
+      {{ (trigger.id == 'preheated' and allow_preheated)
+         or (trigger.id == 'water_empty' and allow_water_empty)
+         or (trigger.id == 'panic' and allow_fault) }}
+
+action:
+  - variables:
+      title_txt: >
+        {% if trigger.id == 'preheated' %}
+          ☕ MARO Model 1 is preheated
+        {% elif trigger.id == 'water_empty' %}
+          💧 MARO Model 1: Water tank empty
+        {% else %}
+          ⚠️ MARO Model 1: Fault detected
+        {% endif %}
+      body_txt: >
+        {% if trigger.id == 'preheated' %}
+          Your MARO Model 1 is up to temperature and ready to pull a shot.
+        {% elif trigger.id == 'water_empty' %}
+          Please refill the water tank on your MARO Model 1.
+        {% else %}
+          The machine reports the “panic” state and needs to be restarted.
+        {% endif %}
+  - service: !input notify_service
+    data:
+      title: "{{ title_txt }}"
+      message: "{{ body_txt }}"
+      data:
+        url: !input dashboard_url
+        clickAction: !input dashboard_url
+        tag: "maro_model_1_local_alert_{{ trigger.id }}"

@@ -125,9 +125,10 @@ async def test_rejected_login_in_the_post_brew_check_starts_reauth(
     assert entry.runtime_data.local_coordinator.last_update_success
 
 
-def test_notifications_show_a_placeholder_for_missing_values(hass):
+@pytest.mark.parametrize("suffix", ["", "_en"])
+def test_notifications_show_a_placeholder_for_missing_values(hass, suffix):
     """A key that is present but null is not covered by a plain default()."""
-    coach = load_yaml(str(BLUEPRINTS / "barista_coach_notification.yaml"))
+    coach = load_yaml(str(BLUEPRINTS / f"barista_coach_notification{suffix}.yaml"))
     shot = dict.fromkeys(("dose_g", "yield_g", "brew_ratio", "duration_s"))
     body = coach["action"][0]["variables"]["body_txt"]
     text = Template(body, hass).async_render({"d": shot, "summary": ""})
@@ -137,7 +138,7 @@ def test_notifications_show_a_placeholder_for_missing_values(hass):
     )
     assert text.strip() == "18g → 36.5g (1:2.0) · 28s"
 
-    reminder = load_yaml(str(BLUEPRINTS / "maintenance_reminder.yaml"))
+    reminder = load_yaml(str(BLUEPRINTS / f"maintenance_reminder{suffix}.yaml"))
     variables = reminder["action"][0]["variables"]
     for key in ("bf_shots", "ds_shots"):
         missing = {"bf_entity": "sensor.missing", "ds_entity": "sensor.missing"}

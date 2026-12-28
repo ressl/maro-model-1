@@ -804,6 +804,8 @@
   // ---------------------------------------------------------------------------
   // Base Element with hass/WS Bootstrap Helpers
   // ---------------------------------------------------------------------------
+  const runningStates = new WeakMap();
+
   class MaroBaseCard extends HTMLElement {
     constructor() {
       super();
@@ -922,7 +924,7 @@
       const stamp = this._computeEntityStamp(hass);
       if (first || (stamp && stamp !== this._lastEntityStamp)) {
         this._lastEntityStamp = stamp;
-        this._fetchBootstrap();
+        this._fetchBootstrap(true);
       } else {
         this._onHassUpdate();
       }
@@ -1009,14 +1011,33 @@
       await this._hass.callService(DOMAIN, service, { ...data, entry_id: entryId });
     }
 
-    async _fetchBootstrap() {
+    // Home Assistant hands the same hass object to every card. Cards that react to the
+    // same update share one request. Other refreshes follow an action and need a new one.
+    async _getState(share) {
+      const payload = this instanceof MaroMaintenanceCard ? { include_morning: true } : {};
+      const key = JSON.stringify([this._config.entry_id || this._state?.entry_id, payload]);
+      const running = runningStates.get(this._hass) || new Map();
+      runningStates.set(this._hass, running);
+      let request = share && running.get(key);
+      if (!request) {
+        request = this._ws("get_state", payload);
+        running.set(key, request);
+        const done = () => {
+          if (running.get(key) === request) running.delete(key);
+        };
+        request.then(done, done);
+      }
+      return { ...(await request) };
+    }
+
+    async _fetchBootstrap(share = false) {
       if (!this._hass) return;
       const current = this._beginRequest("bootstrap");
       const morningBefore = this._morning?.bootstrap;
       let error;
       this._loading = true;
       try {
-        const res = await this._ws("get_state", this instanceof MaroMaintenanceCard ? {include_morning: true} : {});
+        const res = await this._getState(share);
         if (current() && res?.ready) {
           // An older telemetry response must not undo a newer plan acknowledgement.
           if (res.morning && this._morning?.entry === res.entry_id && this._morning?.bootstrap !== morningBefore) {
@@ -3314,7 +3335,7 @@
                       <a class="btn" href="${esc(url)}" target="_blank" rel="noopener" style="text-decoration:none;">↗</a>
                     </div>
                   </div>
-                  ${showQr ? `<div style="margin-top:10px;display:flex;align-items:center;gap:12px;">${QR.toSvg(url, 116)}<div class="subtitle">${esc(url)}</div></div>` : ""}
+                  ${showQr ? `<div class="qr-row">${QR.toSvg(url, 116)}<div class="subtitle">${esc(url)}</div></div>` : ""}
                 </div>`;
               })
               .join("")}
@@ -3364,7 +3385,7 @@
                     ${safeHttpUrl(c.url) ? `<a class="btn" href="${esc(safeHttpUrl(c.url))}" target="_blank" rel="noopener noreferrer">Shop ↗</a>` : ""}
                   </div>
                   ${codes ? `<div class="controls" style="margin-top:8px;">${codes}</div>` : ""}
-                  ${qrMatch ? `<div style="margin-top:10px;display:flex;align-items:center;gap:12px;">${QR.toSvg(`${SHARE_BASE}/${qrMatch.code}`, 116)}<div><strong>${esc(qrMatch.name)}</strong><div class="subtitle">${esc(`${SHARE_BASE}/${qrMatch.code}`)}</div></div></div>` : ""}
+                  ${qrMatch ? `<div class="qr-row">${QR.toSvg(`${SHARE_BASE}/${qrMatch.code}`, 116)}<div><strong>${esc(qrMatch.name)}</strong><div class="subtitle">${esc(`${SHARE_BASE}/${qrMatch.code}`)}</div></div></div>` : ""}
                 </div>`;
               })
               .join("")}
@@ -3383,6 +3404,9 @@
             cursor: pointer; transition: border-color 0.15s ease;
           }
           .list-row:hover { border-color: var(--maro-accent-bright); }
+          .qr-row { margin-top: 10px; display: flex; align-items: center; gap: 12px; }
+          .qr-row > svg { flex: none; }
+          .qr-row > div { min-width: 0; overflow-wrap: anywhere; }
           button.list-row { font: inherit; color: inherit; text-align: left; width: 100%; min-width: 0; }
           button.list-row > span { min-width: 0; overflow-wrap: anywhere; }
           button.list-row > span > span { display: block; }
@@ -4736,11 +4760,11 @@
         this._lastExtStamp = extStamp;
         this._tryAutoSyncDose();
         this._render();
-        this._fetchBootstrap();
+        this._fetchBootstrap(true);
       } else if (maroStamp && maroStamp !== this._lastEntityStamp) {
         this._lastEntityStamp = maroStamp;
         this._lastExtStamp = extStamp;
-        this._fetchBootstrap();
+        this._fetchBootstrap(true);
       } else if (extStamp !== this._lastExtStamp) {
         this._lastExtStamp = extStamp;
         // Live grinder dial or dose entity changed -> re-render Coach & badge without extra WS call
@@ -5961,6 +5985,7 @@
           }
           .pg-temp-kpi {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 4px;

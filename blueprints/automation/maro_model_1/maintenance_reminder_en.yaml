@@ -1,0 +1,77 @@
+blueprint:
+  name: "MARO Model 1 – Backflush and descale reminders"
+  description: >
+    Notifies you when your MARO Model 1 reaches the configured threshold for backflushing or
+    descaling.
+  domain: automation
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/maintenance_reminder_en.yaml
+  input:
+    backflush_sensor:
+      name: Backflush due binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          integration: maro_model_1
+    descale_sensor:
+      name: Descale due binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          integration: maro_model_1
+    notify_service:
+      name: Notification service
+      description: e.g., notify.mobile_app_iphone
+      selector:
+        text:
+    reminder_time:
+      name: Daily reminder time (while due)
+      default: "08:30:00"
+      selector:
+        time:
+
+mode: single
+
+trigger:
+  - platform: state
+    entity_id: !input backflush_sensor
+    to: "on"
+    id: backflush
+  - platform: state
+    entity_id: !input descale_sensor
+    to: "on"
+    id: descale
+  - platform: time
+    at: !input reminder_time
+    id: daily_check
+
+condition:
+  - condition: or
+    conditions:
+      - condition: state
+        entity_id: !input backflush_sensor
+        state: "on"
+      - condition: state
+        entity_id: !input descale_sensor
+        state: "on"
+
+action:
+  - variables:
+      bf_entity: !input backflush_sensor
+      ds_entity: !input descale_sensor
+      bf_due: "{{ is_state(bf_entity, 'on') }}"
+      ds_due: "{{ is_state(ds_entity, 'on') }}"
+      bf_shots: "{{ state_attr(bf_entity, 'shots_since_backflush') | default('?', true) }}"
+      ds_shots: "{{ state_attr(ds_entity, 'shots_since_descale') | default('?', true) }}"
+  - service: !input notify_service
+    data:
+      title: "🧼 MARO Model 1 maintenance due"
+      message: >
+        {% if bf_due and ds_due %}
+        Time to backflush ({{ bf_shots }} shots) and descale ({{ ds_shots }} shots)!
+        {% elif bf_due %}
+        Time to backflush ({{ bf_shots }} shots since the last backflush).
+        {% else %}
+        Time to descale ({{ ds_shots }} shots since the last descale).
+        {% endif %}
+      data:
+        tag: "maro_model_1_maintenance"

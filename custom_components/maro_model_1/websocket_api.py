@@ -194,7 +194,6 @@ async def ws_get_dashboard_state(
             "latest_video": data.latest_video if data else None,
             "latest_changelog_version": data.latest_changelog_version if data else None,
             "latest_changelog_notes": data.latest_changelog_notes if data else "",
-            "events": data.events if data else [],
             "coffees_count": len(data.coffees) if data else 0,
             "roasters_count": len(data.roasters) if data else 0,
         },
@@ -429,9 +428,7 @@ async def ws_get_maro_year(
         if not coord.cloud_enabled or coord.api is None:
             connection.send_error(msg["id"], "cloud_not_configured", "MARO Home Cloud is not connected")
             return
-        year_data = coord.data.maro_year if coord.data else None
-        if year_data is None:
-            year_data = await coord.api.async_get_maro_year()
+        year_data = await coord.api.async_get_maro_year()
     except (HomeAssistantError, MaroApiError) as err:
         connection.send_error(msg["id"], "api_error", str(err))
         return

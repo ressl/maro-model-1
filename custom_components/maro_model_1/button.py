@@ -12,8 +12,7 @@ from . import MaroConfigEntry
 from .auth import MaroAuthError
 from .const import DOMAIN
 from .coordinator import MaroDataUpdateCoordinator
-from .entity import MaroBaseEntity, MaroLocalEntity
-from .local_api import MaroLocalApiError, MaroLocalBusyError, MaroLocalConnectionError
+from .entity import MaroBaseEntity, MaroLocalEntity, translate_local_errors
 
 PARALLEL_UPDATES = 1
 
@@ -57,27 +56,8 @@ class MaroPreheatButton(MaroLocalEntity, ButtonEntity):
         super().__init__(hub, "button_preheat")
 
     async def async_press(self) -> None:
-        try:
+        with translate_local_errors(self.coordinator):
             await self.coordinator.async_preheat()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": self.local_data.status if self.local_data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": self.coordinator.local_api.host},
-            ) from err
 
 
 class MaroSleepButton(MaroLocalEntity, ButtonEntity):
@@ -89,27 +69,8 @@ class MaroSleepButton(MaroLocalEntity, ButtonEntity):
         super().__init__(hub, "button_sleep")
 
     async def async_press(self) -> None:
-        try:
+        with translate_local_errors(self.coordinator):
             await self.coordinator.async_sleep()
-        except MaroLocalBusyError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_busy",
-                translation_placeholders={
-                    "status": self.local_data.status if self.local_data else "busy"
-                },
-            ) from err
-        except MaroLocalConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="machine_offline",
-            ) from err
-        except MaroLocalApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="local_communication_error",
-                translation_placeholders={"host": self.coordinator.local_api.host},
-            ) from err
 
 
 class MaroForceRefreshButton(MaroBaseEntity, ButtonEntity):
@@ -129,7 +90,7 @@ class MaroForceRefreshButton(MaroBaseEntity, ButtonEntity):
 
 
 class MaroRefreshSlowCatalogButton(MaroBaseEntity, ButtonEntity):
-    """Force full cloud sync including coffees, roasters, changelog, events, and annual stats."""
+    """Force full cloud sync including coffees, roasters, changelog and the latest video."""
 
     _attr_translation_key = "full_sync"
     _attr_entity_category = EntityCategory.CONFIG
