@@ -4,7 +4,7 @@ Our goal is for people to set up the integration, check machine status and use t
 
 ## Environments and known limitations
 
-The dashboard templates target Home Assistant in desktop and mobile browsers and the Home Assistant Companion app, including tablet layouts. The cards have English and German labels. Accessibility can vary with the Home Assistant theme, screen size, browser and assistive technology. This project makes no claim of formal accessibility conformance.
+The automatic dashboard and the templates target Home Assistant in desktop and mobile browsers and the Home Assistant Companion app, including tablet layouts. The cards have English and German labels. Accessibility can vary with the Home Assistant theme, screen size, browser and assistive technology. This project makes no claim of formal accessibility conformance.
 
 - **Shot viewer** — Inspecting individual points on a curve requires a mouse or touch. The card displays dose, yield, ratio and duration as text for the selected shot. In cloud and hybrid mode, the `last_shot_*` entities describe the most recent shot, even when the card shows an older one.
 - **Statistics** — The card draws charts on a canvas. A screen reader may miss trends and individual values. For daily and 30-day totals, add the corresponding Home Assistant sensors to a standard Entities card.
@@ -18,4 +18,4 @@ Describe the task, where you got stuck and what would have helped. Device, brows
 
 ## Contributing improvements
 
-When changing a card, check keyboard navigation, visible focus, readable labels, contrast and layout at 200% zoom. Use text alongside color to convey state. Update this page when a change removes a barrier or affects a workaround.
+When changing a card, check keyboard navigation, visible focus, readable labels, contrast and layout at 200% zoom. Use text alongside color to convey state. For colored text, use the `--maro-*-text` variables, which stay readable in light and dark themes. Update this page when a change removes a barrier or affects a workaround.

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 
+from homeassistant.util import slugify
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -42,3 +43,30 @@ def test_card(results: dict[str, str | None], name: str) -> None:
 def test_every_check_is_reported(results: dict[str, str | None]) -> None:
     """A renamed or indented check must not drop out unnoticed."""
     assert sorted(results) == sorted(CHECKS)
+
+
+def _dashboard_entity_ids() -> set[tuple[str, str]]:
+    """Return (domain, object ID) of every MARO entity in the dashboard templates."""
+    pattern = re.compile(r"\b([a-z_]+)\.maro_model_1_(\w+)")
+    return {
+        match
+        for path in (REPO_ROOT / "dashboards").glob("*.yaml")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+        for match in pattern.findall(line)
+    }
+
+
+def test_dashboard_templates_use_existing_entities() -> None:
+    """The templates use the IDs Home Assistant builds from the English entity names."""
+    strings = json.loads(
+        (REPO_ROOT / "custom_components/maro_model_1/strings.json").read_text(encoding="utf-8")
+    )
+    known = {
+        (domain, slugify(entity["name"]))
+        for domain, entities in strings["entity"].items()
+        for entity in entities.values()
+    }
+    used = _dashboard_entity_ids()
+    assert len(used) > 30
+    assert used <= known, sorted(used - known)

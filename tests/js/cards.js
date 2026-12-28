@@ -21,6 +21,8 @@ function load() {
   const storage = new Map();
   const frames = [];
   const observers = [];
+  const timers = new Map();
+  let timerId = 0;
   const windowEvents = new Node();
   const window = {
     customCards: [],
@@ -58,13 +60,21 @@ function load() {
     },
     requestAnimationFrame: (draw) => frames.push(draw),
     cancelAnimationFrame() {},
-    // No check waits for time to pass.
-    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    // Time passes only when a check calls elapse().
+    setTimeout: (run) => { timers.set(++timerId, run); return timerId; },
+    clearTimeout: (id) => timers.delete(id), setInterval: () => 1, clearInterval() {},
     performance: { now: () => 0 },
     TextEncoder, URL,
   });
   return {
     window, observers,
+    strategy: registry.get("ll-strategy-dashboard-maro-model-1"),
+    async elapse() {
+      const due = [...timers.values()];
+      timers.clear();
+      for (const run of due) run();
+      await settle();
+    },
     draw: () => { for (const frame of frames.splice(0)) frame(0); },
     async mount(tag, hass, config = {}) {
       const card = new (registry.get(tag))();
@@ -831,6 +841,303 @@ check("morning_dates_follow_locale", async () => {
 });
 
 // -------------------------------------------------------------------------------
+
+// --- cup tray and preheat progress -------------------------------------------
+
+const heaters = (tray, progress = "unknown") => ({
+  "number.tassenablage": { state: tray, attributes: { max: 55 } },
+  "sensor.aufheizen": { state: progress, attributes: {} },
+});
+
+async function openCockpit(status, tray, progress) {
+  const cards = load();
+  const backend = connect();
+  backend.state = state({ local: { ...state().local, status, is_awake: status !== "sleeping" } });
+  const device = { device_id: "machine", platform: "maro_model_1" };
+  Object.assign(backend.hass, {
+    entities: {
+      ...backend.hass.entities,
+      "number.tassenablage": { ...device, translation_key: "cup_tray_temperature" },
+      "sensor.aufheizen": { ...device, translation_key: "preheat_progress" },
+    },
+    devices: { machine: { id: "machine", config_entries: ["one"] } },
+    states: { ...backend.hass.states, ...heaters(tray, progress) },
+  });
+  return { cards, backend, card: await cards.mount("maro-maintenance-card", backend.hass) };
+}
+
+function slide(card, value) {
+  const slider = $(card, "#rng-tray");
+  slider.value = String(value);
+  slider.fire("input");
+  slider.fire("change");
+}
+
+check("cup_tray_sends_only_the_last_step", async () => {
+  const { cards, backend, card } = await openCockpit("idle", "45");
+  assert.equal(text($(card, "#out-tray")), "45 °C");
+  $(card, "#rng-tray").focus();
+  for (const value of [46, 47, 48]) slide(card, value);
+  assert.equal(text($(card, "#out-tray")), "48 °C");
+  assert.equal(backend.services.length, 0);
+  backend.service = async () => backend.set(card, heaters("48"));
+  await cards.elapse();
+  assert.equal(JSON.stringify(backend.services),
+    JSON.stringify([["number", "set_value", { entity_id: "number.tassenablage", value: 48 }]]));
+  assert.equal(focused(card)?.id, "rng-tray");
+  backend.set(card, heaters("40"));
+  assert.equal(text($(card, "#out-tray")), "40 °C");
+});
+
+check("cup_tray_keeps_a_newer_choice", async () => {
+  const { cards, backend, card } = await openCockpit("idle", "45");
+  let answer;
+  backend.service = () => new Promise((resolve) => { answer = resolve; });
+  slide(card, 50);
+  await cards.elapse();
+  slide(card, 35);
+  backend.set(card, heaters("50"));
+  answer();
+  await settle();
+  assert.equal(text($(card, "#out-tray")), "35 °C");
+  backend.service = async () => {};
+  await cards.elapse();
+  assert.deepEqual(backend.services.map(([, , data]) => data.value), [50, 35]);
+});
+
+check("cup_tray_off_standby_and_failure", async () => {
+  const { cards, backend, card } = await openCockpit("sleeping", "unknown");
+  assert.match(text($(card, "#tray")), /no value in standby/);
+  slide(card, 30);
+  await cards.elapse();
+  assert.equal(backend.services[0][2].value, 0);
+  assert.equal(text($(card, "#out-tray")), "Off");
+
+  backend.service = async () => { throw new Error("Machine is busy"); };
+  slide(card, 50);
+  await cards.elapse();
+  assert.equal(text($(card, '[role="alert"]')), "Machine is busy");
+  assert.equal(text($(card, "#out-tray")), "–");
+});
+
+check("heaters_stay_hidden_without_firmware_support", async () => {
+  const card = await load().mount("maro-maintenance-card", connect().hass);
+  assert.equal(text($(card, "#tray")), "");
+  assert.equal(text($(card, "#progress")), "");
+  const { card: old } = await openCockpit("idle", "unavailable", "unavailable");
+  assert.equal($(old, "#rng-tray"), null);
+});
+
+check("preheat_progress_shows_only_while_heating", async () => {
+  const { backend, card } = await openCockpit("preheating", "45", "61.6");
+  const bar = () => $(card, '[role="progressbar"]');
+  assert.equal(bar().getAttribute("aria-valuenow"), "62");
+  $(card, "#btn-sleep").focus();
+  const button = focused(card);
+  backend.set(card, heaters("45", "80"));
+  assert.equal(bar().getAttribute("aria-valuenow"), "80");
+  assert.equal(focused(card), button);
+  backend.state = state();
+  await backend.update(card);
+  assert.equal(bar(), null);
+});
+
+check("generator_finds_grinder_and_dose_on_german_systems", async () => {
+  const backend = connect();
+  backend.state = state({ latest_shot: null });
+  Object.assign(backend.hass, {
+    entities: {
+      ...backend.hass.entities,
+      "sensor.kuche_muhle_mahlgrad_live": { platform: "mahlkoenig_e64_ws", translation_key: "grind_setting_live" },
+      "sensor.maro_model_1_dosis_des_letzten_bezugs": { platform: "maro_model_1", translation_key: "last_shot_dose" },
+    },
+    states: {
+      ...backend.hass.states,
+      "sensor.kuche_muhle_mahlgrad_live": { state: "213", attributes: { unit_of_measurement: "µm" } },
+      "sensor.maro_model_1_dosis_des_letzten_bezugs": { state: "17.5", attributes: {} },
+    },
+  });
+  const card = await load().mount("maro-profile-generator-card", backend.hass);
+  assert.equal(card._getHaGrindSetting().value, 213);
+  assert.equal(card._getHaDose(), 17.5);
+});
+
+// --- automatic dashboard -------------------------------------------------------
+
+const LOCAL = {
+  "sensor.maro_model_1_maschinenstatus": "machine_status", "binary_sensor.wassertank": "water_tank_empty",
+  "select.roster": "profile_roaster", "select.kaffee": "profile_coffee", "select.bruhprofil": "profile_name",
+  "event.bezug": "brew", "button.aktualisieren": "force_refresh", "number.standby": "auto_sleep_minutes",
+};
+const CLOUD = {
+  "binary_sensor.kuche_cloud_verfugbar": "cloud_available", "sensor.bezuge_heute": "shots_today",
+  "sensor.lieblingsroster": "favorite_roaster_30d", "sensor.energie": "energy_used_total",
+  "sensor.dosis": "last_shot_dose", "button.katalog": "full_sync", "sensor.video": "latest_video",
+};
+const GRINDER = {
+  "sensor.muhle_mahlgrad": "grind_setting", "sensor.muhle_mahlgrad_live": "grind_setting_live",
+  "sensor.muhle_dosis": "dose_target", "switch.muhle_auto": "maro_auto_sync", "button.muhle_neu": "force_refresh",
+};
+
+// machines: [[entry_id, title, entities]]. The first device also belongs to a router.
+async function dashboard(machines, { config = {}, grinder, language = "de" } = {}) {
+  const { strategy } = load();
+  const entities = {};
+  const devices = {};
+  const add = (platform, id, entries, keys, prefix = "") => {
+    devices[id] = { id, config_entries: entries };
+    for (const [entity, key] of Object.entries(keys)) {
+      entities[entity.replace(".", `.${prefix}`)] = { platform, translation_key: key, device_id: id };
+    }
+  };
+  machines.forEach(([entry, , keys], i) => add("maro_model_1", entry, i ? [entry] : ["router", entry], keys, i ? `m${i}_` : ""));
+  if (grinder) add("mahlkoenig_e64_ws", "grinder", ["e64"], grinder);
+  entities["sensor.router"] = { platform: "router", translation_key: "machine_status", device_id: machines[0]?.[0] };
+  const hass = {
+    language, entities, devices, states: {},
+    callWS: async (msg) => {
+      assert.equal(`${msg.type} ${msg.domain}`, "config_entries/get maro_model_1");
+      return machines.map(([entry_id, title]) => ({ entry_id, title }));
+    },
+  };
+  const result = JSON.parse(JSON.stringify(await strategy.generate({ type: "custom:maro-model-1", ...config }, hass)));
+  const all = JSON.stringify(result);
+  const used = new Set(Array.from(all.matchAll(/"((?:sensor|binary_sensor|switch|button|number|select|event|update)\.\w+)"/g), (m) => m[1]));
+  used.delete("button.press"); // the action behind the refresh tile
+  for (const id of used) assert.ok(entities[id], `${id} does not exist`);
+  assert.ok(!used.has("sensor.router"));
+  return { views: result.views, all, used, hass, paths: result.views.map((view) => view.path) };
+}
+
+const cardsOf = (view) => view.sections.flatMap((section) => section.cards.map((card) => ({ ...card, section })));
+const oneOf = (views, type) => views.flatMap(cardsOf).filter((card) => card.type === type);
+
+check("dashboard_uses_the_entities_of_the_installation", async () => {
+  const { used, paths, views } = await dashboard([["one", "MARO", { ...LOCAL, ...CLOUD }]]);
+  assert.deepEqual(paths, ["cockpit", "statistics", "library", "generator"]);
+  for (const id of Object.keys({ ...LOCAL, ...CLOUD })) assert.ok(used.has(id), `${id} is missing`);
+  assert.deepEqual(views.map((view) => view.title), ["Cockpit", "Statistik", "Bibliothek", "Profil-Generator"]);
+  assert.equal(oneOf(views, "custom:maro-maintenance-card")[0].entry_id, undefined);
+  assert.equal(cardsOf(views[0])[1].type, "custom:maro-maintenance-card");
+});
+
+check("dashboard_local_has_no_cloud_parts", async () => {
+  const { all, paths, views } = await dashboard([["one", "MARO", LOCAL]]);
+  assert.deepEqual(paths, ["cockpit", "generator"]);
+  assert.doesNotMatch(all, /visibility":\[\{"condition":"state","entity":"[^"]*cloud/);
+  assert.equal(oneOf(views, "custom:maro-shot-card").length, 0);
+  assert.equal(oneOf(views, "entities").length, 2);
+});
+
+check("dashboard_hides_cloud_parts_while_the_cloud_is_off", async () => {
+  const cloud = "binary_sensor.kuche_cloud_verfugbar";
+  for (const keys of [CLOUD, { ...LOCAL, ...CLOUD }]) {
+    const { views } = await dashboard([["one", "MARO", keys]]);
+    const shows = (card, on) => [...(card.visibility || []), ...(card.section.visibility || [])]
+      .every((rule) => rule.entity !== cloud || rule.state === (on ? "on" : "off"));
+    for (const name of ["shot", "stats", "explore"]) {
+      const [card] = oneOf(views, `custom:maro-${name}-card`);
+      assert.ok(shows(card, true) && !shows(card, false), name);
+    }
+    for (const name of ["maintenance", "profile-generator"]) assert.ok(shows(oneOf(views, `custom:maro-${name}-card`)[0], false));
+    // The two cloud views then explain why they are empty.
+    const hints = oneOf(views, "markdown");
+    assert.equal(hints.length, 2);
+    for (const hint of hints) assert.ok(shows(hint, false) && !shows(hint, true) && hint.content.includes("./cockpit"));
+    // A heading never stays behind alone, and local controls remain usable.
+    for (const view of views) for (const section of view.sections) {
+      const visible = section.cards.filter((card) => shows({ ...card, section }, false));
+      assert.notEqual(visible.at(-1)?.type, "heading");
+    }
+    assert.equal(cardsOf(views[0]).filter((card) => card.type === "entities" && shows(card, false)).length, keys === CLOUD ? 0 : 2);
+  }
+});
+
+check("dashboard_separates_several_machines", async () => {
+  const { views, paths, used } = await dashboard([["one", "Küche", { ...LOCAL, ...CLOUD }], ["two", "Büro", LOCAL]]);
+  assert.deepEqual(paths, ["cockpit", "statistics", "library", "generator", "cockpit-2", "generator-2"]);
+  assert.equal(new Set(paths).size, paths.length);
+  assert.deepEqual([views[0].title, views[4].title], ["Cockpit · Küche", "Cockpit · Büro"]);
+  // A tab with an icon would not show the title.
+  assert.ok(views.every((view) => !view.icon));
+  assert.deepEqual(oneOf(views, "custom:maro-maintenance-card").map((card) => card.entry_id), ["one", "two"]);
+  assert.ok(used.has("sensor.m1_maro_model_1_maschinenstatus"));
+  assert.doesNotMatch(JSON.stringify(views[4]), /"sensor\.maro_model_1_maschinenstatus"/);
+
+  const only = await dashboard([["one", "Küche", LOCAL], ["two", "Büro", LOCAL]], { config: { entry_id: "two" } });
+  assert.deepEqual(only.paths, ["cockpit", "generator"]);
+  assert.equal(oneOf(only.views, "custom:maro-maintenance-card")[0].entry_id, "two");
+  assert.ok([...only.used].every((id) => id.includes(".m1_")));
+});
+
+check("dashboard_adds_the_grinder", async () => {
+  const machine = [["one", "MARO", { ...LOCAL, ...CLOUD }]];
+  const { paths, used, views } = await dashboard(machine, { grinder: GRINDER });
+  assert.deepEqual(paths, ["cockpit", "grinder", "statistics", "library", "generator"]);
+  for (const id of Object.keys(GRINDER)) assert.ok(used.has(id), `${id} is missing`);
+  const [generator] = oneOf(views, "custom:maro-profile-generator-card");
+  assert.deepEqual([generator.dose_entity, generator.grinder_entity], ["sensor.muhle_dosis", "sensor.muhle_mahlgrad_live"]);
+  assert.ok(!(await dashboard(machine)).all.includes("mahlkoenig"));
+});
+
+check("dashboard_follows_the_user_language", async () => {
+  const machine = [["one", "MARO", { ...LOCAL, ...CLOUD }]];
+  const english = await dashboard(machine, { language: "en-GB" });
+  assert.equal(english.views[1].title, "Statistics");
+  assert.ok(!english.all.includes('"language"'));
+  const fixed = await dashboard(machine, { language: "en", config: { language: "de" } });
+  assert.equal(fixed.views[1].title, "Statistik");
+  assert.equal(oneOf(fixed.views, "custom:maro-shot-card")[0].language, "de");
+  const auto = await dashboard(machine, { language: "de", config: { language: "auto" } });
+  assert.equal(auto.views[1].title, "Statistik");
+});
+
+check("dashboard_explains_a_missing_machine", async () => {
+  const { views } = await dashboard([], { language: "en" });
+  assert.match(views[0].cards[0].content, /No MARO Model 1 found/);
+  assert.equal((await dashboard([["one", "MARO", LOCAL]], { config: { entry_id: "gone" } })).views.length, 1);
+});
+
+check("dashboard_is_offered_and_updated", async () => {
+  const { window, strategy } = load();
+  assert.equal(window.customStrategies.map(({ type, strategyType }) => `${strategyType} ${type}`).join(), "dashboard maro-model-1");
+  assert.equal(strategy.getConfigElement().localName, "maro-dashboard-editor");
+  const hass = { entities: {}, devices: {}, language: "en", states: {} };
+  assert.equal(strategy.shouldRegenerate({}, hass, { ...hass, states: {} }), false);
+  for (const change of [{ entities: {} }, { devices: {} }, { language: "de" }]) {
+    assert.equal(strategy.shouldRegenerate({}, hass, { ...hass, ...change }), true);
+  }
+});
+
+// --- colours -------------------------------------------------------------------
+
+check("signal_text_is_readable_in_light_and_dark", async () => {
+  const source = readFileSync(process.argv[2], "utf8");
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const mix = (top, below, share) => top.map((value, i) => value * share + below[i] * (1 - share));
+  const luminance = (color) => {
+    const [r, g, b] = color.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const colors = [...source.matchAll(/--maro-(\w+)-text: color-mix\(in srgb, (#\w{6}) (\d+)%, var\(--maro-text\)\)/g)];
+  assert.deepEqual(colors.map(([, name]) => name).sort(), ["accent", "danger", "flow", "gold", "ok", "warn"]);
+  for (const [, name, hex, share] of colors) {
+    for (const [card, words] of [["#ffffff", "#212121"], ["#ffffff", "#141414"], ["#1c1c1c", "#e1e1e1"]]) {
+      // Badges sit on a panel and carry a tint of their own colour.
+      const tint = name === "accent" ? rgb("#90218a") : rgb(hex);
+      const badge = mix(tint, mix([127, 127, 127], rgb(card), 0.07), 0.18);
+      const ratio = contrast(mix(rgb(hex), rgb(words), share / 100), badge);
+      assert.ok(ratio >= 4.5, `${name} on ${card}: ${ratio.toFixed(2)}`);
+    }
+  }
+  // Pure signal colours are for lines and fills, not for text.
+  const plain = source.match(/[^-\w](?:color|fill): ?["']?(?:#4ade80|#fbbf24|#f87171|var\(--maro-(?:accent-bright|gold|flow|ok|warn|danger)\))/g);
+  assert.equal(plain, null);
+});
 
 (async () => {
   const results = {};

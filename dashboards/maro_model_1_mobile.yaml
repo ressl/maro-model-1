@@ -1,6 +1,16 @@
 # =============================================================================
 # MARO Model 1 — Kompaktes Mobile- / Wandtablet-Dashboard
 # =============================================================================
+# Einfacher geht es mit dem automatischen Dashboard: Es findet die Entitäten
+# unabhängig von Systemsprache und Bereich und folgt der Sprache des Benutzers.
+# Diese Datei ist eine Vorlage für eigene Anpassungen. Siehe README, "Dashboards".
+#
+# Entity-IDs: Diese Datei nutzt die IDs eines englischen Systems ohne Bereich.
+# Home Assistant bildet neue IDs in der Systemsprache (deutsch zum Beispiel
+# sensor.maro_model_1_maschinenstatus) und stellt einen zugewiesenen Bereich
+# voran (zum Beispiel sensor.kitchen_maro_model_1_machine_status). Passe die IDs
+# vor dem Einfügen an. Die Karten custom:maro-* finden ihre Entitäten selbst.
+#
 # Ab v2.7.0 steuert binary_sensor.maro_model_1_cloud_available die Sichtbarkeit.
 # Bei abweichender Entity-ID alle Verweise auf diesen Sensor anpassen.
 title: MARO Mobile

@@ -132,7 +132,7 @@ Cloud writes are disabled by default. Once enabled, actions associated with a Ho
 
 ## Dashboard cards
 
-The integration registers all five cards automatically. Add them through the dashboard editor or use a YAML template below.
+The integration registers all five cards automatically. The [automatic dashboard](#dashboards) uses all of them. You can also add single cards through the dashboard editor.
 
 | Card | Available with | Purpose |
 | --- | --- | --- |
@@ -144,7 +144,7 @@ The integration registers all five cards automatically. Add them through the das
 
 **Shot selection** — The viewer follows new brews until you select an earlier shot. Use **Back to latest** to resume. Selecting a shot in the viewer affects only that card. A change to the Home Assistant `inspected_shot` selector also updates the viewer. The `last_shot_*` entities and the grinder's automatic sync always use the latest brew. Remove duplicate selectors and latest-shot tiles beneath the chart, or put those tiles under a separate heading.
 
-**Language and units** — Each MARO card follows Home Assistant by default. The German templates set `language: de`. Choose `en` or `auto` in the card editor to change this. Set `grind_unit: µm` on the shot card only when your grinder records micrometres. The E64 WS cards use the grinder integration's own labels.
+**Language and units** — Each MARO card follows Home Assistant by default. The YAML templates are in German and set `language: de`. Choose `en` or `auto` in the card editor to change this. Set `grind_unit: µm` on the shot card only when your grinder records micrometres. The E64 WS cards use the grinder integration's own labels.
 
 **Profile Studio** works offline and saves up to 12 favorites in the current browser. Choose a starting profile (Rule Engine, Blooming, Turbo, Lever or Slayer), adjust each stage and export text or forum Markdown. Cloud data enables a last-shot overlay and the Dial-In Coach. If another tab changed a saved recipe, review the refreshed list before saving or deleting it again.
 
@@ -154,7 +154,27 @@ The integration registers all five cards automatically. Add them through the das
 
 ## Dashboards
 
-Create an empty dashboard, open its raw configuration editor and paste the chosen YAML. Check entity IDs against your installation, especially if Home Assistant added an area prefix. With multiple MARO entries, select the appropriate entry for each custom card.
+### Automatic dashboard
+
+The integration includes a dashboard that builds itself. It finds your entities whatever the system language, area or entity ID, and its labels appear in English or German depending on each user's language.
+
+- **Home Assistant 2026.5 or later** — Open **Settings → Dashboards → Add dashboard** and choose **MARO Model 1** under the community dashboards.
+- **Older versions** — Create an empty dashboard, open its raw configuration editor and replace the content with these lines:
+
+```yaml
+strategy:
+  type: custom:maro-model-1
+```
+
+The dashboard has a cockpit and the profile generator. Cloud and hybrid mode add statistics and the library. If the [Mahlkönig E64 WS integration](https://github.com/ressl/mahlkoenig-e64-ws) is set up, a grinder view follows. Several machines get their own views, and the grinder goes with the first one. New entities, for example after a firmware update, appear by themselves.
+
+Two options are available: `entry_id` shows only one machine, and `language: de` or `language: en` sets a fixed language.
+
+To arrange the cards yourself, select the pencil, open the menu (⋮) and choose **Take control**. Home Assistant then saves a normal dashboard with your entity IDs in your language. It no longer updates by itself.
+
+### YAML templates
+
+Use a template if you want to arrange everything yourself. The templates are in German and use the entity IDs of an English system without areas. Home Assistant creates IDs in the system language, for example `sensor.maro_model_1_maschinenstatus`, and adds an area as a prefix. Adjust the IDs before you paste a template into the raw configuration editor. With multiple MARO entries, select the appropriate entry for each custom card.
 
 - [Local cockpit](dashboards/maro_model_1_local_dashboard.yaml) includes the profile browser and generator.
 - [Hybrid desktop and tablet](dashboards/maro_model_1_dashboard.yaml) includes four views for controls, statistics, library and profiles.
@@ -197,7 +217,7 @@ These are integration keys. Home Assistant generates entity IDs from the entity 
 - **Sensors:** `machine_status` (18 states incl. `offline`), `active_profile`, `active_coffee`, `active_roaster`, `active_mode`, `last_brew_duration`, `local_shots_total`
 - **Connection** — The `machine_status` attributes include `connection_mode` (`sse`, `polling`, `offline`) and `api_version` (`legacy` or the reported version once connected).
 - **API v1 diagnostics** — `local_app_version`, `local_os_version` and `local_update_state` (`idle`, `downloading`, `ready`, `installing`) appear after API v1 is detected. An empty version from the machine appears as unknown.
-- **Firmware 2.2.2+** — `sensor.preheat_progress` (0–100 %, unknown while the machine is not heating up) and `number.cup_tray_temperature` (0–55 °C) appear once the machine reports its heaters.
+- **Firmware 2.2.2+** — `sensor.preheat_progress` (0–100 %, unknown while the machine is not heating up) and `number.cup_tray_temperature` (0–55 °C) appear once the machine reports its heaters. The machine cockpit card then shows both.
 - **Event:** `event.brew` (`brew_started`, `brew_completed`)
 - **Binary Sensors:** `water_tank_empty`, `machine_fault`, `brewing`, `ready`
 - **Switch & Number:** `machine_power` (`turn_on` = preheat, `turn_off` = sleep), `number.auto_sleep_minutes` (0–240 min)
