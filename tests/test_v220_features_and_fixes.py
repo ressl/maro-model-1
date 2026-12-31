@@ -683,7 +683,7 @@ def test_compute_typical_first_shot_time_and_blueprints_valid() -> None:
     # Validate all automation blueprints against Home Assistant's Blueprint schema
     bp_dir = Path("blueprints/automation/maro_model_1")
     yamls = sorted(bp_dir.glob("*.yaml"))
-    assert len(yamls) == 8
+    assert len(yamls) == 10
     for bp_path in yamls:
         raw = load_yaml(str(bp_path))
         bp = Blueprint(

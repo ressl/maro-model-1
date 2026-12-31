@@ -194,6 +194,28 @@ Every blueprint is available in English and German. Both versions work the same.
 - Barista Coach ([English](blueprints/automation/maro_model_1/barista_coach_notification_en.yaml), [German](blueprints/automation/maro_model_1/barista_coach_notification.yaml)) reports dose, yield, ratio, grind advice and channeling after a cloud shot.
 - Maintenance reminder ([English](blueprints/automation/maro_model_1/maintenance_reminder_en.yaml), [German](blueprints/automation/maro_model_1/maintenance_reminder.yaml)) checks backflush and descale thresholds daily.
 
+### Power on and off at the power button
+
+The local API can preheat the machine and send it to sleep. Switching it fully off and on again needs the power button. These blueprints press it with a button presser such as a SwitchBot Bot. They check the machine first, because the same press switches a running machine off and a switched-off machine on.
+
+- Power on script ([English](blueprints/script/maro_model_1/bot_power_on.yaml), [German](blueprints/script/maro_model_1/bot_power_on_de.yaml)) presses the button only when a ping sensor and the machine status both report the machine as off. A sleeping machine is preheated through the local API instead.
+- Power off script ([English](blueprints/script/maro_model_1/bot_power_off.yaml), [German](blueprints/script/maro_model_1/bot_power_off_de.yaml)) waits up to 20 minutes until the machine is no longer busy, sends it to sleep and then presses the button. A machine that is already off is left alone.
+- Power schedule ([English](blueprints/automation/maro_model_1/power_schedule.yaml), [German](blueprints/automation/maro_model_1/power_schedule_de.yaml)) runs the two scripts at set times, with separate power on times for weekdays and the weekend. The machine stays off in the morning while a chosen entity is on, such as a holiday calendar.
+
+If the ping and the status disagree, the scripts press nothing and send a notification. They never press a second time and keep a minimum time between two presses, 60 seconds unless you change it.
+
+To set it up:
+
+1. Give the machine a fixed address and add it to the [Ping integration](https://www.home-assistant.io/integrations/ping/). The scripts need the ping as a second signal because the status sensor reports `offline` up to about two and a half minutes after the machine has switched off.
+2. Create a **Date and/or time** helper that stores date and time. The scripts save the time of the last press in it.
+3. Mount the button presser on the power button and set it to press mode. Every change of its switch entity must be one press.
+4. Import the two script blueprints and create one script from each. Then select each script in the optional field of the other one, so that they never run at the same time.
+5. Create an automation from the power schedule blueprint, or call the scripts from your own automations.
+
+For a single switch on a dashboard, create a **Template** helper of the type switch. Use the ping sensor as its state and the two scripts as its turn on and turn off actions.
+
+The switch of the button presser says nothing about the machine. Do not select it as the smart plug in the integration options. With firmware 2.2, a press on a running or sleeping machine starts a countdown of 30 seconds on the display. The machine switches off afterwards unless someone cancels the countdown. The power off script checks this and reports a machine that still answers after about four minutes.
+
 ## Services and events
 
 Use the `maro_model_1.` prefix for all service names below.

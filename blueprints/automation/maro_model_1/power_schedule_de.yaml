@@ -1,0 +1,98 @@
+blueprint:
+  name: "MARO Model 1 – Zeitplan für Ein und Aus mit einem Tastendrücker"
+  description: >
+    Schaltet die MARO Model 1 am Morgen ein und in der Nacht ganz aus, mit den beiden
+    Skripten für einen Tastendrücker. Werktage und Wochenende haben eine eigene
+    Einschaltzeit. Am Morgen bleibt die Maschine aus, solange eine der gewählten Entitäten
+    eingeschaltet ist, zum Beispiel ein Ferienkalender oder ein Abwesenheitsmodus.
+    Ausgeschaltet wird immer. Alle Prüfungen liegen in den Skripten.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/automation/maro_model_1/power_schedule_de.yaml
+  input:
+    power_on_script:
+      name: Skript zum Einschalten
+      description: Das Skript aus dem Blueprint zum Einschalten.
+      selector:
+        entity:
+          domain: script
+    power_off_script:
+      name: Skript zum Ausschalten
+      description: Das Skript aus dem Blueprint zum Ausschalten.
+      selector:
+        entity:
+          domain: script
+    weekday_on_time:
+      name: Einschaltzeit Montag bis Freitag
+      default: "08:00:00"
+      selector:
+        time:
+    weekend_on_time:
+      name: Einschaltzeit Samstag und Sonntag
+      default: "10:00:00"
+      selector:
+        time:
+    off_time:
+      name: Ausschaltzeit an jedem Tag
+      default: "00:00:00"
+      selector:
+        time:
+    block_entities:
+      name: Aus lassen, solange eine davon eingeschaltet ist (optional)
+      description: >
+        Kalender, Schalter-Helfer, Schalter oder Binärsensoren. Die Maschine wird nicht
+        eingeschaltet, solange eine davon eingeschaltet ist.
+      default: []
+      selector:
+        entity:
+          multiple: true
+
+mode: queued
+max: 2
+
+variables:
+  blockers: !input block_entities
+
+trigger:
+  - platform: time
+    at: !input weekday_on_time
+    id: weekday_on
+  - platform: time
+    at: !input weekend_on_time
+    id: weekend_on
+  - platform: time
+    at: !input off_time
+    id: power_off
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: weekday_on
+          - condition: time
+            weekday: [mon, tue, wed, thu, fri]
+          - condition: template
+            value_template: "{{ expand(blockers) | selectattr('state', 'eq', 'on') | list | count == 0 }}"
+        sequence:
+          - service: script.turn_on
+            target:
+              entity_id: !input power_on_script
+      - conditions:
+          - condition: trigger
+            id: weekend_on
+          - condition: time
+            weekday: [sat, sun]
+          - condition: template
+            value_template: "{{ expand(blockers) | selectattr('state', 'eq', 'on') | list | count == 0 }}"
+        sequence:
+          - service: script.turn_on
+            target:
+              entity_id: !input power_on_script
+      - conditions:
+          - condition: trigger
+            id: power_off
+        sequence:
+          - service: script.turn_on
+            target:
+              entity_id: !input power_off_script

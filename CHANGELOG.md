@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add blueprints that switch the machine fully off and on at its power button with a button presser such as a SwitchBot Bot: a power on script, a power off script and a schedule with a holiday guard, in English and German. The scripts press the button only when a ping sensor and the machine status agree. See [Power on and off at the power button](README.md#power-on-and-off-at-the-power-button).
+
 ## [v2.10.0](https://github.com/ressl/maro-model-1/releases/tag/v2.10.0) · 2026-12-28
 
 - Add an automatic dashboard. It finds the entities on every installation, whatever the system language, area or entity ID, and follows the user's language. With Home Assistant 2026.5 or later, choose **MARO Model 1** when adding a dashboard. It includes a grinder view if the Mahlkönig E64 WS integration is set up.

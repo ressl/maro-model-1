@@ -1,0 +1,184 @@
+blueprint:
+  name: "MARO Model 1 – Ausschalten mit einem Tastendrücker"
+  description: >
+    Schaltet die MARO Model 1 an ihrem eigenen Netzschalter ganz aus, mit einem
+    Tastendrücker wie dem SwitchBot Bot. Die Taste wird nur gedrückt, wenn die Maschine
+    erreichbar und nicht beschäftigt ist. Ist die Maschine schon aus, passiert nichts, denn
+    ein Tastendruck würde sie einschalten. Das Skript wartet bis zu 20 Minuten auf das Ende
+    von Bezug, Dampf oder Reinigung und schickt die Maschine zuerst in den Ruhemodus.
+    Widersprechen sich die Signale, wird nichts gedrückt und du erhältst eine
+    Benachrichtigung. Die Taste wird nie ein zweites Mal gedrückt. Benötigt einen
+    Ping-Sensor für die Maschine, einen Datum-und-Uhrzeit-Helfer für den letzten
+    Tastendruck und Firmware 2.2 oder neuer. Funktioniert im lokalen Modus.
+  domain: script
+  homeassistant:
+    min_version: 2024.10.0
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/script/maro_model_1/bot_power_off_de.yaml
+  input:
+    presser_switch:
+      name: Tastendrücker
+      description: >
+        Schalter-Entität des Geräts, das den Netzschalter drückt. Jeder Wechsel dieses
+        Schalters muss ein Tastendruck sein (Press-Modus).
+      selector:
+        entity:
+          domain: switch
+    ping_sensor:
+      name: Ping-Sensor der Maschine
+      description: Binärsensor der Ping-Integration für die Adresse der Maschine.
+      selector:
+        entity:
+          domain: binary_sensor
+    status_sensor:
+      name: MARO-Maschinenstatus-Sensor
+      selector:
+        entity:
+          domain: sensor
+          integration: maro_model_1
+    sleep_button:
+      name: MARO-Taste für den Ruhemodus
+      selector:
+        entity:
+          domain: button
+          integration: maro_model_1
+    last_press:
+      name: Zeitpunkt des letzten Tastendrucks
+      description: Datum-und-Uhrzeit-Helfer, der den letzten Tastendruck festhält.
+      selector:
+        entity:
+          domain: input_datetime
+    lockout_seconds:
+      name: Mindestabstand zwischen zwei Tastendrücken
+      default: 60
+      selector:
+        number:
+          min: 30
+          max: 600
+          unit_of_measurement: s
+          mode: box
+    notify_service:
+      name: Benachrichtigungs-Dienst
+      description: z. B. notify.mobile_app_iphone
+      selector:
+        text:
+    other_script:
+      name: Skript zum Einschalten (optional)
+      description: >
+        Das Skript aus dem Blueprint zum Einschalten. Dieses Skript bricht ab, solange das
+        andere noch läuft.
+      default: ""
+      selector:
+        entity:
+          domain: script
+
+mode: single
+icon: mdi:coffee-maker-outline
+
+variables:
+  ping: !input ping_sensor
+  status: !input status_sensor
+  last_press: !input last_press
+  lockout: !input lockout_seconds
+  other: !input other_script
+
+sequence:
+  - if:
+      - condition: template
+        value_template: "{{ other | default('', true) != '' and is_state(other, 'on') }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: Ausschalten abgebrochen"
+          message: "Die Maschine wird gerade noch eingeschaltet. Versuch es erneut, wenn das abgeschlossen ist."
+      - stop: "Das Skript zum Einschalten läuft noch"
+  - service: homeassistant.update_entity
+    target:
+      entity_id: !input ping_sensor
+  - if:
+      - condition: state
+        entity_id: !input ping_sensor
+        state: "off"
+    then:
+      - wait_template: "{{ is_state(status, 'offline') }}"
+        timeout: "00:02:30"
+      - if:
+          - "{{ not wait.completed }}"
+        then:
+          - service: !input notify_service
+            data:
+              title: "MARO: unklarer Zustand"
+              message: "Ausschalten: Die Maschine antwortet nicht auf den Ping, die Integration meldet aber '{{ states(status) }}'. Die Taste wurde nicht gedrückt."
+      - stop: "Die Maschine ist schon aus oder ihr Zustand ist unklar, die Taste wird nicht gedrückt"
+  - wait_template: "{{ states(status) not in ['offline', 'unavailable', 'unknown'] }}"
+    timeout: "00:01:30"
+  - if:
+      - "{{ not wait.completed }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: nicht ausgeschaltet"
+          message: "Die Maschine antwortet auf den Ping, die Integration meldet aber '{{ states(status) }}'. Die Taste wurde nicht gedrückt."
+      - stop: "Die Signale widersprechen sich (Ping an, Status offline)"
+  - wait_template: "{{ states(status) in ['sleeping', 'idle', 'preheated'] }}"
+    timeout: "00:20:00"
+  - if:
+      - "{{ not wait.completed }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: nicht ausgeschaltet"
+          message: "Die Maschine ist seit 20 Minuten im Zustand '{{ states(status) }}'. Die Taste wurde nicht gedrückt."
+      - stop: "Die Maschine ist beschäftigt"
+  - if:
+      - condition: template
+        value_template: "{{ not is_state(status, 'sleeping') }}"
+    then:
+      - service: button.press
+        target:
+          entity_id: !input sleep_button
+      - wait_template: "{{ is_state(status, 'sleeping') }}"
+        timeout: "00:01:00"
+      - if:
+          - "{{ not wait.completed }}"
+        then:
+          - service: !input notify_service
+            data:
+              title: "MARO: nicht ausgeschaltet"
+              message: "Die Maschine ist nicht in den Ruhemodus gegangen (Zustand '{{ states(status) }}'). Die Taste wurde nicht gedrückt."
+          - stop: "Die Maschine ist nicht in den Ruhemodus gegangen"
+  - if:
+      - condition: template
+        value_template: "{{ as_timestamp(now()) - (state_attr(last_press, 'timestamp') | float(0)) < (lockout | float(60)) }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: zu kurz nach dem letzten Tastendruck"
+          message: "Ausschalten abgebrochen. Der letzte Tastendruck liegt weniger als {{ lockout | int(60) }} s zurück, die Taste wurde nicht erneut gedrückt."
+      - stop: "Der Mindestabstand zwischen zwei Tastendrücken ist noch nicht abgelaufen"
+  - service: input_datetime.set_datetime
+    target:
+      entity_id: !input last_press
+    data:
+      timestamp: "{{ now().timestamp() }}"
+  - service: switch.toggle
+    target:
+      entity_id: !input presser_switch
+  - delay: "00:00:45"
+  - repeat:
+      sequence:
+        - service: homeassistant.update_entity
+          target:
+            entity_id: !input ping_sensor
+        - delay: "00:00:20"
+      until:
+        - condition: template
+          value_template: "{{ is_state(ping, 'off') or repeat.index >= 9 }}"
+  - if:
+      - condition: state
+        entity_id: !input ping_sensor
+        state: "on"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: läuft noch"
+          message: "Die Taste wurde gedrückt, die Maschine antwortet nach rund 4 Minuten aber immer noch. Wurde der Countdown abgebrochen? Die Taste wird nicht erneut gedrückt."
