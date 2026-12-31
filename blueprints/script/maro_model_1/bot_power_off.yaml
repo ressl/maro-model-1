@@ -1,0 +1,183 @@
+blueprint:
+  name: "MARO Model 1 – Power off with a button presser"
+  description: >
+    Switches the MARO Model 1 fully off at its own power button with a button presser such
+    as a SwitchBot Bot. The button is only pressed when the machine can be reached and is
+    not busy. A machine that is already off is left alone, because a press would switch it
+    on. The script waits up to 20 minutes for a brew, steam or cleaning to end and sends the
+    machine to sleep first. If the signals disagree, nothing is pressed and you get a
+    notification. The button is never pressed a second time. Needs a ping sensor for the
+    machine, a date and time helper for the last press and firmware 2.2 or later. Works in
+    local mode.
+  domain: script
+  homeassistant:
+    min_version: 2024.10.0
+  source_url: https://github.com/ressl/maro-model-1/blob/main/blueprints/script/maro_model_1/bot_power_off.yaml
+  input:
+    presser_switch:
+      name: Button presser
+      description: >
+        Switch entity of the device that presses the power button. Every change of this
+        switch must be one press (press mode).
+      selector:
+        entity:
+          domain: switch
+    ping_sensor:
+      name: Ping sensor of the machine
+      description: Binary sensor of the Ping integration for the address of the machine.
+      selector:
+        entity:
+          domain: binary_sensor
+    status_sensor:
+      name: MARO machine status sensor
+      selector:
+        entity:
+          domain: sensor
+          integration: maro_model_1
+    sleep_button:
+      name: MARO sleep button
+      selector:
+        entity:
+          domain: button
+          integration: maro_model_1
+    last_press:
+      name: Time of the last press
+      description: Date and time helper that stores when the button was last pressed.
+      selector:
+        entity:
+          domain: input_datetime
+    lockout_seconds:
+      name: Minimum time between two presses
+      default: 60
+      selector:
+        number:
+          min: 30
+          max: 600
+          unit_of_measurement: s
+          mode: box
+    notify_service:
+      name: Notification service
+      description: e.g., notify.mobile_app_iphone
+      selector:
+        text:
+    other_script:
+      name: Power on script (optional)
+      description: >
+        The script made from the power on blueprint. This script stops if the other one is
+        still running.
+      default: ""
+      selector:
+        entity:
+          domain: script
+
+mode: single
+icon: mdi:coffee-maker-outline
+
+variables:
+  ping: !input ping_sensor
+  status: !input status_sensor
+  last_press: !input last_press
+  lockout: !input lockout_seconds
+  other: !input other_script
+
+sequence:
+  - if:
+      - condition: template
+        value_template: "{{ other | default('', true) != '' and is_state(other, 'on') }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: power off cancelled"
+          message: "The machine is still being switched on. Try again when that has finished."
+      - stop: "The power on script is still running"
+  - service: homeassistant.update_entity
+    target:
+      entity_id: !input ping_sensor
+  - if:
+      - condition: state
+        entity_id: !input ping_sensor
+        state: "off"
+    then:
+      - wait_template: "{{ is_state(status, 'offline') }}"
+        timeout: "00:02:30"
+      - if:
+          - "{{ not wait.completed }}"
+        then:
+          - service: !input notify_service
+            data:
+              title: "MARO: unclear state"
+              message: "Power off: the machine does not answer the ping, but the integration reports '{{ states(status) }}'. The button was not pressed."
+      - stop: "The machine is already off or its state is unclear, so the button is not pressed"
+  - wait_template: "{{ states(status) not in ['offline', 'unavailable', 'unknown'] }}"
+    timeout: "00:01:30"
+  - if:
+      - "{{ not wait.completed }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: not switched off"
+          message: "The machine answers the ping, but the integration reports '{{ states(status) }}'. The button was not pressed."
+      - stop: "The signals disagree (ping on, status offline)"
+  - wait_template: "{{ states(status) in ['sleeping', 'idle', 'preheated'] }}"
+    timeout: "00:20:00"
+  - if:
+      - "{{ not wait.completed }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: not switched off"
+          message: "The machine has been in the state '{{ states(status) }}' for 20 minutes. The button was not pressed."
+      - stop: "The machine is busy"
+  - if:
+      - condition: template
+        value_template: "{{ not is_state(status, 'sleeping') }}"
+    then:
+      - service: button.press
+        target:
+          entity_id: !input sleep_button
+      - wait_template: "{{ is_state(status, 'sleeping') }}"
+        timeout: "00:01:00"
+      - if:
+          - "{{ not wait.completed }}"
+        then:
+          - service: !input notify_service
+            data:
+              title: "MARO: not switched off"
+              message: "The machine did not go to sleep (state '{{ states(status) }}'). The button was not pressed."
+          - stop: "The machine did not go to sleep"
+  - if:
+      - condition: template
+        value_template: "{{ as_timestamp(now()) - (state_attr(last_press, 'timestamp') | float(0)) < (lockout | float(60)) }}"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: too soon after the last press"
+          message: "Power off cancelled. The button was pressed less than {{ lockout | int(60) }} s ago and was not pressed again."
+      - stop: "The minimum time between two presses has not passed"
+  - service: input_datetime.set_datetime
+    target:
+      entity_id: !input last_press
+    data:
+      timestamp: "{{ now().timestamp() }}"
+  - service: switch.toggle
+    target:
+      entity_id: !input presser_switch
+  - delay: "00:00:45"
+  - repeat:
+      sequence:
+        - service: homeassistant.update_entity
+          target:
+            entity_id: !input ping_sensor
+        - delay: "00:00:20"
+      until:
+        - condition: template
+          value_template: "{{ is_state(ping, 'off') or repeat.index >= 9 }}"
+  - if:
+      - condition: state
+        entity_id: !input ping_sensor
+        state: "on"
+    then:
+      - service: !input notify_service
+        data:
+          title: "MARO: still running"
+          message: "The button was pressed, but the machine still answers after about 4 minutes. Was the countdown cancelled? The button is not pressed again."

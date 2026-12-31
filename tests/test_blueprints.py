@@ -1,4 +1,4 @@
-"""The automation blueprints exist in English and German and behave the same."""
+"""The automation and script blueprints exist in English and German and behave the same."""
 
 from __future__ import annotations
 
@@ -8,29 +8,41 @@ from typing import Any
 
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
 from homeassistant.components.blueprint.models import Blueprint
+from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.helpers.template import Template
 from homeassistant.util.yaml import Input, load_yaml
 import pytest
 
 BLUEPRINTS = Path(__file__).parents[1] / "blueprints/automation/maro_model_1"
+SCRIPTS = Path(__file__).parents[1] / "blueprints/script/maro_model_1"
 # The first published language keeps the plain file name, so existing imports still update.
 PAIRS = {
     "barista_coach_notification": "en",
     "local_machine_alerts": "en",
     "maintenance_reminder": "en",
+    "power_schedule": "de",
     "smart_morning_preheat": "de",
 }
+SCRIPT_PAIRS = {"bot_power_off": "de", "bot_power_on": "de"}
 TEXT_KEYS = {"name", "description", "title", "source_url"}
+# Translated sentences that may carry template expressions.
+SENTENCE_KEYS = {"message", "stop"}
 
 
-def load(name: str) -> dict[str, Any]:
-    return load_yaml(str(BLUEPRINTS / f"{name}.yaml"))
+def load(name: str, folder: Path = BLUEPRINTS) -> dict[str, Any]:
+    return load_yaml(str(folder / f"{name}.yaml"))
 
 
 def logic(value: Any) -> Any:
     """Drop translated text and keep the structure, inputs and template expressions."""
     if isinstance(value, dict):
-        return {key: logic(item) for key, item in value.items() if key not in TEXT_KEYS}
+        return {
+            key: re.findall(r"\{[{%].*?[%}]\}", item, re.DOTALL)
+            if key in SENTENCE_KEYS and isinstance(item, str)
+            else logic(item)
+            for key, item in value.items()
+            if key not in TEXT_KEYS
+        }
     if isinstance(value, list):
         return [logic(item) for item in value]
     if isinstance(value, Input):
@@ -54,9 +66,27 @@ def test_blueprint_is_valid_and_links_to_itself(path: Path) -> None:
     assert data["blueprint"]["source_url"].endswith(f"/blob/main/{path.relative_to(BLUEPRINTS.parents[2])}")
 
 
-@pytest.mark.parametrize(("name", "language"), PAIRS.items())
-def test_translation_keeps_the_logic(name: str, language: str) -> None:
-    original, translated = load(name), load(f"{name}_{language}")
+@pytest.mark.parametrize("path", sorted(SCRIPTS.glob("*.yaml")), ids=lambda path: path.stem)
+def test_script_blueprint_is_valid_and_links_to_itself(path: Path) -> None:
+    data = load(path.stem, SCRIPTS)
+    Blueprint(data, expected_domain="script", path=str(path), schema=BLUEPRINT_SCHEMA).validate()
+    assert data["blueprint"]["source_url"].endswith(f"/blob/main/{path.relative_to(SCRIPTS.parents[2])}")
+
+
+def test_every_script_blueprint_has_both_languages() -> None:
+    expected = {*SCRIPT_PAIRS, *(f"{name}_{language}" for name, language in SCRIPT_PAIRS.items())}
+    assert {path.stem for path in SCRIPTS.glob("*.yaml")} == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "folder"),
+    [
+        *((name, language, BLUEPRINTS) for name, language in PAIRS.items()),
+        *((name, language, SCRIPTS) for name, language in SCRIPT_PAIRS.items()),
+    ],
+)
+def test_translation_keeps_the_logic(name: str, language: str, folder: Path) -> None:
+    original, translated = load(name, folder), load(f"{name}_{language}", folder)
     if name == "barista_coach_notification":
         # Each file starts with the shot analysis in its own language.
         assert original["blueprint"]["input"]["language"].pop("default") == "de"
